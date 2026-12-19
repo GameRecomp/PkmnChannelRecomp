@@ -1,0 +1,268 @@
+// SPDX-License-Identifier: MIT
+//! The GameCube's devices behind their registers at `0xcc000000`.
+//!
+//! The game brings its SDK along, so what is made here is what that talks to. What a register does is known from public
+//! notes on the hardware and from what the game does with it (docs/SOURCES.md). A register nobody needed yet
+//! keeps what is written to it, and is told of once in the log.
+
+mod ai;
+pub mod boot;
+mod di;
+mod dsp;
+mod exi;
+pub mod gx;
+mod pi;
+mod si;
+mod vi;
+
+pub use si::{button, Pad};
+pub use vi::Picture;
+
+use rc_disc::Disc;
+use rc_runtime::{Devices, Ram};
+use std::collections::BTreeSet;
+
+/// A device that has its turn never.
+const NEVER: u64 = u64::MAX;
+
+/// The interrupts' bits in the processor interface.
+mod cause {
+    pub const DISC: u32 = 1 << 2;
+    pub const SERIAL: u32 = 1 << 3;
+    pub const EXPANSION: u32 = 1 << 4;
+    pub const STREAM: u32 = 1 << 5;
+    pub const DSP: u32 = 1 << 6;
+    pub const VIDEO: u32 = 1 << 8;
+    pub const TOKEN: u32 = 1 << 9;
+    pub const FINISH: u32 = 1 << 10;
+    pub const COMMANDS: u32 = 1 << 11;
+}
+
+/// What a device says to the developer.
+#[derive(Default)]
+pub struct Log {
+    pub on: bool,
+    told: BTreeSet<String>,
+}
+
+impl Log {
+    /// A line, if somebody wants them.
+    pub fn say(&self, text: impl FnOnce() -> String) {
+        if self.on {
+            eprintln!("{}", text());
+        }
+    }
+
+    /// The same only once.
+    pub fn once(&mut self, text: String) {
+        if self.on && !self.told.contains(&text) {
+            eprintln!("{text}");
+            self.told.insert(text);
+        }
+    }
+}
+
+pub struct Console {
+    pub log: Log,
+    pub gx: gx::Gx,
+    pi: pi::Pi,
+    vi: vi::Vi,
+    di: di::Di,
+    si: si::Si,
+    exi: exi::Exi,
+    dsp: dsp::Dsp,
+    ai: ai::Ai,
+    /// Why it cannot go on.
+    failure: Option<String>,
+}
+
+impl Console {
+    pub fn new(disc: Disc) -> Console {
+        Console {
+            log: Log::default(),
+            gx: gx::Gx::default(),
+            pi: pi::Pi::default(),
+            vi: vi::Vi::default(),
+            di: di::Di::new(disc),
+            si: si::Si::default(),
+            exi: exi::Exi::default(),
+            dsp: dsp::Dsp::default(),
+            ai: ai::Ai::default(),
+            failure: None,
+        }
+    }
+
+    /// What the four controllers do; none: not plugged in.
+    pub fn set_pads(&mut self, pads: [Option<Pad>; 4]) {
+        self.si.pads = pads;
+    }
+
+    /// The settings the console keeps: its language, by the order en, de, fr, es, it, nl.
+    pub fn set_language(&mut self, language: u8) {
+        self.exi.set_language(language);
+    }
+
+    /// What is on the screen.
+    pub fn picture(&self) -> Option<Picture> {
+        self.vi.picture()
+    }
+
+    /// How often the beam was through since the start (a field each).
+    pub fn fields(&self) -> u64 {
+        self.vi.fields
+    }
+
+    /// The sound since the last time: left and right one after the other, and how many pairs a second.
+    pub fn take_sound(&mut self) -> (Vec<i16>, u32) {
+        (std::mem::take(&mut self.dsp.sound), self.ai.rate())
+    }
+
+    fn causes(&self) -> u32 {
+        let of = |on: bool, bit: u32| if on { bit } else { 0 };
+        of(self.di.interrupt(), cause::DISC)
+            | of(self.si.interrupt(), cause::SERIAL)
+            | of(self.exi.interrupt(), cause::EXPANSION)
+            | of(self.ai.interrupt(), cause::STREAM)
+            | of(self.dsp.interrupt(), cause::DSP)
+            | of(self.vi.interrupt(), cause::VIDEO)
+            | of(self.gx.token_interrupt(), cause::TOKEN)
+            | of(self.gx.finish_interrupt(), cause::FINISH)
+            | of(self.gx.command_interrupt(), cause::COMMANDS)
+    }
+
+    fn read16(&mut self, at: u32, now: u64) -> u16 {
+        let reg = at & 0xfff;
+        match at >> 12 {
+            0 => self.gx.read_commands(reg),
+            1 => self.gx.read_pixels(reg),
+            2 => self.vi.read(reg, now),
+            5 => self.dsp.read(reg, now),
+            // (The memory interface: protection and counters, which report nothing.)
+            _ => 0,
+        }
+    }
+
+    fn write16(&mut self, ram: &Ram, at: u32, v: u16, now: u64) {
+        let reg = at & 0xfff;
+        match at >> 12 {
+            0 => self.gx.write_commands(ram, reg, v),
+            1 => self.gx.write_pixels(reg, v),
+            2 => self.vi.write(reg, v, now),
+            5 => self.dsp.write(ram, &self.ai, &self.log, reg, v, now),
+            _ => {}
+        }
+    }
+
+    fn read32(&mut self, at: u32, now: u64) -> u32 {
+        match at {
+            0x3000..0x4000 => {
+                let causes = self.causes();
+                self.pi.read(at & 0xfff, causes)
+            }
+            0x6000..0x6400 => self.di.read(at & 0x3ff),
+            0x6400..0x6800 => self.si.read(at & 0x3ff),
+            0x6800..0x6c00 => self.exi.read(at & 0x3ff),
+            0x6c00..0x7000 => self.ai.read(at & 0x3ff, now),
+            _ => {
+                let high = self.read16(at, now);
+                u32::from(high) << 16 | u32::from(self.read16(at + 2, now))
+            }
+        }
+    }
+
+    fn write32(&mut self, ram: &Ram, at: u32, v: u32, now: u64) {
+        match at {
+            0x3000..0x4000 => self.pi.write(at & 0xfff, v),
+            0x6000..0x6400 => {
+                if let Err(e) = self.di.write(&self.log, at & 0x3ff, v, now) {
+                    self.failure = Some(e);
+                }
+            }
+            0x6400..0x6800 => self.si.write(&mut self.log, at & 0x3ff, v, now),
+            0x6800..0x6c00 => self.exi.write(ram, &mut self.log, at & 0x3ff, v, now),
+            0x6c00..0x7000 => self.ai.write(at & 0x3ff, v, now),
+            _ => {
+                self.write16(ram, at, (v >> 16) as u16, now);
+                self.write16(ram, at + 2, v as u16, now);
+            }
+        }
+    }
+}
+
+/// Where the graphics commands are written to, whatever the address within.
+const PIPE: std::ops::Range<u32> = 0x8000..0x9000;
+
+impl Devices for Console {
+    fn read(&mut self, _: &Ram, at: u32, size: u32, now: u64) -> u64 {
+        match size {
+            4 => self.read32(at, now).into(),
+            2 if matches!(at >> 12, 0..=2 | 4 | 5) => self.read16(at, now).into(),
+            // Part of a register.
+            1 | 2 => {
+                let word = self.read32(at & !3, now);
+                (word >> (32 - 8 * size - 8 * (at & 3)) & ((1 << (8 * size)) - 1)).into()
+            }
+            _ => u64::from(self.read32(at, now)) << 32 | u64::from(self.read32(at + 4, now)),
+        }
+    }
+
+    fn write(&mut self, ram: &Ram, at: u32, size: u32, value: u64, now: u64) {
+        if PIPE.contains(&at) {
+            let bytes = value.to_be_bytes();
+            if let Some((to, data)) = self.pi.gather(&bytes[8 - size as usize..]) {
+                ram.write(to, &data);
+                self.gx.written(ram, to, self.pi.wraps_to());
+            }
+            if let Some(e) = self.gx.failure.take() {
+                self.failure = Some(e);
+            }
+            return;
+        }
+        match size {
+            4 => self.write32(ram, at, value as u32, now),
+            2 if matches!(at >> 12, 0..=2 | 4 | 5) => self.write16(ram, at, value as u16, now),
+            8 => {
+                self.write32(ram, at, (value >> 32) as u32, now);
+                self.write32(ram, at + 4, value as u32, now);
+            }
+            _ => self.log.once(format!(
+                "[hw] {size} bytes written to the register {at:#06x}"
+            )),
+        }
+    }
+
+    fn advance(&mut self, ram: &Ram, now: u64) {
+        if self.vi.advance(now) {
+            self.si.poll();
+        }
+        self.si.advance(now);
+        self.exi.advance(now);
+        if let Err(e) = self.di.advance(ram, now) {
+            self.failure = Some(e);
+        }
+        self.dsp.advance(ram, &self.ai, &self.log, now);
+        self.ai.advance(now);
+    }
+
+    fn due(&self) -> u64 {
+        [
+            self.vi.due(),
+            self.si.due(),
+            self.exi.due(),
+            self.di.due(),
+            self.dsp.due(),
+            self.ai.due(),
+        ]
+        .into_iter()
+        .min()
+        .expect("there are some")
+    }
+
+    fn interrupt(&self) -> bool {
+        self.causes() & self.pi.mask != 0
+    }
+
+    fn failure(&mut self) -> Option<String> {
+        self.failure.take()
+    }
+}

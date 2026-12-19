@@ -1,0 +1,284 @@
+// SPDX-License-Identifier: MIT
+//! The sound processor's side: its own memory and the copies to and from it, the copies of finished
+//! sound to the speakers, and the mailboxes to the DSP.
+//!
+//! The DSP's programs are not run. What is here of them is the loader every program goes through, and the
+//! first word it sends; what the game's sound library then asks for is in the log (docs/PLAN.md, M6).
+
+use crate::ai::Ai;
+use crate::{Log, NEVER};
+use rc_runtime::{Ram, CLOCK};
+use std::collections::VecDeque;
+
+const SOUND_MEMORY: usize = 16 << 20;
+
+const CONTROL: u32 = 0x0a;
+const RESET: u16 = 1;
+const ASSERT: u16 = 1 << 1;
+const HALT: u16 = 1 << 2;
+/// The three interrupts; each one's mask is the bit behind it.
+const PLAYED: u16 = 1 << 3;
+const COPIED: u16 = 1 << 5;
+const MAIL: u16 = 1 << 7;
+const FLAGS: u16 = PLAYED | COPIED | MAIL;
+const COPYING: u16 = 1 << 9;
+
+/// The loader in the DSP's own memory says it is there.
+const READY: u32 = 0x8071_feed;
+/// A program says it runs.
+const STARTED: u32 = 0xdcd1_0000;
+
+pub struct Dsp {
+    memory: Vec<u8>,
+    control: u16,
+    regs: [u16; 0x20],
+    to_dsp: u16,
+    from_dsp: VecDeque<u32>,
+    program: Program,
+    /// When the copy that runs is done.
+    copied: u64,
+    /// The block that is played: its end, and how many more like it there are in 32 bytes.
+    played: u64,
+    block: u16,
+    /// What was played and nobody took yet.
+    pub sound: Vec<i16>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Program {
+    Halted,
+    /// The loader; the command whose number comes next, and where in memory the program is.
+    Loader {
+        command: u32,
+        from: u32,
+    },
+    Runs {
+        from: u32,
+    },
+}
+
+impl Default for Dsp {
+    fn default() -> Self {
+        Dsp {
+            memory: vec![0; SOUND_MEMORY],
+            control: HALT,
+            regs: [0; 0x20],
+            to_dsp: 0,
+            from_dsp: VecDeque::new(),
+            program: Program::Halted,
+            copied: NEVER,
+            played: NEVER,
+            block: 0,
+            sound: Vec::new(),
+        }
+    }
+}
+
+impl Dsp {
+    fn long(&self, at: u32) -> u32 {
+        let i = at as usize / 2;
+        u32::from(self.regs[i]) << 16 | u32::from(self.regs[i + 1])
+    }
+
+    pub fn read(&mut self, reg: u32, now: u64) -> u16 {
+        match reg {
+            // (The DSP takes what it gets at once: the top bit would say it has not.)
+            0x00 => self.to_dsp & 0x7fff,
+            0x04 => self.from_dsp.front().map_or(0, |m| (m >> 16) as u16),
+            0x06 => self.from_dsp.pop_front().map_or(0, |m| m as u16),
+            CONTROL => self.control | if self.copied != NEVER { COPYING } else { 0 },
+            // "The sound memory is ready."
+            0x16 => self.regs[0x0b] | 1,
+            0x3a => {
+                if self.played == NEVER {
+                    return 0;
+                }
+                let left = self.played.saturating_sub(now);
+                (left * 48_000 / CLOCK / 8).min(self.block.into()) as u16
+            }
+            _ => self.regs.get(reg as usize / 2).copied().unwrap_or(0),
+        }
+    }
+
+    pub fn write(&mut self, ram: &Ram, ai: &Ai, log: &Log, reg: u32, v: u16, now: u64) {
+        match reg {
+            0x00 => self.to_dsp = v,
+            0x02 => {
+                let mail = u32::from(self.to_dsp) << 16 | u32::from(v);
+                self.mail(mail, log);
+            }
+            CONTROL => {
+                let flags = self.control & FLAGS & !v;
+                let was_halted = self.control & HALT != 0;
+                self.control = v & !(FLAGS | RESET | ASSERT | COPYING) | flags;
+                if v & RESET != 0 {
+                    self.program = Program::Halted;
+                    self.from_dsp.clear();
+                }
+                let runs = v & HALT == 0;
+                if runs && (was_halted || v & RESET != 0) && self.program == Program::Halted {
+                    self.program = Program::Loader {
+                        command: 0,
+                        from: 0,
+                    };
+                    self.from_dsp.push_back(READY);
+                }
+            }
+            _ => {
+                let Some(place) = self.regs.get_mut(reg as usize / 2) else {
+                    return;
+                };
+                let was = std::mem::replace(place, v);
+                match reg {
+                    0x2a => self.copy(ram, now),
+                    0x36 if v & 0x8000 == 0 => self.played = NEVER,
+                    0x36 if was & 0x8000 == 0 => self.play(ram, ai, now),
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    /// Between memory and the sound memory.
+    fn copy(&mut self, ram: &Ram, now: u64) {
+        let (memory, sound) = (self.long(0x20) & 0x3fff_ffe0, self.long(0x24) & !31);
+        let count = self.long(0x28);
+        let (to_memory, size) = (count >> 31 != 0, (count & 0x7fff_ffe0) as usize);
+        let mut block = vec![0; size];
+        // (Behind its end there is nothing: writes are lost, reads give zeros.)
+        let from = (sound as usize).min(SOUND_MEMORY);
+        let there = size.min(SOUND_MEMORY - from);
+        if to_memory {
+            block[..there].copy_from_slice(&self.memory[from..from + there]);
+            ram.write(memory, &block);
+        } else {
+            ram.read(memory, &mut block);
+            self.memory[from..from + there].copy_from_slice(&block[..there]);
+        }
+        // About 80 MB a second.
+        self.copied = now + 100 + size as u64 * 6;
+    }
+
+    /// The next block goes to the speakers.
+    fn play(&mut self, ram: &Ram, ai: &Ai, now: u64) {
+        let from = self.long(0x30) & 0x3fff_ffe0;
+        self.block = self.regs[0x1b] & 0x7fff;
+        let mut bytes = vec![0; usize::from(self.block) * 32];
+        ram.read(from, &mut bytes);
+        // Right before left in memory.
+        for pair in bytes.as_chunks::<4>().0 {
+            let right = i16::from_be_bytes([pair[0], pair[1]]);
+            let left = i16::from_be_bytes([pair[2], pair[3]]);
+            self.sound.extend([left, right]);
+        }
+        // What nobody takes must not grow for ever: a second is enough.
+        let most = 96_000;
+        if self.sound.len() > most {
+            self.sound.drain(..self.sound.len() - most);
+        }
+        let pairs = (u64::from(self.block) * 8).max(1);
+        self.played = now + pairs * CLOCK / u64::from(ai.rate());
+        self.control |= PLAYED;
+    }
+
+    fn mail(&mut self, mail: u32, log: &Log) {
+        match self.program {
+            Program::Halted => log.say(|| format!("[dsp] mail to nobody: {mail:#010x}")),
+            Program::Loader { command: 0, from } => {
+                self.program = Program::Loader {
+                    command: mail,
+                    from,
+                };
+            }
+            Program::Loader { command, mut from } => {
+                if command == 0x80f3_a001 {
+                    from = mail;
+                }
+                self.program = Program::Loader { command: 0, from };
+                // "Begin at."
+                if command == 0x80f3_d001 {
+                    log.say(|| format!("[dsp] a program begins, loaded from {from:#010x}"));
+                    self.program = Program::Runs { from };
+                    self.send(STARTED);
+                }
+            }
+            Program::Runs { from } => {
+                log.say(|| format!("[dsp] mail to the program of {from:#010x}: {mail:#010x}"));
+            }
+        }
+    }
+
+    fn send(&mut self, mail: u32) {
+        self.from_dsp.push_back(mail);
+        self.control |= MAIL;
+    }
+
+    pub fn advance(&mut self, ram: &Ram, ai: &Ai, _log: &Log, now: u64) {
+        if now >= self.copied {
+            self.copied = NEVER;
+            self.control |= COPIED;
+        }
+        if now >= self.played {
+            self.play(ram, ai, self.played);
+        }
+    }
+
+    pub fn due(&self) -> u64 {
+        self.copied.min(self.played)
+    }
+
+    pub fn interrupt(&self) -> bool {
+        self.control & self.control >> 1 & FLAGS != 0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn copies_there_and_back() {
+        let (mut d, ram, ai, log) = (
+            Dsp::default(),
+            Ram::default(),
+            Ai::default(),
+            Log::default(),
+        );
+        ram.write(0x1000, &[7; 64]);
+        let mut copy = |memory: u32, sound: u32, count: u32| {
+            for (reg, v) in [(0x20, memory), (0x24, sound), (0x28, count)] {
+                d.write(&ram, &ai, &log, reg, (v >> 16) as u16, 0);
+                d.write(&ram, &ai, &log, reg + 2, v as u16, 0);
+            }
+            assert!(d.read(CONTROL, 0) & COPYING != 0);
+            d.advance(&ram, &ai, &log, d.due());
+            assert_eq!(d.read(CONTROL, 0) & (COPYING | COPIED), COPIED);
+        };
+        copy(0x1000, 0x100, 64);
+        copy(0x2000, 0x120, 1 << 31 | 64);
+        assert_eq!((ram.word(0x2000), ram.word(0x2020)), (0x0707_0707, 0));
+        // Behind the end.
+        copy(0x1000, SOUND_MEMORY as u32, 32);
+        copy(0x1000, SOUND_MEMORY as u32, 1 << 31 | 32);
+        assert_eq!(ram.word(0x1000), 0);
+    }
+
+    #[test]
+    fn a_program_is_loaded() {
+        let (mut d, ram, ai, log) = (
+            Dsp::default(),
+            Ram::default(),
+            Ai::default(),
+            Log::default(),
+        );
+        d.write(&ram, &ai, &log, CONTROL, MAIL << 1, 0);
+        assert_eq!((d.read(4, 0), d.read(6, 0)), (0x8071, 0xfeed));
+        for mail in [0x80f3_a001u32, 0x1234, 0x80f3_d001, 0x10] {
+            d.write(&ram, &ai, &log, 0, (mail >> 16) as u16, 0);
+            d.write(&ram, &ai, &log, 2, mail as u16, 0);
+        }
+        assert!(d.interrupt());
+        assert_eq!((d.read(4, 0), d.read(6, 0)), (0xdcd1, 0));
+        assert_eq!(d.program, Program::Runs { from: 0x1234 });
+    }
+}

@@ -1,0 +1,212 @@
+// SPDX-License-Identifier: MIT
+//! The expansion interface: the chip with the clock and the settings, and the slots for memory cards,
+//! which are empty so far (docs/PLAN.md, M7).
+
+use crate::{Log, NEVER};
+use rc_runtime::Ram;
+
+/// A channel's registers: status, address, length, control, data.
+const REGS: u32 = 5;
+
+/// The status' bits; an interrupt's mask is the bit before it.
+const EXTERNAL: u32 = 1 << 1;
+const DONE: u32 = 1 << 3;
+const INSERTED: u32 = 1 << 11;
+const FLAGS: u32 = EXTERNAL | DONE | INSERTED;
+/// "A device is in the slot."
+const THERE: u32 = 1 << 12;
+
+#[derive(Default)]
+pub struct Exi {
+    channels: [[u32; REGS as usize]; 3],
+    chip: Chip,
+}
+
+/// The chip on the first channel: which of its parts was asked for, and where it is in it.
+struct Chip {
+    command: Option<u32>,
+    at: usize,
+    settings: [u8; 64],
+    clock: u32,
+    /// A line for the developer, sent letter by letter.
+    line: Vec<u8>,
+}
+
+impl Default for Chip {
+    fn default() -> Self {
+        let mut chip = Chip {
+            command: None,
+            at: 0,
+            settings: [0; 64],
+            clock: 0,
+            line: Vec::new(),
+        };
+        // Set up once already, with stereo sound.
+        chip.settings[0x13] = 0x08 | 0x04;
+        chip.seal();
+        chip
+    }
+}
+
+impl Chip {
+    /// The settings' two checksums.
+    fn seal(&mut self) {
+        let words = self.settings[0x0c..0x14].as_chunks::<2>().0;
+        let (mut sum, mut inverse) = (0u16, 0u16);
+        for w in words {
+            let v = u16::from_be_bytes(*w);
+            sum = sum.wrapping_add(v);
+            inverse = inverse.wrapping_add(!v);
+        }
+        self.settings[..2].copy_from_slice(&sum.to_be_bytes());
+        self.settings[2..4].copy_from_slice(&inverse.to_be_bytes());
+    }
+
+    /// Bytes to it and from it at the same time.
+    fn transfer(&mut self, log: &mut Log, data: &mut [u8], write: bool) {
+        let Some(command) = self.command else {
+            // The first word says what is wanted.
+            let mut word = [0; 4];
+            let n = data.len().min(4);
+            word[..n].copy_from_slice(&data[..n]);
+            self.command = Some(u32::from_be_bytes(word));
+            self.at = 0;
+            return;
+        };
+        let place = command & 0x7fff_ffff;
+        for b in data {
+            match place {
+                0x2000_0000 => {
+                    let mut clock = self.clock.to_be_bytes();
+                    let c = &mut clock[self.at & 3];
+                    if write {
+                        *c = *b;
+                        self.clock = u32::from_be_bytes(clock);
+                    } else {
+                        *b = *c;
+                    }
+                }
+                0x2000_0100..0x2000_1100 => {
+                    let at = ((place - 0x2000_0100) >> 6) as usize + self.at;
+                    match self.settings.get_mut(at) {
+                        Some(s) if write => *s = *b,
+                        Some(s) => *b = *s,
+                        None => {}
+                    }
+                }
+                0x2001_0000 if write => {
+                    if matches!(*b, b'\r' | b'\n') {
+                        let line = String::from_utf8_lossy(&self.line).into_owned();
+                        log.say(|| format!("[game] {line}"));
+                        self.line.clear();
+                    } else if *b != 0 {
+                        self.line.push(*b);
+                    }
+                }
+                _ => {
+                    log.once(format!("[exi] the chip has nothing at {command:#010x}"));
+                    *b = 0;
+                }
+            }
+            self.at += 1;
+        }
+    }
+}
+
+impl Exi {
+    pub fn set_language(&mut self, language: u8) {
+        self.chip.settings[0x12] = language;
+        self.chip.seal();
+    }
+
+    pub fn read(&self, reg: u32) -> u32 {
+        let (c, r) = ((reg / 4 / REGS) as usize, (reg / 4 % REGS) as usize);
+        self.channels.get(c).map_or(0, |c| c[r])
+    }
+
+    pub fn write(&mut self, ram: &Ram, log: &mut Log, reg: u32, v: u32, _now: u64) {
+        let (c, r) = ((reg / 4 / REGS) as usize, (reg / 4 % REGS) as usize);
+        let Some(channel) = self.channels.get_mut(c) else {
+            return;
+        };
+        if r != 0 {
+            channel[r] = v;
+            if r == 3 && v & 1 != 0 {
+                self.transfer(ram, log, c);
+            }
+            return;
+        }
+        let old = channel[0];
+        channel[0] = v & !(FLAGS | THERE) | old & FLAGS & !v;
+        // Another device is chosen, or none: what was begun is over.
+        if c == 0 && (old ^ v) & 0x380 != 0 {
+            self.chip.command = None;
+        }
+    }
+
+    fn transfer(&mut self, ram: &Ram, log: &mut Log, c: usize) {
+        let [status, to, length, control, data] = self.channels[c];
+        let write = control >> 2 & 3 != 0;
+        let dma = control & 2 != 0;
+        let size = if dma {
+            length as usize
+        } else {
+            (control >> 4 & 3) as usize + 1
+        };
+        let mut bytes = vec![0; size];
+        let to = to & 0x3fff_ffe0;
+        if dma && write {
+            ram.read(to, &mut bytes);
+        } else if !dma {
+            bytes.copy_from_slice(&data.to_be_bytes()[..size]);
+        }
+        match (c, status >> 7 & 7) {
+            (0, 2) => self.chip.transfer(log, &mut bytes, write),
+            // Nobody there: the line is high.
+            _ => bytes.fill(0xff),
+        }
+        let channel = &mut self.channels[c];
+        if dma && !write {
+            ram.write(to, &bytes);
+        } else if !dma && control >> 2 & 3 != 1 {
+            let mut word = [0; 4];
+            word[..size].copy_from_slice(&bytes);
+            channel[4] = u32::from_be_bytes(word);
+        }
+        channel[3] &= !1;
+        channel[0] |= DONE;
+    }
+
+    pub fn advance(&mut self, _now: u64) {}
+
+    pub fn due(&self) -> u64 {
+        NEVER
+    }
+
+    pub fn interrupt(&self) -> bool {
+        self.channels.iter().any(|c| c[0] & c[0] << 1 & FLAGS != 0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_settings_are_read_whole() {
+        let (mut exi, ram, mut log) = (Exi::default(), Ram::default(), Log::default());
+        exi.set_language(1);
+        exi.write(&ram, &mut log, 0x00, 2 << 7, 0);
+        exi.write(&ram, &mut log, 0x10, 0x2000_0100, 0);
+        exi.write(&ram, &mut log, 0x0c, 3 << 4 | 1 << 2 | 1, 0);
+        exi.write(&ram, &mut log, 0x04, 0x1000, 0);
+        exi.write(&ram, &mut log, 0x08, 64, 0);
+        exi.write(&ram, &mut log, 0x0c, 2 | 1, 0);
+        assert_eq!(ram.number(0x1012, 1), 1);
+        let sum = (0x100c..0x1014)
+            .step_by(2)
+            .fold(0, |s, a| s + ram.number(a, 2));
+        assert_eq!(ram.number(0x1000, 2), sum);
+        assert_eq!(exi.read(0) & DONE, DONE);
+    }
+}

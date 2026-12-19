@@ -168,14 +168,15 @@ impl Emitter<'_, '_> {
                 self.b.ins().jump(block, &[]);
             }
             Some(&block) => {
-                // A loop: the devices must get their turn.
-                let mut left = self.load_state(types::I64, at::CYCLES);
                 if self.waits {
-                    // Nothing changes until something is due: go there at once.
-                    let none = self.b.ins().iconst(types::I64, 0);
-                    left = self.b.ins().smin(left, none);
-                    self.store_state(left, at::CYCLES);
+                    // The dispatcher knows whether anything can change before something is due.
+                    let one = self.number(1);
+                    self.store_state(one, at::WAITS);
+                    let to = self.number(to);
+                    return self.exit(to);
                 }
+                // A loop: the devices must get their turn.
+                let left = self.load_state(types::I64, at::CYCLES);
                 let due = self
                     .b
                     .ins()

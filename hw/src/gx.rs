@@ -1,0 +1,398 @@
+// SPDX-License-Identifier: MIT
+//! The graphics chip's command processor: it takes the commands out of memory and divides them into
+//! what they are. Nothing is drawn yet (docs/PLAN.md, M5); registers are kept, draws are counted, and what
+//! the game waits for (tokens, "all is drawn") is answered as soon as it is read.
+
+use rc_runtime::{physical, Ram};
+
+/// Control register of the command processor: read commands; stop at the breakpoint; its interrupt.
+const READING: u16 = 1;
+const BREAKPOINT: u16 = 1 << 1;
+const LINKED: u16 = 1 << 4;
+const BREAK_ALLOWED: u16 = 1 << 5;
+/// Its status: nothing to read, nothing to do, stopped at the breakpoint.
+const IDLE: u16 = 1 << 2 | 1 << 3;
+const STOPPED: u16 = 1 << 4;
+
+/// The pixel engine's interrupts: allowed, and there.
+const TOKEN_ALLOWED: u16 = 1;
+const FINISH_ALLOWED: u16 = 1 << 1;
+const TOKEN: u16 = 1 << 2;
+const FINISH: u16 = 1 << 3;
+
+/// What was counted since the last time somebody looked.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Counts {
+    pub draws: u32,
+    pub vertices: u32,
+    /// Pictures copied to where the screen shows them, and to textures.
+    pub shown: u32,
+    pub copied: u32,
+}
+
+pub struct Gx {
+    /// The pixel engine's registers.
+    pub bp: [u32; 256],
+    /// The command processor's own: matrix indices, vertex formats, arrays.
+    pub cp: [u32; 256],
+    /// The transform unit's memory and registers.
+    pub xf: Vec<u32>,
+    pub counts: Counts,
+    control: u16,
+    stopped: bool,
+    regs: [u16; 0x40],
+    pixel: [u16; 8],
+    token: u16,
+    /// The bytes of a command that is not whole yet.
+    begun: Vec<u8>,
+    pub failure: Option<String>,
+}
+
+impl Default for Gx {
+    fn default() -> Self {
+        Gx {
+            bp: [0; 256],
+            cp: [0; 256],
+            xf: vec![0; 0x1058],
+            counts: Counts::default(),
+            control: 0,
+            stopped: false,
+            regs: [0; 0x40],
+            pixel: [0; 8],
+            token: 0,
+            begun: Vec::new(),
+            failure: None,
+        }
+    }
+}
+
+/// The places in the command processor's registers: pairs of halves, the lower one first.
+const BASE: usize = 0x20;
+const END: usize = 0x24;
+const DISTANCE: usize = 0x30;
+const WRITTEN: usize = 0x34;
+const READ: usize = 0x38;
+const BREAK: usize = 0x3c;
+
+impl Gx {
+    fn pair(&self, at: usize) -> u32 {
+        u32::from(self.regs[at / 2]) | u32::from(self.regs[at / 2 + 1]) << 16
+    }
+
+    fn set_pair(&mut self, at: usize, v: u32) {
+        self.regs[at / 2] = v as u16;
+        self.regs[at / 2 + 1] = (v >> 16) as u16;
+    }
+
+    pub fn read_commands(&mut self, reg: u32) -> u16 {
+        match reg {
+            0x00 => IDLE | if self.stopped { STOPPED } else { 0 },
+            0x02 => self.control,
+            _ => self.regs.get(reg as usize / 2).copied().unwrap_or(0),
+        }
+    }
+
+    pub fn write_commands(&mut self, ram: &Ram, reg: u32, v: u16) {
+        match reg {
+            0x02 => {
+                self.control = v;
+                if v & BREAKPOINT == 0 {
+                    self.stopped = false;
+                }
+                self.consume(ram);
+            }
+            0x04 => {}
+            _ => {
+                if let Some(place) = self.regs.get_mut(reg as usize / 2) {
+                    *place = v;
+                }
+            }
+        }
+    }
+
+    pub fn read_pixels(&mut self, reg: u32) -> u16 {
+        match reg {
+            0x0e => self.token,
+            _ => self.pixel.get(reg as usize / 2).copied().unwrap_or(0),
+        }
+    }
+
+    pub fn write_pixels(&mut self, reg: u32, v: u16) {
+        match reg {
+            // (The interrupts are cleared by writing ones.)
+            0x0a => {
+                let there = self.pixel[5] & (TOKEN | FINISH) & !v;
+                self.pixel[5] = v & (TOKEN_ALLOWED | FINISH_ALLOWED) | there;
+            }
+            0..0x0e => self.pixel[reg as usize / 2] = v,
+            _ => {}
+        }
+    }
+
+    pub fn token_interrupt(&self) -> bool {
+        self.pixel[5] & (TOKEN | TOKEN_ALLOWED) == TOKEN | TOKEN_ALLOWED
+    }
+
+    pub fn finish_interrupt(&self) -> bool {
+        self.pixel[5] & (FINISH | FINISH_ALLOWED) == FINISH | FINISH_ALLOWED
+    }
+
+    pub fn command_interrupt(&self) -> bool {
+        self.stopped && self.control & BREAK_ALLOWED != 0
+    }
+
+    /// The processor's pipe put a block of 32 bytes into memory, into the ring from `ring.0` to `ring.1`.
+    pub fn written(&mut self, ram: &Ram, at: u32, ring: (u32, u32)) {
+        // It is ours if the two are told to share the ring.
+        if self.control & LINKED == 0 || self.pair(BASE) != ring.0 {
+            return;
+        }
+        let next = if at == ring.1 { ring.0 } else { at + 32 };
+        self.set_pair(WRITTEN, next);
+        self.set_pair(DISTANCE, self.pair(DISTANCE) + 32);
+        self.consume(ram);
+    }
+
+    /// Read and do what is in the ring.
+    fn consume(&mut self, ram: &Ram) {
+        while self.control & READING != 0 && self.pair(DISTANCE) >= 32 && !self.stopped {
+            let at = self.pair(READ);
+            if self.control & BREAKPOINT != 0 && at == self.pair(BREAK) {
+                self.stopped = true;
+                return;
+            }
+            let mut block = [0; 32];
+            ram.read(at, &mut block);
+            let next = if at == self.pair(END) {
+                self.pair(BASE)
+            } else {
+                at + 32
+            };
+            self.set_pair(READ, next);
+            self.set_pair(DISTANCE, self.pair(DISTANCE) - 32);
+            let mut bytes = std::mem::take(&mut self.begun);
+            bytes.extend(block);
+            let done = self.run(ram, &bytes, false);
+            bytes.drain(..done);
+            self.begun = bytes;
+        }
+    }
+
+    /// Do the whole commands in `bytes`: how many bytes they are.
+    fn run(&mut self, ram: &Ram, bytes: &[u8], in_list: bool) -> usize {
+        let mut at = 0;
+        while at < bytes.len() && self.failure.is_none() {
+            let Some(size) = self.command(ram, &bytes[at..], in_list) else {
+                break;
+            };
+            at += size;
+        }
+        at
+    }
+
+    /// Do the command at the begin of `b`: its size; none if it is not whole.
+    fn command(&mut self, ram: &Ram, b: &[u8], in_list: bool) -> Option<usize> {
+        let half = |at: usize| Some(u32::from(*b.get(at)?) << 8 | u32::from(*b.get(at + 1)?));
+        let word = |at: usize| Some(half(at)? << 16 | half(at + 2)?);
+        Some(match b[0] {
+            // Nothing; forget the vertices that were kept.
+            0x00 | 0x48 => 1,
+            0x08 => {
+                let v = word(2)?;
+                self.cp[usize::from(b[1])] = v;
+                6
+            }
+            0x10 => {
+                let (count, to) = (half(1)? as usize + 1, half(3)? as usize);
+                if b.len() < 5 + 4 * count {
+                    return None;
+                }
+                for i in 0..count {
+                    let v = word(5 + 4 * i)?;
+                    if let Some(x) = self.xf.get_mut(to + i) {
+                        *x = v;
+                    }
+                }
+                5 + 4 * count
+            }
+            // Matrices and lights out of one of four arrays.
+            0x20 | 0x28 | 0x30 | 0x38 => {
+                let v = word(1)?;
+                let array = 12 + usize::from(b[0] >> 3 & 3);
+                let (index, count, to) = (v >> 16, (v >> 12 & 15) + 1, v & 0xfff);
+                let from = self.cp[0xa0 + array] + index * self.cp[0xb0 + array];
+                for i in 0..count {
+                    if let Some(x) = self.xf.get_mut((to + i) as usize) {
+                        *x = ram.word(physical(from + 4 * i));
+                    }
+                }
+                5
+            }
+            0x40 => {
+                let (from, size) = (word(1)?, word(5)?);
+                if in_list {
+                    self.failure = Some("a list of graphics commands calls another".into());
+                    return None;
+                }
+                let mut list = vec![0; (size & 0x00ff_ffe0) as usize];
+                ram.read(physical(from), &mut list);
+                self.run(ram, &list, true);
+                9
+            }
+            0x61 => {
+                let v = word(1)?;
+                self.pixel_register((v >> 24) as usize, v & 0x00ff_ffff);
+                5
+            }
+            0x80..=0xbf => {
+                let count = half(1)?;
+                let size = 3 + (count * self.vertex_size(usize::from(b[0] & 7))) as usize;
+                if b.len() < size {
+                    return None;
+                }
+                self.counts.draws += 1;
+                self.counts.vertices += count;
+                size
+            }
+            n => {
+                self.failure = Some(format!("{n:#04x} is no graphics command"));
+                return None;
+            }
+        })
+    }
+
+    fn pixel_register(&mut self, n: usize, v: u32) {
+        // (0xfe says which bits of the next one are meant.)
+        let mask = std::mem::replace(&mut self.bp[0xfe], 0x00ff_ffff);
+        self.bp[n] = if n == 0xfe {
+            v
+        } else {
+            self.bp[n] & !mask | v & mask
+        };
+        match n {
+            0x45 if v & 2 != 0 => self.pixel[5] |= FINISH,
+            0x47 => self.token = v as u16,
+            0x48 => {
+                self.token = v as u16;
+                self.pixel[5] |= TOKEN;
+            }
+            0x52 if v & 1 << 14 != 0 => self.counts.shown += 1,
+            0x52 => self.counts.copied += 1,
+            _ => {}
+        }
+    }
+
+    /// How many bytes a vertex of format `n` has in the commands.
+    fn vertex_size(&self, n: usize) -> u32 {
+        let (low, high) = (self.cp[0x50], self.cp[0x60]);
+        let [a, b, c] = [self.cp[0x70 + n], self.cp[0x80 + n], self.cp[0x90 + n]];
+        // How an attribute is there: not at all, itself, or the number (one byte or two) of one in an array.
+        let part = |how: u32, size: u32| match how & 3 {
+            0 => 0,
+            1 => size,
+            n => n - 1,
+        };
+        let number = |kind: u32| [1, 1, 2, 2, 4, 4, 4, 4][(kind & 7) as usize];
+        // A byte for each matrix' number.
+        let mut size = (low & 0x1ff).count_ones();
+        size += part(low >> 9, (2 + (a & 1)) * number(a >> 1));
+        let normal = low >> 11 & 3;
+        let one = 3 * number(a >> 10);
+        size += match (a >> 9 & 1, a >> 31) {
+            (0, _) => part(normal, one),
+            // Three of them, in an array with one number or with three.
+            (_, 1) if normal > 1 => 3 * part(normal, one),
+            _ => part(normal, 3 * one),
+        };
+        let colour = |kind: u32| [2, 3, 4, 2, 3, 4, 4, 4][(kind & 7) as usize];
+        size += part(low >> 13, colour(a >> 14));
+        size += part(low >> 15, colour(a >> 18));
+        let texture = [
+            (a >> 21 & 1, a >> 22),
+            (b & 1, b >> 1),
+            (b >> 9 & 1, b >> 10),
+            (b >> 18 & 1, b >> 19),
+            (b >> 27 & 1, b >> 28),
+            (c >> 5 & 1, c >> 6),
+            (c >> 14 & 1, c >> 15),
+            (c >> 23 & 1, c >> 24),
+        ];
+        for (i, (two, kind)) in texture.into_iter().enumerate() {
+            size += part(high >> (2 * i), (1 + two) * number(kind));
+        }
+        size
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A ring of 64 bytes at 0x1000, and the commands written into it as the pipe does.
+    fn send(g: &mut Gx, ram: &Ram, mut commands: Vec<u8>) {
+        commands.resize(commands.len().next_multiple_of(32), 0);
+        for block in commands.chunks(32) {
+            let at = g.pair(WRITTEN);
+            ram.write(at, block);
+            g.written(ram, at, (0x1000, 0x1020));
+        }
+    }
+
+    fn started() -> (Gx, Ram) {
+        let (mut g, ram) = (Gx::default(), Ram::default());
+        for (at, v) in [
+            (BASE, 0x1000),
+            (END, 0x1020),
+            (WRITTEN, 0x1000),
+            (READ, 0x1000),
+        ] {
+            g.set_pair(at, v);
+        }
+        g.write_commands(&ram, 0x02, READING | LINKED);
+        (g, ram)
+    }
+
+    #[test]
+    fn commands_over_the_blocks_borders() {
+        let (mut g, ram) = started();
+        let mut c = Vec::new();
+        // Vertices: a position of three singles and a colour of four bytes.
+        for (reg, v) in [(0x50, 1u32 << 9 | 1 << 13), (0x70, 1 | 4 << 1 | 5 << 14)] {
+            c.extend([0x08, reg]);
+            c.extend(v.to_be_bytes());
+        }
+        c.extend([0x80, 0, 4]);
+        c.extend([0x55; 64]);
+        c.extend([0x61, 0x45, 0, 0, 2, 0x61, 0x47, 0, 0x12, 0x34]);
+        send(&mut g, &ram, c);
+        assert_eq!(g.failure, None);
+        assert_eq!((g.counts.draws, g.counts.vertices), (1, 4));
+        assert_eq!(g.read_pixels(0x0e), 0x1234);
+        assert!(!g.finish_interrupt());
+        g.write_pixels(0x0a, FINISH_ALLOWED);
+        assert!(g.finish_interrupt());
+        g.write_pixels(0x0a, FINISH_ALLOWED | FINISH);
+        assert!(!g.finish_interrupt());
+        assert_eq!(g.pair(DISTANCE), 0);
+    }
+
+    #[test]
+    fn lists_and_masks() {
+        let (mut g, ram) = started();
+        ram.write(
+            0x2000,
+            &[
+                0x61, 0xfe, 0, 0, 0xf0, 0x61, 0x10, 0, 0, 0xab, 0x61, 0x11, 0, 0, 0xcd,
+            ],
+        );
+        send(&mut g, &ram, vec![0x40, 0x80, 0, 0x20, 0, 0, 0, 0, 32]);
+        assert_eq!((g.bp[0x10], g.bp[0x11]), (0xa0, 0xcd));
+    }
+
+    #[test]
+    fn what_is_no_command_is_told() {
+        let (mut g, ram) = started();
+        send(&mut g, &ram, vec![0x77]);
+        assert!(g.failure.is_some());
+    }
+}

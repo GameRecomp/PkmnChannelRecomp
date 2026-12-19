@@ -14,7 +14,9 @@ mod ram;
 pub use code::Code;
 pub use ram::Ram;
 
-use rc_abi::{msr, physical, spr, Cpu, Helpers, Lifted, RAM_SIZE};
+pub use rc_abi::{physical, Cpu, RAM_SIZE};
+
+use rc_abi::{msr, spr, Helpers, Lifted};
 use rc_interp::{Bus, Stop};
 use std::ffi::c_void;
 
@@ -90,6 +92,8 @@ struct Host<D> {
     decremented: bool,
     fault: Option<Fault>,
     pc: u32,
+    /// A device's register was accessed: what it says may depend on the time.
+    asked: bool,
 }
 
 impl<D: Devices> Host<D> {
@@ -124,6 +128,7 @@ impl<D: Devices> Bus for Host<D> {
             return bytes.iter().fold(0, |v, &b| v << 8 | u64::from(b));
         }
         if REGISTERS.contains(&at) {
+            self.asked = true;
             return self
                 .devices
                 .read(&self.ram, at - REGISTERS.start, size, self.now);
@@ -245,6 +250,7 @@ impl<D: Devices> Machine<D> {
             decremented: false,
             fault: None,
             pc: 0,
+            asked: false,
         });
         Machine {
             cpu,
@@ -285,7 +291,12 @@ impl<D: Devices> Machine<D> {
                 return Ok(());
             }
             match self.code.at(self.cpu.pc) {
-                Some(f) => self.enter(f),
+                Some(f) => {
+                    self.enter(f);
+                    if self.cpu.waits != 0 {
+                        self.wait();
+                    }
+                }
                 None => self.step(),
             }
         }
@@ -329,6 +340,15 @@ impl<D: Devices> Machine<D> {
         // SAFETY: `code` gives functions for their own entries only; the state is this machine's, `host` is set, and the
         // memory has the size the code expects (`Ram`).
         unsafe { f(cpu, ram) };
+    }
+
+    /// A loop only looks whether something changed. If that is memory, nothing does before something is due:
+    /// go there at once. A device is asked again, as its answer may come with the time alone.
+    fn wait(&mut self) {
+        self.cpu.waits = 0;
+        if !std::mem::take(&mut self.host.asked) {
+            self.cpu.cycles = self.cpu.cycles.min(0);
+        }
     }
 
     fn step(&mut self) {

@@ -1,12 +1,9 @@
 // SPDX-License-Identifier: MIT
 //! The CPU's state as the translated code, the interpreter and the runtime share it.
 //!
-//! Translated code knows the fields by their offsets ([`at`]), so [`FORMAT`] changes with them.
+//! Translated code knows the fields by their offsets ([`at`]).
 
 use std::ffi::c_void;
-
-/// What a blob of translated code must say to be run with this state.
-pub const FORMAT: u32 = 1;
 
 /// The console's memory, at physical address 0. Who allocates it adds [`RAM_SPARE`] bytes, so that an access
 /// that begins within it ends within the allocation.
@@ -97,6 +94,8 @@ pub struct Cpu {
     pub fpscr: u32,
     /// How long until something else is due: counted down by what runs.
     pub cycles: i64,
+    /// Set by translated code that came back from a loop which only waits for a change in memory.
+    pub waits: u32,
     /// What `lwarx` reserved, its lowest bit set; or 0.
     pub reserved: u32,
     pub segments: [u32; 16],
@@ -121,6 +120,7 @@ pub mod at {
     pub const CA: i32 = offset_of!(Cpu, ca) as i32;
     pub const SO: i32 = offset_of!(Cpu, so) as i32;
     pub const CYCLES: i32 = offset_of!(Cpu, cycles) as i32;
+    pub const WAITS: i32 = offset_of!(Cpu, waits) as i32;
     pub const SPR: i32 = offset_of!(Cpu, spr) as i32;
     pub const HELPERS: i32 = offset_of!(Cpu, helpers) as i32;
 }
@@ -141,6 +141,7 @@ impl Default for Cpu {
             count: 0,
             fpscr: 0,
             cycles: 0,
+            waits: 0,
             reserved: 0,
             segments: [0; 16],
             spr: [0; 1024],

@@ -1,17 +1,44 @@
 // SPDX-License-Identifier: MIT
 //! All of a program's functions in one file.
 //!
-//! Little-endian: the header ([`HEADER`] bytes: magic, the state's format ([`rc_abi::FORMAT`]), the version
-//! of the lifter, the target, the number of entries, where the code begins, its size, 0, the SHA-256 of the executable);
+//! Little-endian: the header ([`HEADER`] bytes: magic, the lifter's [`VERSION`], 0, the target, the number of entries, where the code begins, its size, 0, the SHA-256 of the executable);
 //! the entries (address, offset in the code), by their addresses; the code. Nothing in it depends on where it is loaded.
+
+// (The sources are longer than what a constant may usually take to calculate.)
+#![allow(long_running_const_eval)]
 
 use crate::{Compiler, Error, Target};
 use rc_disc::Dol;
 use sha2::{Digest, Sha256};
 
 const MAGIC: &[u8; 4] = b"RCGC";
-/// Counted up when the same executable gives other code.
-pub const VERSION: u32 = 1;
+/// The lifter's version: a number made of the sources that decide what code comes out, so that nobody has to
+/// count it up, and no code of an older lifter is run by mistake.
+pub const VERSION: u32 = {
+    let sources = [
+        include_bytes!("blob.rs").as_slice(),
+        include_bytes!("emit.rs"),
+        include_bytes!("float.rs"),
+        include_bytes!("lib.rs"),
+        include_bytes!("memory.rs"),
+        include_bytes!("state.rs"),
+        include_bytes!("../../rc-discover/src/lib.rs"),
+        include_bytes!("../../rc-ppc/src/lib.rs"),
+        include_bytes!("../../../../runtime/abi/src/lib.rs"),
+    ];
+    // FNV-1a.
+    let mut hash = 0x811c_9dc5u32;
+    let mut i = 0;
+    while i < sources.len() {
+        let mut at = 0;
+        while at < sources[i].len() {
+            hash = (hash ^ sources[i][at] as u32).wrapping_mul(0x0100_0193);
+            at += 1;
+        }
+        i += 1;
+    }
+    hash
+};
 const HEADER: usize = 64;
 /// Functions begin at multiples of this.
 const ALIGN: usize = 16;
@@ -40,8 +67,8 @@ pub fn make(file: &[u8], compiler: &Compiler) -> Result<Vec<u8>, Error> {
     let start = (HEADER + entries.len() * 8).next_multiple_of(ALIGN);
     let mut out = MAGIC.to_vec();
     for v in [
-        rc_abi::FORMAT,
         VERSION,
+        0,
         compiler.target().id(),
         entries.len() as u32,
         start as u32,
@@ -71,7 +98,7 @@ pub fn read(blob: &[u8], file: &[u8], target: Target) -> Result<Blob, Error> {
         return no("not what it should be");
     }
     let header = |i: usize| word(4 + 4 * i).expect("the header is there");
-    if [header(0), header(1)] != [rc_abi::FORMAT, VERSION] {
+    if header(0) != VERSION {
         return no("of another version of the program");
     }
     if header(2) != target.id() {

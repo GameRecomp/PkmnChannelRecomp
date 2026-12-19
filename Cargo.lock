@@ -334,6 +334,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "pkmnchannel"
+version = "0.1.0"
+dependencies = [
+ "rc-disc",
+ "rc-hw",
+ "rc-lift",
+ "rc-manifest",
+ "rc-runtime",
+ "sha2",
+]
+
+[[package]]
 name = "proc-macro2"
 version = "1.0.107"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -380,6 +392,14 @@ version = "0.1.0"
 dependencies = [
  "rc-disc",
  "rc-ppc",
+]
+
+[[package]]
+name = "rc-hw"
+version = "0.1.0"
+dependencies = [
+ "rc-disc",
+ "rc-runtime",
 ]
 
 [[package]]
