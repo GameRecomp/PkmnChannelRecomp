@@ -19,7 +19,11 @@ optimised in them too.
 |---|---|
 | `--language en\|de\|fr\|es\|it` | the console's language |
 | `--headless <seconds>` | no window: so many seconds of the console's time, as fast as it goes, then what was counted |
-| `--input '5:start 7.5:a'` | what the player does in such a run: seconds and buttons, each held for 0.2 s |
+| `--input '5:start 7.5:a'` | what the player does in such a run: seconds and buttons (or `stick-left` and so on), each held for 0.2 s |
+| `--screenshot '5:a.ppm 7.5:b.ppm'` | pictures of such a run; only what is near one is drawn |
+| `--sound <file>` | its sound as a WAV file |
+| `--user <folder>` | where the memory card is; without a window nowhere if not given |
+| `--scale <n>` | n times as many pixels each way (2 in the window) |
 | `--fullscreen` | F11 and Alt+Enter switch it |
 | `--log` | what the devices are asked for |
 | `--interpret` | nothing translated: slow, to tell the lifter's mistakes from others |
@@ -35,6 +39,9 @@ In the window, with a gamepad by its buttons' places (A is the lowest), or the k
 | L, R, start | Q, W, Enter |
 
 `WGPU_BACKEND` (`vulkan`, `gl`, `dx12`, `metal`) chooses how wgpu draws.
+
+In the window the card is `memory-card-a.raw` in `~/.local/share/pkmnchannelrecomp` (`%APPDATA%`, `~/Library/Application Support`).
+Use `--user target/try` for trials.
 
 Translated code is made again by itself when the lifter's sources change.
 

@@ -24,6 +24,10 @@ with Cranelift, the console's hardware in Rust, wgpu for the picture, SDL3 for w
 - A guest call is no host call: each function returns to the dispatcher with the next address. Guest threads and
   interrupts therefore need nothing special.
 
+- **The time moves only in the dispatcher.** `cpu.cycles` is what is left until the next thing is due, so setting it to 0 is a jump in time. The
+  SDK and the sound library measure time and act on it.
+- What was found with a script can be found again: runs without a window are the same each time.
+
 ## Conventions
 
 - Everything in the repository is in English; the maintainer writes in German or English.

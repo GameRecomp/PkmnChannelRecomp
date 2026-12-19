@@ -10,8 +10,8 @@ replacement for the GameCube's hardware, written in Rust: wgpu for the picture, 
 
 ## State
 
-**The beginning: not playable.** The game's translated code runs, but nothing is drawn yet and there is no sound: the window
-stays black. What works and what comes next: [docs/PLAN.md](docs/PLAN.md).
+**Early.** The game starts, with graphics and sound, and was run by a script through the title, the menu, the opening and the first
+episode. Nobody has played it by hand yet, and saving is not tried. What works and what comes next: [docs/PLAN.md](docs/PLAN.md).
 
 It takes the European version (`GPAP01`), as `.iso` or `.gcz`.
 

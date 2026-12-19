@@ -1,9 +1,9 @@
 # Plan
 
-**Where it stands (2026-12-19):** M0 to M4 are done. The game's own code, all of it translated, starts, loads its models and
-sounds, streams its videos from the disc and draws some 5,000 times a second, for minutes and without a fault; in a dev build
-about eight times as fast as the console. The window shows the console's picture, and the controller reaches the game. **The
-picture is black**: the drawing itself is not done yet, and there is no sound. Next: the graphics (M5), the largest part.
+**Where it stands (2026-12-19):** M0 to M4 are done, M5 to M7 work as far as the game was played. With graphics, sound, the memory
+card and the clock it was run, by a script, from the logos through the title, the menu, formatting the card, the opening and the professor to the
+end of the first episode: 15 minutes of the console's time without a fault. Not yet seen: a room with the partner to walk in, saving a game and
+loading it, languages but English, a real GPU, a sound device, a gamepad. Next: those, by hand.
 
 ## Goals
 
@@ -26,15 +26,21 @@ picture is black**: the drawing itself is not done yet, and there is no sound. N
 - [x] **M3 Start**: runtime and the devices the SDK asks for until the game's main loop runs, without a window
 - [x] **M4 Window**: SDL3 and wgpu, input to the controller, the picture in the external frame buffer
 - [ ] **M5 Graphics**: wgpu draws what the commands say
-  - [x] the command stream divided into commands, the vertices' sizes, tokens and "all is drawn"
-  - [ ] vertices read out of the stream and the arrays, transformed, drawn in one colour into a picture of 640 by 528
-  - [ ] depth, blending, culling, scissors, the viewport
-  - [ ] textures: the formats the game uses, palettes, mipmaps
-  - [ ] the TEV and the transform unit's lights and texture coordinates as WGSL, a pipeline for each setting
-  - [ ] copies to textures; the picture shown straight from the GPU, not through the console's memory
-  - [ ] scripted pictures (`--screenshot`) to compare
-- [ ] **M6 Sound**: what the sound library asks of the DSP, the videos' sound
-- [ ] **M7 Saving**: memory cards as files, clock and settings
+  - [x] the command stream, vertices from it and from arrays, matrices, lights, texture coordinates (on the processor)
+  - [x] depth, blending, culling, scissors, the viewport; lines and points
+  - [x] textures of every format, palettes, smaller levels; kept until their memory changes
+  - [x] the TEV as WGSL, a shader for each setting; depth from a texture
+  - [x] copies to textures and to the screen, on the GPU only
+  - [x] pictures of scripted runs
+  - [ ] copies the game reads back (the painting programs); copies of depth
+  - [ ] fog, indirect textures: no draw used them so far, and nothing tells if one does
+  - [ ] compared with the console's pictures by somebody who knows them; speed on a real GPU
+- [ ] **M6 Sound**: what the sound library asks of the DSP
+  - [x] voices of all formats, pitch, volumes, the buses the game works on, the speakers
+  - [ ] heard by a person; the DSP's own filter for pitches, the delay between the ears
+- [ ] **M7 Saving**
+  - [x] a memory card as a file, formatted by the game; the clock, from the system's
+  - [ ] saved and loaded; the settings memory kept (the language is an option)
 - [ ] **M8 Played through**: by hand, in every language; speed
 - [ ] **M9 Release**: packages, other platforms, the other versions
 
@@ -42,7 +48,7 @@ picture is black**: the drawing itself is not done yet, and there is no sound. N
 
 - Condition fields are written back at every block's end, also where the next block sets them again.
 - A call goes to the dispatcher and back; `return_call` to a known function would save that.
-- `fmadd` and its like for doubles, the quantised loads of integers and the indexed ones go to the interpreter.
+- The quantised loads and stores of integers and the indexed ones go to the interpreter.
 
 ## Risks
 
@@ -64,3 +70,8 @@ picture is black**: the drawing itself is not done yet, and there is no sound. N
 | 2026-12-19 | **The interpreter is kept for good**: for code the SDK copies to the exception vectors, for rare instructions, and to check the lifter. |
 | 2026-12-19 | **No leaked material, and nothing that may be made from it** (the maintainer's rule; [SOURCES.md](SOURCES.md)). libogc and decompilations are left out too, as their origin is disputed or cannot be checked. |
 | 2026-12-19 | **The DSP's programs are not translated.** The sound library's is known by the orders it gets; each is answered when its time is over. Loops that wait for memory to change end the time slice, those that ask a device do not: the SDK measures the sound's clock in one. |
+| 2026-12-19 | **Vertices are transformed and lit on the processor**, not in a shader: it can be tested to the last number, each vertex may name its own matrices, and the game has some 26,000 a picture. Only the TEV is WGSL. |
+| 2026-12-19 | **Copies of the picture stay on the GPU.** The console's memory keeps what was there; a texture at that place is the copy until the game writes to it. |
+| 2026-12-19 | **The pipe to the graphics chip is written by translated code itself**, 32 bytes before the runtime is called: hundreds of millions of writes a minute go there. |
+| 2026-12-19 | **The floating-point unit can be off**, as on the console: the SDK saves its registers only when somebody else uses them, and interrupts overwrote them without. Blocks that need it look first, where they can be entered. |
+| 2026-12-19 | **Nothing but the dispatcher moves the time on.** Code that wants something of it says so (`rc_abi::asks`). |

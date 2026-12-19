@@ -6,6 +6,7 @@
 |---|---|---|
 | Program | `app` (`pkmnchannel`) | puts the others together: the options, the window's stage, the run without a window |
 | Games | `games/` | facts: manifests |
+| Graphics | `gfx` (`rc-gfx`) | what the graphics chip's commands look like, with wgpu |
 | Hardware | `hw` (`rc-hw`) | the GameCube's devices behind their registers |
 | Runtime | `runtime` (`rc-runtime`), `runtime/abi` (`rc-abi`) | the CPU's state, memory, the dispatcher, exceptions, time |
 | Platform | `platform` (`rc-platform`) | the window, input, sound (SDL3) and the surface (wgpu) |
@@ -58,17 +59,28 @@ The game contains its SDK, so what we replace is what the SDK talks to: the regi
 | Video: the beam, retrace interrupts, where the picture is | `vi.rs` |
 | Disc drive | `di.rs` |
 | Controllers | `si.rs` |
-| Clock, settings memory, memory cards | `exi.rs` |
-| Sound: its memory, DMA, the DSP's mailboxes | `dsp.rs`, `ai.rs` |
+| Clock, settings memory, the memory card | `exi.rs`, `card.rs` |
+| Sound: its memory, DMA, the DSP's mailboxes; what its program does | `dsp.rs`, `ai.rs`; `mixer.rs` |
 | Graphics: command processor, pixel engine | `gx.rs` |
 
 The DSP's programs are not translated but known by what they do, as the sound library expects.
+
+## The graphics (`gfx/`)
+
+`hw/src/gx.rs` divides the commands and keeps the registers; each draw and each copy goes to a `Drawer`, which is `rc_gfx::Renderer`.
+
+1. `vertex.rs` reads the vertices, `transform.rs` gives them their place, colour and texture coordinates.
+2. `texture.rs` unpacks what the units are set to, once for each content; a place the picture was copied to is the copy.
+3. `tev.rs` makes a shader of the TEV's settings, numbers (colours, references) apart, so there are few.
+4. `render.rs` gathers draws, those with the same settings as one, until a copy: then they are one render pass.
+
+A copy for the screen goes to `Screens` under its address, where the window finds the one the video interface shows.
 
 ## The program (`app/`)
 
 The window is the main thread's, as SDL demands. The game runs on a thread of its own, no faster than the console: after each
 quarter of a field it takes what the player does and sleeps until that time has come. After each field it hands over the
-picture the video interface shows, as it is in the console's memory (Y U Y V); `present.wgsl` makes colours of it and puts
-it on the window, 4 to 3.
+picture the video interface shows; `present.wgsl` puts it on the window, 4 to 3. `sound.rs` is between the game's thread and
+the sound device. The memory card is written to the player's folder once a second, if the game changed it.
 
 `headless.rs` is the same without a window and without waiting; the player is a script.

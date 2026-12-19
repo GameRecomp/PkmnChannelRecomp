@@ -37,10 +37,29 @@ Two threads: the game's (priority 16) and one that reads the disc (15).
 ## Sound
 
 Every 5 ms the sound library sends its DSP program the word `0xbabe0000` plus a length, then the address of a list of commands. It goes on when
-the program answers `0xdcd10001`. The sound it made is played by the sound interface's DMA from two blocks of 0x280 bytes
-in turn, at 32,000 pairs of samples a second. What the list says **(open)**.
+the program answers `0xdcd10001`. The sound it made is played by the sound interface's DMA from blocks of 0x280 bytes
+in turn, at 32,000 pairs of samples a second.
+
+- Commands the game was seen to use: 0 (what the buses begin with), 2 and 3 (the voices' first block; mix them), 0x10 (the second
+  other bus to memory, and back what came of it), 6 and 9 (the main bus to memory, add from memory), 0x11 (the last
+  surround, one side turned around), 0x0e (finish), 0x0f (the end).
+- A voice's block is the one of the AX family of programs; `hw/src/mixer.rs` names the halves.
+- **Voices are given up when time is short**: `0x8012c964` adds up what the list will cost the DSP, from the time that passed since the
+  block before was played. 5 ms too late and every voice is ended, the stream of a video too, which then stands still for ever.
+- A video's pictures follow its sound: without it they stop at the first seconds.
 
 ## Graphics
 
 The ring for commands is 256 KB at `0x8047c0c0`; its end is given as the address of its last word. The game waits for "all is
 drawn" after each picture.
+
+- A scene has some 2,000 draws and 26,000 vertices, 60 pictures a second. What the television in the game shows is drawn first, 448 by
+  336, and copied to a texture.
+- Textures: mostly C4, C8 and CMPR, also I8, IA8, RGB5A3, RGBA8. Up to four TEV stages. Embossing is used, depth from a texture too; fog and
+  indirect textures were not seen up to the title.
+- **Addresses in the chip's registers have 21 bits** (in units of 32 bytes); the game leaves others above them for palettes.
+
+## The player's way
+
+Title, NEW GAME, the card (it offers to format an empty one), the date and time to confirm, the opening, a name for the player,
+then the first part of a film (`Apart.h4m`, from 2 to 8 minutes after the start).
