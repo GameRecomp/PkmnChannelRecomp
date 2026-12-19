@@ -34,7 +34,9 @@ loading it, languages but English, a real GPU, a sound device, a gamepad. Next: 
   - [x] pictures of scripted runs
   - [ ] copies the game reads back (the painting programs); copies of depth
   - [ ] fog, indirect textures: no draw used them so far, and nothing tells if one does
+  - [x] the GPU on a thread of its own; about 1.4 times the console's speed in the opening's meadow, in a virtual machine
   - [ ] compared with the console's pictures by somebody who knows them; speed on a real GPU
+  - [ ] vertices on another thread than the game: they are half of its time
 - [ ] **M6 Sound**: what the sound library asks of the DSP
   - [x] voices of all formats, pitch, volumes, the buses the game works on, the speakers
   - [ ] heard by a person; the DSP's own filter for pitches, the delay between the ears
@@ -75,3 +77,6 @@ loading it, languages but English, a real GPU, a sound device, a gamepad. Next: 
 | 2026-12-19 | **The pipe to the graphics chip is written by translated code itself**, 32 bytes before the runtime is called: hundreds of millions of writes a minute go there. |
 | 2026-12-19 | **The floating-point unit can be off**, as on the console: the SDK saves its registers only when somebody else uses them, and interrupts overwrote them without. Blocks that need it look first, where they can be entered. |
 | 2026-12-19 | **Nothing but the dispatcher moves the time on.** Code that wants something of it says so (`rc_abi::asks`). |
+| 2026-12-20 | **Debug builds draw with OpenGL first, releases with whatever there is** (the maintainer's call, as in the sister projects). In both an adapter that draws on the processor is taken only if there is no other: in a virtual machine Vulkan is such a one, while OpenGL reaches the host's GPU. `WGPU_BACKEND` decides when it is set. |
+| 2026-12-20 | **The GPU belongs to one thread, the painter** (`gfx/src/paint.rs`): the driver's part took as long as the game's code. The game's thread reads what the draws need at the time the chip would, and gives it away in batches, whose memory comes back to be used again. |
+| 2026-12-20 | **The window draws only when there is a new picture**, and does not wait for the display with OpenGL: it would keep the driver from the painter. |

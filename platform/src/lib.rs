@@ -39,6 +39,12 @@ pub trait Stage {
     /// Input, and the window's changes, in the order they came.
     fn event(&mut self, event: &Event);
 
+    /// Whether there is something new to draw. Nothing is drawn for nothing: with OpenGL only one thread at a time has
+    /// the driver, and a stage may have others that draw.
+    fn ready(&mut self) -> bool {
+        true
+    }
+
     /// Draw one frame.
     fn frame(&mut self, window: &mut Window, frame: &mut Frame<'_>) -> Next;
 }

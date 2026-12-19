@@ -7,6 +7,8 @@ pub struct Gpu {
     pub queue: wgpu::Queue,
     /// The surface's format.
     pub format: wgpu::TextureFormat,
+    /// It draws on the processor.
+    pub slow: bool,
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
 }
@@ -55,12 +57,18 @@ impl Gpu {
             .ok_or("the graphics adapter cannot draw on this window")?;
         // The game's colours are sRGB values already: no conversion on the way to the screen.
         config.format = config.format.remove_srgb_suffix();
-        config.present_mode = wgpu::PresentMode::AutoVsync;
+        // With OpenGL waiting for the display would keep the driver from the threads that draw.
+        config.present_mode = if adapter.get_info().backend == wgpu::Backend::Gl {
+            wgpu::PresentMode::AutoNoVsync
+        } else {
+            wgpu::PresentMode::AutoVsync
+        };
         surface.configure(&device, &config);
         Ok(Gpu {
             device,
             queue,
             format: config.format,
+            slow: slow(&adapter),
             surface,
             config,
         })
@@ -105,6 +113,11 @@ pub(crate) fn ways() -> Vec<wgpu::Backends> {
     }
 }
 
+/// Whether an adapter draws on the processor.
+fn slow(a: &wgpu::Adapter) -> bool {
+    a.get_info().device_type == wgpu::DeviceType::Cpu
+}
+
 /// The best adapter: one that draws on the processor only if there is no other.
 fn adapter(
     instance: &wgpu::Instance,
@@ -115,7 +128,6 @@ fn adapter(
         ..Default::default()
     }))
     .map_err(|e| format!("no graphics adapter: {e}"))?;
-    let slow = |a: &wgpu::Adapter| a.get_info().device_type == wgpu::DeviceType::Cpu;
     let mut chosen = best;
     if slow(&chosen) {
         let all = pollster::block_on(instance.enumerate_adapters(wgpu::Backends::all()));

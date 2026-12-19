@@ -29,7 +29,7 @@ fn lock(s: &Mutex<Shared>) -> MutexGuard<'_, Shared> {
     s.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-pub fn run(options: &Options, fullscreen: bool, scale: u32) -> Result<(), String> {
+pub fn run(options: &Options, fullscreen: bool, scale: Option<u32>) -> Result<(), String> {
     let shared = Arc::new(Mutex::new(Shared::default()));
     let window = WindowOptions {
         title: "Pkmn Channel".into(),
@@ -72,6 +72,7 @@ fn game(
     let mut fields = 0;
     let mut began = Instant::now();
     let mut keep_at = CLOCK;
+    let mut speed = options.speed.then(Speed::default);
     loop {
         {
             let s = lock(shared);
@@ -80,6 +81,7 @@ fn game(
             }
             machine.devices().set_pads([Some(s.pad), None, None, None]);
         }
+        let worked = Instant::now();
         machine.run(PART).map_err(|e| e.to_string())?;
         let (samples, rate) = machine.devices().take_sound();
         sound::put(&samples, rate);
@@ -98,6 +100,13 @@ fn game(
             keep_at = machine.now() + CLOCK;
             game::keep_card(&mut machine, options.user.as_deref())?;
         }
+        if let Some(s) = &mut speed {
+            s.tell(
+                machine.now(),
+                machine.devices().gx.counts.shown,
+                worked.elapsed(),
+            );
+        }
         // Not faster than the console; what is lost is not made up for.
         let due = Duration::from_secs_f64(machine.now() as f64 / CLOCK as f64);
         let passed = began.elapsed();
@@ -110,10 +119,48 @@ fn game(
     game::keep_card(&mut machine, options.user.as_deref())
 }
 
+/// How fast it goes, once in two seconds.
+struct Speed {
+    since: Instant,
+    from: (u64, u32),
+    worked: Duration,
+}
+
+impl Default for Speed {
+    fn default() -> Self {
+        Speed {
+            since: Instant::now(),
+            from: (0, 0),
+            worked: Duration::ZERO,
+        }
+    }
+}
+
+impl Speed {
+    fn tell(&mut self, now: u64, pictures: u32, worked: Duration) {
+        self.worked += worked;
+        let passed = self.since.elapsed().as_secs_f64();
+        if passed < 2.0 {
+            return;
+        }
+        let game = (now - self.from.0) as f64 / CLOCK as f64;
+        eprintln!(
+            "[speed] {:.0} % of the console's, {:.0} pictures a second, {:.0} % of the time is work",
+            game / passed * 100.0,
+            f64::from(pictures - self.from.1) / passed,
+            self.worked.as_secs_f64() / passed * 100.0
+        );
+        *self = Speed {
+            from: (now, pictures),
+            ..Speed::default()
+        };
+    }
+}
+
 struct Player {
     options: Options,
-    /// Pixels drawn for one of the console's, each way.
-    scale: u32,
+    /// Pixels drawn for one of the console's, each way; none: what fits the GPU.
+    scale: Option<u32>,
     game: Option<std::thread::JoinHandle<()>>,
     shared: Arc<Mutex<Shared>>,
     input: Input,
@@ -132,7 +179,8 @@ impl Stage for Player {
         self.present = Some(Present::new(gpu));
         let screens = Screens::default();
         let (device, queue) = (gpu.device.clone(), gpu.queue.clone());
-        let renderer = Renderer::new(device, queue, self.scale, screens.clone());
+        let scale = self.scale.unwrap_or(if gpu.slow { 1 } else { 2 });
+        let renderer = Renderer::new(device, queue, scale, screens.clone());
         let (options, shared) = (self.options.clone(), self.shared.clone());
         self.game = Some(std::thread::spawn(move || {
             let ended = game(&options, &shared, renderer, &screens).err();
@@ -144,13 +192,19 @@ impl Stage for Player {
         self.input.event(event);
     }
 
+    fn ready(&mut self) -> bool {
+        let mut s = lock(&self.shared);
+        // (Here, as this is asked all the time.)
+        s.pad = self.input.pad();
+        s.picture.is_some() || s.ended.is_some()
+    }
+
     fn frame(&mut self, _: &mut Window, frame: &mut Frame<'_>) -> Next {
         let picture = {
             let mut s = lock(&self.shared);
             if s.ended.is_some() {
                 return Next::Quit;
             }
-            s.pad = self.input.pad();
             s.picture.take()
         };
         let present = self.present.as_mut().expect("made in `enter`");

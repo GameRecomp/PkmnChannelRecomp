@@ -72,7 +72,9 @@ The DSP's programs are not translated but known by what they do, as the sound li
 1. `vertex.rs` reads the vertices, `transform.rs` gives them their place, colour and texture coordinates.
 2. `texture.rs` unpacks what the units are set to, once for each content; a place the picture was copied to is the copy.
 3. `tev.rs` makes a shader of the TEV's settings, numbers (colours, references) apart, so there are few.
-4. `render.rs` gathers draws, those with the same settings as one, until a copy: then they are one render pass.
+4. `render.rs` gathers draws, those with the same settings as one, until a copy.
+5. `paint.rs`, on a thread of its own, makes a render pass of them. It alone talks to the GPU; textures have numbers the renderer gives
+   them.
 
 A copy for the screen goes to `Screens` under its address, where the window finds the one the video interface shows.
 

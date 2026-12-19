@@ -23,7 +23,7 @@ optimised in them too.
 | `--screenshot '5:a.ppm 7.5:b.ppm'` | pictures of such a run; only what is near one is drawn |
 | `--sound <file>` | its sound as a WAV file |
 | `--user <folder>` | where the memory card is; without a window nowhere if not given |
-| `--scale <n>` | n times as many pixels each way (2 in the window) |
+| `--scale <n>` | n times as many pixels each way (in the window 2 with a GPU, else 1) |
 | `--fullscreen` | F11 and Alt+Enter switch it |
 | `--log` | what the devices are asked for |
 | `--interpret` | nothing translated: slow, to tell the lifter's mistakes from others |
@@ -38,7 +38,11 @@ In the window, with a gamepad by its buttons' places (A is the lowest), or the k
 | A, B, X, Y, Z | X, Z, S, A, D |
 | L, R, start | Q, W, Enter |
 
-`WGPU_BACKEND` (`vulkan`, `gl`, `dx12`, `metal`) chooses how wgpu draws.
+`WGPU_BACKEND` (`vulkan`, `gl`, `dx12`, `metal`) chooses how wgpu draws. Without it a debug build tries OpenGL first, a release takes what
+the system has; a renderer on the processor (`llvmpipe`) only if there is no other. The program says which (`[gpu]`).
+
+**Too slow?** `--speed` tells every two seconds how fast the game goes and how much of the time its thread works. `--scale 1` draws as
+many pixels as the console. Without a window, `--headless 21 --draw` against `--headless 14 --draw` measures the opening's meadow.
 
 In the window the card is `memory-card-a.raw` in `~/.local/share/pkmnchannelrecomp` (`%APPDATA%`, `~/Library/Application Support`).
 Use `--user target/try` for trials.

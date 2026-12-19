@@ -22,8 +22,9 @@ usage: pkmnchannel [options] <disc image>
   --screenshot <list>          pictures of such a run, as '5:a.ppm 7.5:b.ppm'
   --draw                       draw every picture of such a run, to measure
   --sound <file>               the sound of such a run as a WAV file
-  --scale <n>                  draw n times as many pixels each way (window: 2, else 1)
+  --scale <n>                  draw n times as many pixels each way (in the window 2 with a GPU, else 1)
   --interpret                  do not use translated code (slow, for trials)
+  --speed                      tell every two seconds how fast it goes (in the window)
   --log                        tell what the devices are asked for
   --dump <file>                write the console's memory there when a run without a window ends
   --user <folder>              where the memory card is kept (without a window: nowhere if not given)
@@ -50,6 +51,7 @@ fn arguments() -> Option<Arguments> {
             language: 0,
             interpret: false,
             log: false,
+            speed: false,
             user: None,
             // Noon of the first of July 2004, for runs that are the same each time.
             clock: 141_998_400,
@@ -84,6 +86,7 @@ fn arguments() -> Option<Arguments> {
             Some("--interpret") => a.options.interpret = true,
             Some("--fullscreen") => a.fullscreen = true,
             Some("--dump") => a.dump = Some(args.next()?.into()),
+            Some("--speed") => a.options.speed = true,
             Some("--log") => a.options.log = true,
             Some("--user") => a.options.user = Some(args.next()?.into()),
             Some("--generated") => a.options.generated = args.next()?.into(),
@@ -103,7 +106,7 @@ fn run(a: &Arguments) -> Result<(), Box<dyn std::error::Error>> {
             clock: game::clock(),
             ..a.options.clone()
         };
-        return Ok(play::run(&options, a.fullscreen, a.scale.unwrap_or(2))?);
+        return Ok(play::run(&options, a.fullscreen, a.scale)?);
     };
     let mut machine = game::start(&a.options)?;
     let camera = if a.shots.is_empty() && !a.draw {

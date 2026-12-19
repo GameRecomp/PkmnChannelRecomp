@@ -122,6 +122,8 @@ pub fn run(options: &WindowOptions, stage: &mut dyn Stage) -> Result<(), String>
         Event::Resized { width, height }
     };
     stage.event(&resized(&gpu));
+    // The window's content is lost: it is drawn again without being asked for.
+    let mut lost = true;
     loop {
         for e in pump.poll_iter() {
             if let (Sdl::GamepadAdded { which, .. }, Some(pads)) = (&e, &pads) {
@@ -130,6 +132,8 @@ pub fn run(options: &WindowOptions, stage: &mut dyn Stage) -> Result<(), String>
             if matches!(e, Sdl::Quit { .. }) {
                 return Ok(());
             }
+            // (Moved, uncovered, another size.)
+            lost |= matches!(e, Sdl::Window { .. });
             let Some(e) = event::translate(&e) else {
                 continue;
             };
@@ -153,11 +157,16 @@ pub fn run(options: &WindowOptions, stage: &mut dyn Stage) -> Result<(), String>
             gpu.resize(size);
             stage.event(&resized(&gpu));
         }
+        if !stage.ready() && !lost {
+            std::thread::sleep(Duration::from_millis(1));
+            continue;
+        }
         let Some(picture) = gpu.acquire()? else {
             // Hidden: nothing paces the loop.
             std::thread::sleep(Duration::from_millis(10));
             continue;
         };
+        lost = false;
         let mut frame = Frame {
             gpu: &gpu,
             view: picture.texture.create_view(&Default::default()),

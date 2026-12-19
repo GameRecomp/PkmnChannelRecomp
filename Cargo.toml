@@ -53,10 +53,13 @@ debug = "line-tables-only"
 [profile.dev]
 debug = "line-tables-only"
 
-# Others' code is optimised in dev builds too: Cranelift and wgpu are too slow otherwise.
+# Others' code is as in a release in dev builds too: Cranelift and wgpu are too slow otherwise, and wgpu would ask the
+# driver to check everything.
 [profile.dev.package."*"]
-opt-level = 2
+opt-level = 3
 debug = false
+debug-assertions = false
+overflow-checks = false
 
 # Work for each instruction, vertex and sample: too slow otherwise, also for the tests. The numbers there are the
 # console's, which go around at their end; the tests of the crates themselves look for what must not.

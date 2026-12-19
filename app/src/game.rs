@@ -24,6 +24,8 @@ pub struct Options {
     /// Let the interpreter do everything.
     pub interpret: bool,
     pub log: bool,
+    /// Tell how fast it goes.
+    pub speed: bool,
     /// Where the player's files are; none: nothing is kept.
     pub user: Option<PathBuf>,
     /// The local time in seconds since 2000.
