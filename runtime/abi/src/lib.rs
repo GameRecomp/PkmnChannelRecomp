@@ -8,6 +8,21 @@ use std::ffi::c_void;
 /// What a blob of translated code must say to be run with this state.
 pub const FORMAT: u32 = 1;
 
+/// The console's memory, at physical address 0. Who allocates it adds [`RAM_SPARE`] bytes, so that an access
+/// that begins within it ends within the allocation.
+pub const RAM_SIZE: u32 = 24 << 20;
+pub const RAM_SPARE: u32 = 256;
+
+/// The physical address of a program's: the cached and the uncached view are the same memory.
+pub const fn physical(addr: u32) -> u32 {
+    addr & PHYSICAL
+}
+pub const PHYSICAL: u32 = 0x3fff_ffff;
+
+/// A translated function: it goes on at `cpu.pc`, which must be one of its entries, and comes back with
+/// where to go on in `cpu.pc`.
+pub type Lifted = unsafe extern "C" fn(cpu: *mut Cpu, ram: *mut u8);
+
 /// Special registers by their numbers.
 pub mod spr {
     pub const XER: usize = 1;

@@ -19,7 +19,7 @@
 
 - [ ] **M0 Repository**: rules, audit, hooks, plan, CI
 - [x] **M1 The disc**: read images, list and extract files, the DOL
-- [ ] **M2 Code**: decoder, discovery, interpreter, lifter, the two compared
+- [x] **M2 Code**: decoder, discovery, interpreter, lifter, the two compared
 - [ ] **M3 Start**: runtime and the devices the SDK asks for until the game's main loop runs, without a window
 - [ ] **M4 Window**: SDL3 and wgpu, input to the controller, the picture in the external frame buffer
 - [ ] **M5 Graphics**: the command stream decoded; vertices, transformation, textures, the TEV as WGSL, copies
@@ -27,6 +27,12 @@
 - [ ] **M7 Saving**: memory cards as files, clock and settings
 - [ ] **M8 Played through**: by hand, in every language; speed
 - [ ] **M9 Release**: packages, other platforms, the other versions
+
+### What the lifter leaves for later
+
+- Condition fields are written back at every block's end, also where the next block sets them again.
+- A call goes to the dispatcher and back; `return_call` to a known function would save that.
+- `fmadd` and its like for doubles, the quantised loads of integers and the indexed ones go to the interpreter.
 
 ## Risks
 

@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: MIT
+[package]
+name = "rc-runtime"
+description = "Runs translated code: the guest's memory, the dispatcher, exceptions, time"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+memmap2.workspace = true
+rc-abi.workspace = true
+rc-interp.workspace = true
+
+[dev-dependencies]
+rc-disc.workspace = true
+rc-discover.workspace = true
+rc-lift.workspace = true
+rc-ppc.workspace = true
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "warn"
+precedence = "allow"

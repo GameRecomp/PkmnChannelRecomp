@@ -9,6 +9,7 @@ Our own findings about the European version. What is not known is marked **(open
 - Instructions: 360,000 words of code. Of the special ones: 33 kinds of paired singles, about 1,700 places, most of them
   loads and stores; no instruction that IBM's manual of the 750CL does not name. No `fctiw`, no string or multiple loads but
   `lmw`/`stmw`.
+- Our division of the code: 5,144 functions with 32,915 entries. Translated: 16 MB for x86-64, in about a second.
 - The C library is Metrowerks'.
 
 ## The disc

@@ -1,0 +1,353 @@
+// SPDX-License-Identifier: MIT
+//! Runs translated code.
+//!
+//! [`Machine::run`] is the dispatcher: it enters the function at `cpu.pc`, which comes back with the next
+//! address, and so on. An address that has no translated code is interpreted, one instruction at a time.
+//!
+//! Time is counted in the processor's cycles, one for each instruction. `cpu.cycles` is what is left until the
+//! next thing is due ([`Devices::due`], the decrementer, the end of the run); when it is used up, the devices get their
+//! turn. So a run is the same every time.
+
+mod code;
+mod ram;
+
+pub use code::Code;
+pub use ram::Ram;
+
+use rc_abi::{msr, physical, spr, Cpu, Helpers, Lifted, RAM_SIZE};
+use rc_interp::{Bus, Stop};
+use std::ffi::c_void;
+
+/// Cycles in a second.
+pub const CLOCK: u64 = 486_000_000;
+/// Cycles between two ticks of the time base and the decrementer.
+pub const TICK: u64 = 12;
+
+/// Where the devices' registers begin, and how far they go (physical).
+const REGISTERS: std::ops::Range<u32> = 0x0c00_0000..0x0c01_0000;
+/// The processor's locked cache, at a place of its own.
+const LOCKED: u32 = 0xe000_0000;
+const LOCKED_SIZE: usize = 16 << 10;
+
+/// What is behind the registers. `at` is an offset into them; `now` is in cycles.
+pub trait Devices {
+    fn read(&mut self, ram: &Ram, at: u32, size: u32, now: u64) -> u64;
+    fn write(&mut self, ram: &Ram, at: u32, size: u32, value: u64, now: u64);
+    /// Do what was due until `now`.
+    fn advance(&mut self, ram: &Ram, now: u64);
+    /// When something is due next.
+    fn due(&self) -> u64;
+    /// Whether the processor is interrupted.
+    fn interrupt(&self) -> bool;
+    /// Something went wrong in a device.
+    fn failure(&mut self) -> Option<String> {
+        None
+    }
+}
+
+/// Why a run ended before its time.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Fault {
+    Stop(Stop),
+    /// An address where nothing is: who accessed it (about), and what.
+    Nowhere {
+        pc: u32,
+        addr: u32,
+    },
+    Device(String),
+}
+
+impl std::fmt::Display for Fault {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Fault::Stop(s) => s.fmt(f),
+            Fault::Nowhere { pc, addr } => {
+                write!(f, "nothing is at {addr:#010x}, accessed near {pc:#010x}")
+            }
+            Fault::Device(e) => f.write_str(e),
+        }
+    }
+}
+
+impl std::error::Error for Fault {}
+
+/// All but the CPU's state, which the translated code has.
+struct Host<D> {
+    ram: Ram,
+    locked: Box<[u8; LOCKED_SIZE]>,
+    devices: D,
+    /// The time when `cpu.cycles` will be 0.
+    end: u64,
+    /// The time of the access that is being done.
+    now: u64,
+    /// When the run ends.
+    limit: u64,
+    /// The time base's lead over the clock, in ticks.
+    time: u64,
+    /// The decrementer: the value it was set to and when, when it is below zero next, whether that happened.
+    decrementer: (u32, u64),
+    decrementer_due: u64,
+    decremented: bool,
+    fault: Option<Fault>,
+    pc: u32,
+}
+
+impl<D: Devices> Host<D> {
+    /// What changed may be due earlier than what was: let the code come back in time.
+    fn schedule(&mut self, cpu: &mut Cpu) {
+        if self.fault.is_none() {
+            self.fault = self.devices.failure().map(Fault::Device);
+        }
+        let now = self.now_of(cpu);
+        let mut due = self.devices.due().min(self.limit).min(self.decrementer_due);
+        let exception = self.decremented || self.devices.interrupt();
+        if self.fault.is_some() || exception && cpu.msr & msr::EE != 0 {
+            due = now;
+        }
+        self.end = due.max(now);
+        cpu.cycles = (self.end - now) as i64;
+    }
+
+    fn now_of(&self, cpu: &Cpu) -> u64 {
+        self.end.wrapping_sub(cpu.cycles as u64)
+    }
+}
+
+impl<D: Devices> Bus for Host<D> {
+    fn read(&mut self, addr: u32, size: u32) -> u64 {
+        let at = physical(addr);
+        if at < RAM_SIZE && addr < LOCKED {
+            return self.ram.number(at, size);
+        }
+        if let Some(place) = locked(addr, size) {
+            let bytes = &self.locked[place];
+            return bytes.iter().fold(0, |v, &b| v << 8 | u64::from(b));
+        }
+        if REGISTERS.contains(&at) {
+            return self
+                .devices
+                .read(&self.ram, at - REGISTERS.start, size, self.now);
+        }
+        self.nowhere(addr);
+        0
+    }
+
+    fn write(&mut self, addr: u32, size: u32, value: u64) {
+        let at = physical(addr);
+        if at < RAM_SIZE && addr < LOCKED {
+            self.ram.set_number(at, size, value);
+        } else if let Some(place) = locked(addr, size) {
+            let from = 8 - size as usize;
+            self.locked[place].copy_from_slice(&value.to_be_bytes()[from..]);
+        } else if REGISTERS.contains(&at) {
+            let at = at - REGISTERS.start;
+            self.devices.write(&self.ram, at, size, value, self.now);
+        } else {
+            self.nowhere(addr);
+        }
+    }
+
+    fn time(&mut self, cpu: &Cpu) -> u64 {
+        (self.now_of(cpu) / TICK).wrapping_add(self.time)
+    }
+
+    fn set_time(&mut self, cpu: &Cpu, time: u64) {
+        self.time = time.wrapping_sub(self.now_of(cpu) / TICK);
+    }
+
+    fn decrementer(&mut self, cpu: &Cpu) -> u32 {
+        let (value, since) = self.decrementer;
+        value.wrapping_sub(((self.now_of(cpu) - since) / TICK) as u32)
+    }
+
+    fn set_decrementer(&mut self, cpu: &mut Cpu, value: u32) {
+        let now = self.now_of(cpu);
+        self.decrementer = (value, now);
+        // (Its exception comes when it goes from 0 to -1.)
+        self.decrementer_due = now + (u64::from(value) + 1) * TICK;
+        self.decremented = false;
+    }
+}
+
+impl<D> Host<D> {
+    fn nowhere(&mut self, addr: u32) {
+        let pc = self.pc;
+        self.fault.get_or_insert(Fault::Nowhere { pc, addr });
+    }
+}
+
+/// Where in the locked cache an access is.
+fn locked(addr: u32, size: u32) -> Option<std::ops::Range<usize>> {
+    let from = addr.wrapping_sub(LOCKED) as usize;
+    let to = from.checked_add(size as usize)?;
+    (to <= LOCKED_SIZE).then_some(from..to)
+}
+
+pub struct Machine<D> {
+    cpu: Box<Cpu>,
+    host: Box<Host<D>>,
+    code: Code,
+    /// The state points to it.
+    _helpers: Box<Helpers>,
+}
+
+/// SAFETY of the three helpers: translated code hands them the state it was entered with, whose `host` is the
+/// machine's (`Machine::run`), and goes on only when they are done. No reference to either is alive then.
+unsafe extern "C" fn read<D: Devices>(cpu: *mut Cpu, addr: u32, size: u32) -> u64 {
+    // SAFETY: as above.
+    let (cpu, host) = unsafe { (&mut *cpu, &mut *(*cpu).host.cast::<Host<D>>()) };
+    host.now = host.now_of(cpu);
+    let v = host.read(addr, size);
+    host.schedule(cpu);
+    v
+}
+
+unsafe extern "C" fn write<D: Devices>(cpu: *mut Cpu, addr: u32, size: u32, value: u64) {
+    // SAFETY: as above.
+    let (cpu, host) = unsafe { (&mut *cpu, &mut *(*cpu).host.cast::<Host<D>>()) };
+    host.now = host.now_of(cpu);
+    host.write(addr, size, value);
+    host.schedule(cpu);
+}
+
+unsafe extern "C" fn interpret<D: Devices>(cpu: *mut Cpu, word: u32) {
+    // SAFETY: as above.
+    let (cpu, host) = unsafe { (&mut *cpu, &mut *(*cpu).host.cast::<Host<D>>()) };
+    host.now = host.now_of(cpu);
+    host.pc = cpu.pc;
+    if let Err(stop) = rc_interp::run(cpu, host, word) {
+        host.fault.get_or_insert(Fault::Stop(stop));
+    }
+    host.schedule(cpu);
+}
+
+impl<D: Devices> Machine<D> {
+    pub fn new(devices: D, code: Code) -> Machine<D> {
+        let helpers = Box::new(Helpers {
+            read: read::<D>,
+            write: write::<D>,
+            interpret: interpret::<D>,
+        });
+        let cpu = Box::new(Cpu {
+            helpers: &*helpers,
+            ..Cpu::default()
+        });
+        let host = Box::new(Host {
+            ram: Ram::default(),
+            locked: Box::new([0; LOCKED_SIZE]),
+            devices,
+            end: 0,
+            now: 0,
+            limit: 0,
+            time: 0,
+            decrementer: (u32::MAX, 0),
+            decrementer_due: u64::MAX,
+            decremented: false,
+            fault: None,
+            pc: 0,
+        });
+        Machine {
+            cpu,
+            host,
+            code,
+            _helpers: helpers,
+        }
+    }
+
+    pub fn cpu(&mut self) -> &mut Cpu {
+        &mut self.cpu
+    }
+
+    pub fn ram(&self) -> &Ram {
+        &self.host.ram
+    }
+
+    pub fn devices(&mut self) -> &mut D {
+        &mut self.host.devices
+    }
+
+    /// In cycles since the start.
+    pub fn now(&self) -> u64 {
+        self.host.now_of(&self.cpu)
+    }
+
+    /// Set the time base, in ticks.
+    pub fn set_time(&mut self, ticks: u64) {
+        self.host.set_time(&self.cpu, ticks);
+    }
+
+    /// Run for about so many cycles.
+    pub fn run(&mut self, cycles: u64) -> Result<(), Fault> {
+        self.host.limit = self.now() + cycles;
+        self.host.schedule(&mut self.cpu);
+        loop {
+            if self.cpu.cycles <= 0 && self.turn()? {
+                return Ok(());
+            }
+            match self.code.at(self.cpu.pc) {
+                Some(f) => self.enter(f),
+                None => self.step(),
+            }
+        }
+    }
+
+    /// Something is due, or went wrong. True: the run is over.
+    fn turn(&mut self) -> Result<bool, Fault> {
+        let (cpu, host) = (&mut *self.cpu, &mut *self.host);
+        if let Some(fault) = host.fault.take() {
+            return Err(fault);
+        }
+        let now = host.now_of(cpu);
+        if now >= host.limit {
+            return Ok(true);
+        }
+        host.devices.advance(&host.ram, now);
+        if now >= host.decrementer_due {
+            host.decrementer_due = u64::MAX;
+            host.decremented = true;
+        }
+        if cpu.msr & msr::EE != 0 {
+            let back = cpu.pc;
+            if host.devices.interrupt() {
+                cpu.exception(0x500, back);
+            } else if host.decremented {
+                host.decremented = false;
+                cpu.exception(0x900, back);
+            }
+        }
+        host.schedule(cpu);
+        Ok(false)
+    }
+
+    #[inline]
+    fn enter(&mut self, f: Lifted) {
+        // (For messages: where it was about.)
+        self.host.pc = self.cpu.pc;
+        let ram = self.host.ram.pointer();
+        self.cpu.host = (&raw mut *self.host).cast::<c_void>();
+        let cpu = &raw mut *self.cpu;
+        // SAFETY: `code` gives functions for their own entries only; the state is this machine's, `host` is set, and the
+        // memory has the size the code expects (`Ram`).
+        unsafe { f(cpu, ram) };
+    }
+
+    fn step(&mut self) {
+        let (cpu, host) = (&mut *self.cpu, &mut *self.host);
+        host.now = host.now_of(cpu);
+        host.pc = cpu.pc;
+        cpu.cycles -= 1;
+        if let Err(stop) = rc_interp::step(cpu, host) {
+            host.fault.get_or_insert(Fault::Stop(stop));
+        }
+        host.schedule(cpu);
+    }
+}
+
+/// The special registers' values a program finds when it is started.
+pub fn started(cpu: &mut Cpu) {
+    cpu.spr[spr::PVR] = 0x0008_3214;
+    // Paired singles, the locked cache and the write gatherer are on.
+    cpu.spr[spr::HID2] = 0xe000_0000;
+    cpu.spr[spr::WPAR] = 0x0c00_8000;
+    cpu.msr = 0x2030;
+}

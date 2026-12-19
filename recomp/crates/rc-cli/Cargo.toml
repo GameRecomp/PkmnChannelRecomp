@@ -10,6 +10,9 @@ publish.workspace = true
 
 [dependencies]
 rc-disc.workspace = true
+rc-discover.workspace = true
+rc-lift.workspace = true
+rc-ppc.workspace = true
 rc-manifest.workspace = true
 sha2.workspace = true
 

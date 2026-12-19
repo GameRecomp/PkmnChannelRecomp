@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! `recomp`: looks into discs and translates their code.
 
+mod code;
 mod disc;
 
 use std::process::ExitCode;
@@ -11,6 +12,8 @@ usage: recomp <command> …
   info <image>                     what disc it is, its executable
   files <image>                    the files on it
   extract <image> <folder> [part]  write the files whose path begins with <part>, or all
+  code <image>                     what the executable's code is divided into
+  lift <image> [machine]           translate it, into generated/
 ";
 
 fn main() -> ExitCode {
@@ -21,6 +24,9 @@ fn main() -> ExitCode {
         ["files", image] => disc::files(image.as_ref()),
         ["extract", image, folder] => disc::extract(image.as_ref(), folder.as_ref(), ""),
         ["extract", image, folder, part] => disc::extract(image.as_ref(), folder.as_ref(), part),
+        ["code", image] => code::survey(image.as_ref()),
+        ["lift", image] => code::lift(image.as_ref(), None),
+        ["lift", image, machine] => code::lift(image.as_ref(), Some(machine)),
         _ => {
             eprint!("{USAGE}");
             return ExitCode::from(2);

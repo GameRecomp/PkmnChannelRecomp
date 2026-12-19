@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: MIT
+[package]
+name = "rc-lift"
+description = "Gekko code to native machine code (x86-64, ARM64) with Cranelift, in one blob the runtime loads"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+cranelift-codegen.workspace = true
+cranelift-frontend.workspace = true
+rc-abi.workspace = true
+rc-disc.workspace = true
+rc-discover.workspace = true
+rc-ppc.workspace = true
+sha2.workspace = true
+
+[lints]
+workspace = true
