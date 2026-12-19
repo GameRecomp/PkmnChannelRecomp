@@ -78,7 +78,8 @@ impl Di {
     fn begin(&mut self, log: &Log, now: u64) -> Result<(), String> {
         let command = self.reg(COMMAND);
         let (x, y) = (self.reg(COMMAND + 4), self.reg(COMMAND + 8));
-        log.say(|| format!("[disc] {command:#010x} {x:#x} {y:#x}"));
+        let at = now as f64 / CLOCK as f64;
+        log.say(|| format!("[disc] {at:.3} {command:#010x} {x:#x} {y:#x}"));
         let length = if command >> 24 == 0xa8 {
             self.reg(LENGTH)
         } else {

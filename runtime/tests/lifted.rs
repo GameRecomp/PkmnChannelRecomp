@@ -497,3 +497,18 @@ fn an_interrupt_does_not_lose_floating_point_registers() {
         m.cpu().f(1, 0)
     );
 }
+
+#[test]
+fn allowing_an_interrupt_takes_no_time() {
+    let Some(target) = Target::host() else { return };
+    let compiler = Compiler::new(target, true).unwrap();
+    // mtdec r3; bdnz to itself; mtmsr r4; b to itself. The decrementer is below zero long before it is allowed.
+    let words = [0x7c76_03a6, 0x4200_0000, 0x7c80_0124, 0x4800_0000];
+    let mut m = Machine::new(Log::default(), lift(&compiler, &words));
+    m.ram().set_word(0x900, TRAP);
+    let cpu = m.cpu();
+    (cpu.pc, cpu.gpr[3], cpu.gpr[4], cpu.ctr) = (CODE, 10, 0x8000, 5_000);
+    let fault = m.run(1_000_000).unwrap_err();
+    assert_eq!(fault, Fault::Stop(Stop::Trap(0x900)));
+    assert!((5_000..5_020).contains(&m.now()), "{}", m.now());
+}

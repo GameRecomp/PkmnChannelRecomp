@@ -16,7 +16,7 @@ pub use ram::Ram;
 
 pub use rc_abi::{physical, Cpu, BLOCK, RAM_SIZE};
 
-use rc_abi::{msr, spr, Helpers, Lifted, Pipe, PIPE_ADDRESS, PIPE_SIZE};
+use rc_abi::{asks, msr, spr, Helpers, Lifted, Pipe, PIPE_ADDRESS, PIPE_SIZE};
 use rc_interp::{Bus, Stop};
 use std::ffi::c_void;
 
@@ -371,8 +371,10 @@ impl<D: Devices> Machine<D> {
             match self.code.at(self.cpu.pc) {
                 Some(f) => {
                     self.enter(f);
-                    if self.cpu.waits != 0 {
-                        self.wait();
+                    match std::mem::take(&mut self.cpu.asks) {
+                        0 => {}
+                        asks::WAITING => self.wait(),
+                        _ => self.host.schedule(&mut self.cpu),
                     }
                 }
                 None => self.step(),
@@ -423,7 +425,6 @@ impl<D: Devices> Machine<D> {
     /// A loop only looks whether something changed. If that is memory, nothing does before something is due:
     /// go there at once. A device is asked again, as its answer may come with the time alone.
     fn wait(&mut self) {
-        self.cpu.waits = 0;
         if !std::mem::take(&mut self.host.asked) {
             self.cpu.cycles = self.cpu.cycles.min(0);
         }

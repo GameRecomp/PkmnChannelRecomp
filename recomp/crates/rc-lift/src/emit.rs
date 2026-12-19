@@ -6,7 +6,7 @@ use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{types, AbiParam, Block, InstBuilder, SigRef, Signature, Value};
 use cranelift_codegen::isa::CallConv;
 use cranelift_frontend::{FunctionBuilder, Switch};
-use rc_abi::{at, msr, spr, Helpers};
+use rc_abi::{asks, at, msr, spr, Helpers};
 use rc_discover::{flow, Function};
 use rc_ppc::{Ins, Op};
 use std::collections::{BTreeSet, HashMap};
@@ -284,8 +284,8 @@ impl Emitter<'_, '_> {
             Some(&block) => {
                 if self.waits {
                     // The dispatcher knows whether anything can change before something is due.
-                    let one = self.number(1);
-                    self.store_state(one, at::WAITS);
+                    let call = self.number(asks::WAITING);
+                    self.store_state(call, at::ASKS);
                     let to = self.number(to);
                     return self.exit(to);
                 }
@@ -379,10 +379,9 @@ impl Emitter<'_, '_> {
         self.b.set_cold_block(stop);
         self.b.ins().brif(due, stop, &[], on, &[]);
         self.b.switch_to_block(stop);
-        let left = self.load_state(types::I64, at::CYCLES);
-        let none = self.b.ins().iconst(types::I64, 0);
-        let left = self.b.ins().smin(left, none);
-        self.store_state(left, at::CYCLES);
+        // (The cycles must stay as they are: they say what time it is.)
+        let call = self.number(asks::EXCEPTION);
+        self.store_state(call, at::ASKS);
         let to = self.number(next);
         self.exit(to);
         self.b.switch_to_block(on);

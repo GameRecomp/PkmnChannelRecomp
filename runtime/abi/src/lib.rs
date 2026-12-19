@@ -56,6 +56,14 @@ pub mod msr {
     pub const CLEARED: u32 = 0x0004_ef36;
 }
 
+/// Why translated code came back, where the next address alone does not say it.
+pub mod asks {
+    /// From a loop that only waits for a change in memory.
+    pub const WAITING: u32 = 1;
+    /// An exception that waited is allowed now.
+    pub const EXCEPTION: u32 = 2;
+}
+
 /// A condition field's bits.
 pub mod cr {
     pub const LT: u8 = 8;
@@ -122,8 +130,8 @@ pub struct Cpu {
     pub fpscr: u32,
     /// How long until something else is due: counted down by what runs.
     pub cycles: i64,
-    /// Set by translated code that came back from a loop which only waits for a change in memory.
-    pub waits: u32,
+    /// What translated code that came back wants of the dispatcher ([`asks`]), or 0.
+    pub asks: u32,
     /// Not 0: an exception waits for being allowed ([`msr::EE`]).
     pub pending: u32,
     /// What `lwarx` reserved, its lowest bit set; or 0.
@@ -156,7 +164,7 @@ pub mod at {
     pub const CA: i32 = offset_of!(Cpu, ca) as i32;
     pub const SO: i32 = offset_of!(Cpu, so) as i32;
     pub const CYCLES: i32 = offset_of!(Cpu, cycles) as i32;
-    pub const WAITS: i32 = offset_of!(Cpu, waits) as i32;
+    pub const ASKS: i32 = offset_of!(Cpu, asks) as i32;
     pub const SPR: i32 = offset_of!(Cpu, spr) as i32;
     pub const HELPERS: i32 = offset_of!(Cpu, helpers) as i32;
 }
@@ -177,7 +185,7 @@ impl Default for Cpu {
             count: 0,
             fpscr: 0,
             cycles: 0,
-            waits: 0,
+            asks: 0,
             pending: 0,
             reserved: 0,
             segments: [0; 16],
