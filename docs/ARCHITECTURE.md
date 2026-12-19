@@ -1,0 +1,65 @@
+# Architecture
+
+## Layers
+
+| Layer | Crates | Knows |
+|---|---|---|
+| Program | `app` (`pkmnchannel`) | puts the others together: the options, the window's stage, the run without a window |
+| Games | `games/` | facts: manifests |
+| Hardware | `hw` (`rc-hw`) | the GameCube's devices behind their registers |
+| Runtime | `runtime` (`rc-runtime`), `runtime/abi` (`rc-abi`) | the CPU's state, memory, the dispatcher, exceptions, time |
+| Platform | `platform` (`rc-platform`) | the window, input, sound (SDL3) and the surface (wgpu) |
+| Recompiler | `recomp/crates/*` | discs, executables, PowerPC to machine code |
+
+Dependencies go downwards only. The platform layer knows nothing of games, the recompiler nothing of the host.
+
+## The recompiler (`recomp/`)
+
+| Crate | Job |
+|---|---|
+| `rc-manifest` | `games/*/game.toml` |
+| `rc-disc` | disc images (plain, GCZ), their files, the DOL |
+| `rc-ppc` | decodes Gekko instructions |
+| `rc-discover` | divides the code into functions and finds every place it can be entered |
+| `rc-lift` | functions to machine code with Cranelift (x86-64, ARM64), in one blob |
+| `rc-interp` | runs instructions one by one, with the same results |
+| `rc-cli` | `recomp` |
+
+### From PowerPC to machine code
+
+There is no source in between: `rc-lift` makes Cranelift's own IR from each instruction and Cranelift makes machine code.
+
+- **A guest call is no host call.** A lifted function has the signature `fn(state, memory)`. It starts at `state.pc`,
+  runs until control leaves it (a call, a return, a jump elsewhere) and returns with the next address in
+  `state.pc`. The dispatcher looks that up and goes on. So the guest's stack is only data: the SDK's threads, which
+  change stacks, its `longjmp` and interrupts work as on the console, with the SDK's own code.
+- **Entries** are the function's start, the places after calls, the targets of backward branches (where a run may be
+  interrupted) and every address inside it that is written down anywhere (switch tables, callbacks).
+- Guest registers are kept in host registers within a basic block and go back to the state at its end.
+- **Memory**: an address is masked to its physical one; below 24 MiB it is RAM and accessed directly, else the bus is
+  asked. So no access can leave the guest's memory, and no signal handler is needed.
+- Rare instructions (system registers, quantised loads) call the interpreter for that one instruction.
+- **Time** is the number of instructions run, so a run is the same each time. Each block takes its length from
+  `state.cycles`; where it falls below zero at a backward branch or in the dispatcher, the devices get their turn.
+
+### The blob
+
+`generated/<game>/<variant>/code-<machine>.blob`: a header with a hash of the executable and the format's number, the table
+(address, offset) of all entries, the code. It is position-independent: code reaches the runtime only through the
+table of helpers in the state. Made by `recomp lift`, or by the program when it is missing.
+
+## The hardware (`hw/`)
+
+The game contains its SDK, so what we replace is what the SDK talks to: the registers at `0xCC000000`.
+
+| Device | Module |
+|---|---|
+| Processor interface: interrupts, the graphics FIFO | `pi.rs` |
+| Video: the beam, retrace interrupts, where the picture is | `vi.rs` |
+| Disc drive | `di.rs` |
+| Controllers | `si.rs` |
+| Clock, settings memory, memory cards | `exi.rs` |
+| Sound: its memory, DMA, the DSP's mailboxes | `dsp.rs`, `ai.rs` |
+| Graphics: command processor, pixel engine | `gx.rs` |
+
+The DSP's programs are not translated but known by what they do, as the sound library expects.

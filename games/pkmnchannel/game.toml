@@ -1,0 +1,48 @@
+# SPDX-License-Identifier: MIT
+# Manifest for Pkmn Channel, Ambrella / Nintendo, 2003 (GameCube).
+# Human-readable overview: docs/TARGETS.md
+schema = 1
+
+[game]
+id = "pkmnchannel"
+title = "Pkmn Channel"
+console = "gamecube"
+
+# The hashes are those of the whole, unpacked disc (1,459,978,240 bytes), as redump.org lists them.
+
+[[variant]]
+id = "eu"
+disc = "GPAP01"
+region = "pal"
+languages = ["en", "fr", "de", "es", "it"]
+supported = true
+crc32 = "58ae95aa"
+sha1 = "64dc845f39e971b1c15c0e20622bfc09050b1d75"
+dol = { size = 2745728, sha256 = "21b7eacbe395cda865038902807cb744a4850a6f1cfa86aba321b3d3d638d482" }
+
+[[variant]]
+id = "us"
+disc = "GPAE01"
+region = "ntsc"
+languages = ["en"]
+supported = false
+crc32 = "5d1bb3f9"
+sha1 = "559d108818704474c147ef8c17f2e1751ac1c145"
+
+[[variant]]
+id = "au"
+disc = "GPAU01"
+region = "pal"
+languages = ["en"]
+supported = false
+crc32 = "bbda6e33"
+sha1 = "71b4703d8f5fcf72d75cd70e5e3ae94f134b6f7f"
+
+[[variant]]
+id = "jp"
+disc = "GPAJ01"
+region = "ntsc-j"
+languages = ["ja"]
+supported = false
+crc32 = "d1ae9f88"
+sha1 = "7e64cf41852a957d4d5d3a031aa96c600b12372e"

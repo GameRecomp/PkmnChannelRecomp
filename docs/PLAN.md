@@ -1,0 +1,48 @@
+# Plan
+
+**Where it stands (2026-12-19):** the beginning.
+
+## Goals
+
+1. **Pkmn Channel's European version runs natively** from the player's own disc image, all five languages.
+2. **Rust and wgpu only**, with SDL3 for the window, input and sound: the one library that is not Rust.
+3. **From PowerPC straight to machine code** with Cranelift. No Rust or other source is made of the game's code.
+4. Later: the other versions, higher resolutions and a wide picture, packages, the other platforms.
+
+### Not goals
+
+- No game files, no downloads of them.
+- Not all of the console. The hardware is made as far as this game uses it; what it does not use stops with a
+  message.
+
+## Milestones
+
+- [ ] **M0 Repository**: rules, audit, hooks, plan, CI
+- [ ] **M1 The disc**: read images, list and extract files, the DOL
+- [ ] **M2 Code**: decoder, discovery, interpreter, lifter, the two compared
+- [ ] **M3 Start**: runtime and the devices the SDK asks for until the game's main loop runs, without a window
+- [ ] **M4 Window**: SDL3 and wgpu, input to the controller, the picture in the external frame buffer
+- [ ] **M5 Graphics**: the command stream decoded; vertices, transformation, textures, the TEV as WGSL, copies
+- [ ] **M6 Sound**: what the sound library asks of the DSP, the videos' sound
+- [ ] **M7 Saving**: memory cards as files, clock and settings
+- [ ] **M8 Played through**: by hand, in every language; speed
+- [ ] **M9 Release**: packages, other platforms, the other versions
+
+## Risks
+
+| Risk | What we do |
+|---|---|
+| The TEV and the pixel engine's copies are the largest part | only what the game's command stream uses, measured first |
+| Sound needs a DSP program | the sound library's is known by its commands; behaviour from our own measurements |
+| Floating point differs in the last bit | the interpreter and the lifter share the rules; NaN payloads and the estimates' exact bits are left out until something needs them |
+| The game waits in loops | known idle loops end the time slice at once |
+
+## Decision log
+
+| Date | Decision |
+|---|---|
+| 2026-12-19 | **Conventions and platform layer as in the maintainer's other projects**: SDL3 for window and input, wgpu for the picture, Cranelift, no generated Rust. No intermediate form of our own: a PowerPC instruction is as short in Cranelift's. |
+| 2026-12-19 | **The border is the hardware's registers, not the SDK's functions.** The SDK is linked into the game, so it is translated with it. Its functions would have to be found in each version; registers are the same everywhere, and few. |
+| 2026-12-19 | **Functions return to a dispatcher instead of calling each other.** The SDK switches threads and returns from interrupts by jumping to any address with another stack, which host calls could not follow. It costs a table lookup per call. |
+| 2026-12-19 | **Time is counted in instructions**, one cycle each, so that runs can be repeated exactly. |
+| 2026-12-19 | **The interpreter is kept for good**: for code the SDK copies to the exception vectors, for rare instructions, and to check the lifter. |
