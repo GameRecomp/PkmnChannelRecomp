@@ -6,7 +6,7 @@ use rc_hw::gx::{Draw, State};
 use rc_runtime::{physical, Ram};
 
 /// A vertex before it is transformed.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Vertex {
     /// The numbers of its matrices: the position's, and each texture coordinate's.
     pub matrix: usize,
@@ -31,38 +31,38 @@ struct Reader<'a> {
 }
 
 impl Reader<'_> {
-    fn take<const N: usize>(&mut self, n: usize) -> [u8; N] {
-        let mut out = [0; N];
-        let (head, rest) = self.bytes.split_at(n.min(self.bytes.len()));
-        out[..head.len()].copy_from_slice(head);
-        self.bytes = rest;
+    /// The next `n` bytes of the commands, of 16 that are looked at.
+    #[inline]
+    fn take(&mut self, n: usize) -> [u8; 16] {
+        let mut out = [0; 16];
+        match self.bytes.first_chunk::<16>() {
+            Some(b) => out = *b,
+            None => out[..self.bytes.len()].copy_from_slice(self.bytes),
+        }
+        self.bytes = &self.bytes[n.min(self.bytes.len())..];
         out
     }
 
-    fn number(&mut self, how: u32) -> u32 {
-        if how == 2 {
-            self.take::<1>(1)[0].into()
-        } else {
-            u16::from_be_bytes(self.take(2)).into()
-        }
-    }
-
-    /// A part of `size` bytes (36 at most); none: it is not there, or its number is the one for "no vertex".
-    fn part(&mut self, how: u32, array: usize, size: usize, offset: usize) -> Option<[u8; 36]> {
-        match how & 3 {
-            0 => None,
-            1 => Some(self.take(size)),
-            how => {
-                let n = self.number(how);
-                if n == if how == 2 { 0xff } else { 0xffff } {
-                    return None;
+    /// A part of `size` bytes (16 at most); none: it is not there, or its number is the one for "no vertex".
+    #[inline]
+    fn part(&mut self, how: u32, array: usize, size: usize, offset: u32) -> Option<[u8; 16]> {
+        let n = match how & 3 {
+            0 => return None,
+            1 => return Some(self.take(size)),
+            2 => match self.take(1)[0] {
+                0xff => return None,
+                n => u32::from(n),
+            },
+            _ => {
+                let b = self.take(2);
+                match u16::from_be_bytes([b[0], b[1]]) {
+                    0xffff => return None,
+                    n => u32::from(n),
                 }
-                let at = self.cp[0xa0 + array] + n * self.cp[0xb0 + array] + offset as u32;
-                let mut out = [0; 36];
-                self.ram.read(physical(at), &mut out[..size]);
-                Some(out)
             }
-        }
+        };
+        let at = self.cp[0xa0 + array] + n * self.cp[0xb0 + array] + offset;
+        Some(self.ram.sixteen(physical(at)))
     }
 }
 
@@ -146,8 +146,12 @@ fn coordinate_formats(a: u32, b: u32, c: u32) -> [(u32, u32, u32); 8] {
     ]
 }
 
-/// Read a draw's vertices. One whose position is missing is none.
-pub fn read(ram: &Ram, state: &State, draw: &Draw<'_>) -> Vec<Option<Vertex>> {
+/// Read a draw's vertices, one after the other. One whose position is missing is none.
+pub fn read<'a>(
+    ram: &'a Ram,
+    state: &'a State,
+    draw: &Draw<'a>,
+) -> impl Iterator<Item = Option<Vertex>> + 'a {
     let cp = &state.cp;
     let (low, high) = (cp[0x50], cp[0x60]);
     let n = draw.format;
@@ -174,14 +178,16 @@ pub fn read(ram: &Ram, state: &State, draw: &Draw<'_>) -> Vec<Option<Vertex>> {
         cp,
         bytes: draw.bytes,
     };
-    let mut vertex = || {
-        let mut v = usual.clone();
+    let vertex = move |_| {
+        let mut v = usual;
         if low & 1 != 0 {
-            v.matrix = usize::from(r.take::<1>(1)[0] & 63);
+            v.matrix = usize::from(r.take(1)[0] & 63);
         }
-        for (i, m) in v.texture_matrix.iter_mut().enumerate() {
-            if low >> (1 + i) & 1 != 0 {
-                *m = usize::from(r.take::<1>(1)[0] & 63);
+        if low & 0x1fe != 0 {
+            for (i, m) in v.texture_matrix.iter_mut().enumerate() {
+                if low >> (1 + i) & 1 != 0 {
+                    *m = usize::from(r.take(1)[0] & 63);
+                }
             }
         }
         let (count, kind, shift) = (2 + (a & 1) as usize, a >> 1 & 7, a >> 4 & 31);
@@ -199,7 +205,9 @@ pub fn read(ram: &Ram, state: &State, draw: &Draw<'_>) -> Vec<Option<Vertex>> {
                 v.colours[i] = colour(&b, kind);
             }
         }
-        for (i, &(two, kind, shift)) in coordinates.iter().enumerate() {
+        // (As a rule there are one or two.)
+        let there = (32 - high.leading_zeros() as usize).div_ceil(2).min(8);
+        for (i, &(two, kind, shift)) in coordinates.iter().enumerate().take(there) {
             let count = 1 + two as usize;
             if let Some(b) = r.part(high >> (2 * i), COORDINATES + i, count * size(kind), 0) {
                 for (k, c) in v.coordinates[i].iter_mut().enumerate().take(count) {
@@ -209,33 +217,28 @@ pub fn read(ram: &Ram, state: &State, draw: &Draw<'_>) -> Vec<Option<Vertex>> {
         }
         position.map(|_| v)
     };
-    (0..draw.count).map(|_| vertex()).collect()
+    (0..draw.count).map(vertex)
 }
 
 fn read_normals(r: &mut Reader<'_>, how: u32, a: u32, out: &mut [[f32; 3]; 3]) {
+    if how == 0 {
+        return;
+    }
     let kind = a >> 10 & 7;
     // (Their point is at a place of its own: 1 is as large as they get, but for a bit.)
     let shift = if size(kind) == 1 { 6 } else { 14 };
     let one = 3 * size(kind);
-    let mut set = |b: [u8; 36], first: usize, count: usize| {
-        for n in 0..count {
-            for i in 0..3 {
-                out[first + n][i] = number(&b, n * 3 + i, kind, shift);
-            }
+    let count = if a >> 9 & 1 != 0 { 3 } else { 1 };
+    // In an array the three have a number each, or one for all.
+    let numbers = how > 1 && a >> 31 != 0;
+    let before = r.bytes;
+    for (n, normal) in out.iter_mut().enumerate().take(count) {
+        if how > 1 && !numbers {
+            r.bytes = before;
         }
-    };
-    let three = a >> 9 & 1 != 0;
-    if three && how > 1 && a >> 31 != 0 {
-        // A number for each of the three.
-        for n in 0..3 {
-            if let Some(b) = r.part(how, NORMALS, one, n * one) {
-                set(b, n, 1);
-            }
-        }
-    } else {
-        let count = if three { 3 } else { 1 };
-        if let Some(b) = r.part(how, NORMALS, one * count, 0) {
-            set(b, 0, count);
+        let offset = if how > 1 { n * one } else { 0 };
+        if let Some(b) = r.part(how, NORMALS, one, offset as u32) {
+            *normal = std::array::from_fn(|i| number(&b, i, kind, shift));
         }
     }
 }
@@ -265,7 +268,7 @@ mod tests {
             count: 2,
             bytes: &bytes,
         };
-        let v = read(&ram, &s, &draw);
+        let v: Vec<_> = read(&ram, &s, &draw).collect();
         let first = v[0].as_ref().unwrap();
         assert_eq!((first.matrix, first.position), (9, [1.0, -0.5, 0.25]));
         assert_eq!(first.colours[0], [1.0, 0.0, 0.0, 1.0]);

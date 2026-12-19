@@ -974,6 +974,7 @@ dependencies = [
 name = "rc-gfx"
 version = "0.1.0"
 dependencies = [
+ "bytemuck",
  "pollster",
  "rc-hw",
  "rc-runtime",

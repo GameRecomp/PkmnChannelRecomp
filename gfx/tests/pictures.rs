@@ -94,7 +94,9 @@ impl Bench {
         })
     }
 
-    fn quad(&mut self, s: &State, bytes: &[u8]) {
+    /// (The tests set the registers themselves, so every draw is told of as if they had changed.)
+    fn quad(&mut self, s: &mut State, bytes: &[u8]) {
+        s.version += 1;
         let what = Draw {
             primitive: 0x80,
             format: 0,
@@ -128,8 +130,8 @@ fn places_depth_and_clearing() {
     s.bp[0x40] = 1 | 3 << 1 | 16;
     b.show(&s);
     // The near one first: the far one is behind it.
-    b.quad(&s, &quad([-1.0, 1.0, 0.0, 0.0], -0.9, RED, false));
-    b.quad(&s, &quad([-1.0, 1.0, 1.0, 0.0], -0.1, GREEN, false));
+    b.quad(&mut s, &quad([-1.0, 1.0, 0.0, 0.0], -0.9, RED, false));
+    b.quad(&mut s, &quad([-1.0, 1.0, 1.0, 0.0], -0.1, GREEN, false));
     let p = b.show(&s);
     assert_eq!((p.width, p.height), (640, 480));
     assert_eq!(
@@ -152,10 +154,10 @@ fn the_back_is_not_seen_and_scissors_cut() {
     b.show(&s);
     // The same corners the other way around.
     s.bp[0] = 1 << 14;
-    b.quad(&s, &quad([1.0, 1.0, -1.0, -1.0], -0.5, GREEN, false));
+    b.quad(&mut s, &quad([1.0, 1.0, -1.0, -1.0], -0.5, GREEN, false));
     assert_eq!(at(&b.show(&s), 320, 240), [0, 0, 0]);
     s.bp[0x21] = (342 + 99) | (342 + 49) << 12;
-    b.quad(&s, &quad([-1.0, 1.0, 1.0, -1.0], -0.5, GREEN, false));
+    b.quad(&mut s, &quad([-1.0, 1.0, 1.0, -1.0], -0.5, GREEN, false));
     let p = b.show(&s);
     assert_eq!(
         (at(&p, 49, 99), at(&p, 50, 99), at(&p, 49, 100)),
@@ -186,7 +188,10 @@ fn textures_light_and_blending() {
     (s.bp[0x30], s.bp[0x31]) = (7, 7);
     s.bp[0xc0] = 15 << 12 | 8 << 8 | 10 << 4 | 15 | 1 << 19;
     b.show(&s);
-    b.quad(&s, &quad([-1.0, 1.0, 1.0, -1.0], -0.5, 0x8080_ffff, true));
+    b.quad(
+        &mut s,
+        &quad([-1.0, 1.0, 1.0, -1.0], -0.5, 0x8080_ffff, true),
+    );
     let p = b.show(&s);
     assert_eq!(
         (at(&p, 100, 100), at(&p, 500, 400)),
@@ -194,14 +199,20 @@ fn textures_light_and_blending() {
     );
     // Source alpha and the rest of it.
     s.bp[0x41] |= 1 | 4 << 8 | 5 << 5;
-    b.quad(&s, &quad([-1.0, 1.0, 1.0, -1.0], -0.5, 0xffff_ff80, true));
+    b.quad(
+        &mut s,
+        &quad([-1.0, 1.0, 1.0, -1.0], -0.5, 0xffff_ff80, true),
+    );
     let [r, g, _] = at(&b.show(&s), 100, 100);
     assert!((127..=129).contains(&r) && g == 0, "{r} {g}");
     // Other texels at the same place are seen once the game says so.
     b.ram.write(TEXTURE, &[0; 128]);
     b.renderer.changed();
     s.bp[0x41] = 8;
-    b.quad(&s, &quad([-1.0, 1.0, 1.0, -1.0], -0.5, 0xffff_ffff, true));
+    b.quad(
+        &mut s,
+        &quad([-1.0, 1.0, 1.0, -1.0], -0.5, 0xffff_ffff, true),
+    );
     assert_eq!(at(&b.show(&s), 500, 400), [0; 3]);
 }
 
@@ -211,7 +222,7 @@ fn a_copy_is_a_texture() {
     let Some(mut b) = Bench::new() else { return };
     let mut s = plain();
     b.show(&s);
-    b.quad(&s, &quad([-1.0, 1.0, 1.0, -1.0], -0.5, GREEN, false));
+    b.quad(&mut s, &quad([-1.0, 1.0, 1.0, -1.0], -0.5, GREEN, false));
     s.bp[0x4b] = TEXTURE >> 5;
     b.renderer.copy(&b.ram, &s, 4 << 4 | 1 << 11);
     s.bp[0x4b] = SHOWN >> 5;
@@ -225,10 +236,10 @@ fn a_copy_is_a_texture() {
     s.bp[0x94] = TEXTURE >> 5;
     (s.bp[0x30], s.bp[0x31]) = (639, 479);
     s.bp[0xc0] = 15 << 12 | 15 << 8 | 15 << 4 | 8 | 1 << 19;
-    b.quad(&s, &quad([-1.0, 1.0, 1.0, -1.0], -0.5, RED, true));
+    b.quad(&mut s, &quad([-1.0, 1.0, 1.0, -1.0], -0.5, RED, true));
     assert_eq!(at(&b.show(&s), 320, 240), [0, 255, 0]);
     b.ram.write(TEXTURE, &[0xff; 64]);
     b.renderer.changed();
-    b.quad(&s, &quad([-1.0, 1.0, 1.0, -1.0], -0.5, RED, true));
+    b.quad(&mut s, &quad([-1.0, 1.0, 1.0, -1.0], -0.5, RED, true));
     assert_eq!(at(&b.show(&s), 1, 1), [255; 3]);
 }

@@ -44,6 +44,9 @@ pub struct State {
     pub xf: Vec<u32>,
     /// The upper half of the texture memory, where the palettes are.
     pub palettes: Vec<u8>,
+    /// Counted up whenever something changes that is not a vertex' business: all but the matrices, the lights and the
+    /// vertex formats.
+    pub version: u64,
 }
 
 impl Default for State {
@@ -58,6 +61,7 @@ impl Default for State {
             cp: [0; 256],
             xf: vec![0; 0x1058],
             palettes: vec![0; 512 << 10],
+            version: 0,
         }
     }
 }
@@ -351,12 +355,17 @@ impl Gx {
     fn pixel_register(&mut self, ram: &Ram, n: usize, v: u32) {
         // (0xfe says which bits of the next one are meant.)
         let mask = std::mem::replace(&mut self.state.bp[0xfe], 0x00ff_ffff);
+        let before = self.state.bp[n];
         self.state.bp[n] = if n == 0xfe {
             v
         } else {
             self.state.bp[n] & !mask | v & mask
         };
         let v = self.state.bp[n];
+        // (The colours share their registers with the constants, palettes come from memory: those always count.)
+        if v != before || matches!(n, 0xe0..=0xe7 | 0x65) {
+            self.state.version += 1;
+        }
         match n {
             // (The colours and the constants have the same numbers: a bit tells them apart.)
             0xe0..=0xe7 => {

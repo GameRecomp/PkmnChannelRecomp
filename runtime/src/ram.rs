@@ -59,6 +59,17 @@ impl Ram {
         }
     }
 
+    /// 16 bytes, in one go: zeros if they begin behind the memory's end.
+    #[inline]
+    pub fn sixteen(&self, at: u32) -> [u8; 16] {
+        const { assert!(RAM_SPARE >= 16) };
+        if at >= RAM_SIZE {
+            return [0; 16];
+        }
+        // SAFETY: they begin within the memory, behind which the allocation has spare room for them.
+        unsafe { self.0.add(at as usize).cast::<[u8; 16]>().read_unaligned() }
+    }
+
     /// Copy to memory, as far as it goes.
     pub fn write(&self, at: u32, data: &[u8]) {
         let there = (RAM_SIZE as usize)

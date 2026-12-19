@@ -6,7 +6,7 @@ use crate::vertex::Vertex;
 use rc_hw::gx::State;
 
 /// A vertex as the rasteriser gets it.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Default, bytemuck::Pod, bytemuck::Zeroable)]
 #[repr(C)]
 pub struct Out {
     /// In wgpu's clip space of a target as large as the console's (640 by 528).
@@ -14,16 +14,6 @@ pub struct Out {
     pub colours: [[f32; 4]; 2],
     /// s, t and q.
     pub coordinates: [[f32; 3]; 8],
-}
-
-impl Out {
-    pub const NUMBERS: usize = 4 + 8 + 24;
-
-    pub fn numbers(&self) -> impl Iterator<Item = f32> + '_ {
-        let colours = self.colours.iter().flatten();
-        let all = self.position.iter().chain(colours);
-        all.chain(self.coordinates.iter().flatten()).copied()
-    }
 }
 
 pub const WIDTH: f32 = 640.0;

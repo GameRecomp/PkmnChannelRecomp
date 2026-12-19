@@ -71,8 +71,9 @@ struct Look {
 /// The textures and how they are read, for the eight units.
 type Bound = [(u64, Reading); 8];
 
+#[derive(Default)]
 struct Batch {
-    vertices: Vec<f32>,
+    vertices: Vec<Out>,
     indices: Vec<u32>,
     uniforms: Vec<u8>,
     draws: Vec<Step>,
@@ -85,6 +86,14 @@ struct Step {
     indices: std::ops::Range<u32>,
     /// x, y, width, height in the target's pixels.
     scissor: [u32; 4],
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Last {
+    version: u64,
+    epoch: u64,
+    /// Lines have their own pipelines.
+    flat: bool,
 }
 
 struct Cached {
@@ -114,6 +123,10 @@ pub struct Renderer {
     depth: wgpu::TextureView,
     screens: Screens,
     batch: Batch,
+    /// What the last draw was made with: the next one often is the same.
+    last: Option<Last>,
+    /// The vertices without a position of the draw that is made.
+    lost: Vec<u32>,
     modules: HashMap<Option<Key>, wgpu::ShaderModule>,
     pipelines: HashMap<Look, wgpu::RenderPipeline>,
     layout: wgpu::PipelineLayout,
@@ -215,12 +228,9 @@ impl Renderer {
             queue,
             scale,
             screens,
-            batch: Batch {
-                vertices: Vec::new(),
-                indices: Vec::new(),
-                uniforms: Vec::new(),
-                draws: Vec::new(),
-            },
+            batch: Batch::default(),
+            last: None,
+            lost: Vec::new(),
             modules: HashMap::new(),
             pipelines: HashMap::new(),
             layout,
@@ -516,15 +526,8 @@ impl Renderer {
 
     /// Draw what was gathered.
     fn flush(&mut self) {
-        let batch = std::mem::replace(
-            &mut self.batch,
-            Batch {
-                vertices: Vec::new(),
-                indices: Vec::new(),
-                uniforms: Vec::new(),
-                draws: Vec::new(),
-            },
-        );
+        self.last = None;
+        let batch = std::mem::take(&mut self.batch);
         if batch.draws.is_empty() {
             return;
         }
@@ -542,14 +545,15 @@ impl Renderer {
             self.queue.write_buffer(&b, 0, data);
             b
         };
-        let vertices: Vec<u8> = batch
-            .vertices
-            .iter()
-            .flat_map(|v| v.to_le_bytes())
-            .collect();
-        let indices: Vec<u8> = batch.indices.iter().flat_map(|v| v.to_le_bytes()).collect();
-        let vertices = buffer(&vertices, wgpu::BufferUsages::VERTEX);
-        let indices = buffer(&indices, wgpu::BufferUsages::INDEX);
+        // (Every host we know has its lowest byte first, as the GPU.)
+        let vertices = buffer(
+            bytemuck::cast_slice(&batch.vertices),
+            wgpu::BufferUsages::VERTEX,
+        );
+        let indices = buffer(
+            bytemuck::cast_slice(&batch.indices),
+            wgpu::BufferUsages::INDEX,
+        );
         let uniforms = buffer(&batch.uniforms, wgpu::BufferUsages::UNIFORM);
         let uniforms = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: None,
@@ -589,7 +593,8 @@ impl Renderer {
             });
             pass.set_vertex_buffer(0, vertices.slice(..));
             pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
-            for (d, group) in batch.draws.iter().zip(&groups) {
+            let steps = batch.draws.iter().zip(&groups);
+            for (d, group) in steps.filter(|(d, _)| !d.indices.is_empty()) {
                 pass.set_pipeline(&self.pipelines[&d.look]);
                 pass.set_bind_group(0, &uniforms, &[d.uniforms]);
                 pass.set_bind_group(1, group, &[]);
@@ -599,6 +604,95 @@ impl Renderer {
             }
         }
         self.queue.submit([encoder.finish()]);
+    }
+
+    /// Everything about a draw but its vertices; none if nothing would be seen.
+    fn step(&mut self, ram: &Ram, state: &State, flat: bool) -> Option<Step> {
+        let scissor = self.scissor(state)?;
+        let key = Key::of(state);
+        // The textures: they may have to draw what was gathered.
+        let mut bound = [(0, USUAL); 8];
+        let mut scales = [[0f32; 4]; 16];
+        for (stage, unit, coordinate) in key.textures() {
+            if bound[unit].0 == 0 {
+                bound[unit] = (self.unit(ram, state, unit), Reading::of(state, unit));
+            }
+            // A coordinate is in parts of the size that is set for it, which is the texture's as a rule.
+            let about = About::of(state, unit);
+            let size = |register: usize| ((state.bp[register] & 0xffff) + 1) as f32;
+            scales[stage][0] = size(0x30 + 2 * coordinate) / about.width as f32;
+            scales[stage][1] = size(0x31 + 2 * coordinate) / about.height as f32;
+        }
+        let (compare, bias) = (state.bp[0xf3], state.bp[0xf4]);
+        let references = [compare & 0xff, compare >> 8 & 0xff, bias & 0xff_ffff, 0];
+        let at = self.batch.uniforms.len();
+        let uniforms = &mut self.batch.uniforms;
+        uniforms.extend_from_slice(bytemuck::cast_slice(&state.colours));
+        uniforms.extend_from_slice(bytemuck::cast_slice(&state.constants));
+        uniforms.extend_from_slice(bytemuck::cast_slice(&scales));
+        uniforms.extend_from_slice(bytemuck::cast_slice(&references));
+        uniforms.resize(at + UNIFORMS, 0);
+        let mode = state.bp[0x41];
+        let from = self.batch.indices.len() as u32;
+        Some(Step {
+            look: Look {
+                shader: Some(key),
+                cull: if flat { 0 } else { state.bp[0] >> 14 & 3 },
+                // Without blending the factors do not matter.
+                blend: match mode & 3 {
+                    0 => 0,
+                    2 => mode & 0xf002,
+                    _ => mode & 0xfe1,
+                },
+                depth: if state.bp[0x40] & 1 == 0 {
+                    0
+                } else {
+                    state.bp[0x40] & 31
+                },
+                write: [mode & 8 != 0, mode & 16 != 0 && has_alpha(state)],
+            },
+            bound,
+            uniforms: at as u32,
+            indices: from..from,
+            scissor,
+        })
+    }
+
+    fn triangles(&mut self, ram: &Ram, state: &State, what: &Draw<'_>) {
+        let transform = Transform::new(state);
+        let first = self.batch.vertices.len() as u32;
+        self.lost.clear();
+        for (i, v) in vertex::read(ram, state, what).enumerate() {
+            let out = match v {
+                Some(v) => transform.vertex(&v),
+                None => {
+                    self.lost.push(i as u32);
+                    Out::default()
+                }
+            };
+            self.batch.vertices.push(out);
+        }
+        let (lost, indices) = (&self.lost, &mut self.batch.indices);
+        triangles(what.primitive, what.count as u32, |t| {
+            if lost.is_empty() || !t.iter().any(|i| lost.contains(i)) {
+                indices.extend(t.map(|i| first + i));
+            }
+        });
+    }
+
+    fn lines(&mut self, ram: &Ram, state: &State, what: &Draw<'_>) {
+        let transform = Transform::new(state);
+        let read = vertex::read(ram, state, what);
+        let out: Vec<Option<Out>> = read.map(|v| v.map(|v| transform.vertex(&v))).collect();
+        let shift = if what.primitive == 0xb8 { 8 } else { 0 };
+        let width = (state.bp[0x22] >> shift & 0xff) as f32 / 6.0;
+        for [a, b] in lines(what.primitive, what.count as u32) {
+            if let (Some(a), Some(b)) = (&out[a as usize], &out[b as usize]) {
+                let n = self.batch.vertices.len() as u32;
+                self.batch.vertices.extend(wide(a, b, width));
+                self.batch.indices.extend([0, 1, 2, 2, 1, 3].map(|i| n + i));
+            }
+        }
     }
 
     /// The scissors' rectangle in the target's pixels; none if nothing is in it.
@@ -623,7 +717,7 @@ impl Renderer {
         let alpha = if has_alpha(state) { part(ar >> 8) } else { 1.0 };
         let colour = [part(ar), part(gb >> 8), part(gb), alpha];
         let depth = (state.bp[0x51] & 0xff_ffff) as f32 / 16_777_215.0;
-        let first = (self.batch.vertices.len() / Out::NUMBERS) as u32;
+        let first = self.batch.vertices.len() as u32;
         for (cx, cy) in [(x, y), (x + w, y), (x, y + h), (x + w, y + h)] {
             let out = Out {
                 position: [
@@ -635,12 +729,13 @@ impl Renderer {
                 colours: [colour; 2],
                 coordinates: [[0.0; 3]; 8],
             };
-            self.batch.vertices.extend(out.numbers());
+            self.batch.vertices.push(out);
         }
         let from = self.batch.indices.len() as u32;
         self.batch
             .indices
             .extend([0, 1, 2, 2, 1, 3].map(|i| first + i));
+        self.last = None;
         let mode = state.bp[0x41];
         let uniforms = self.batch.uniforms.len() as u32;
         self.batch
@@ -742,21 +837,22 @@ fn blend(mode: u32) -> Option<wgpu::BlendState> {
     )
 }
 
-/// The triangles of `count` vertices, in the order the chip takes them.
-fn triangles(primitive: u8, count: u32) -> Vec<[u32; 3]> {
-    let from = |n: u32, f: &dyn Fn(u32) -> Vec<[u32; 3]>| (0..n).flat_map(f).collect();
+/// Give the triangles of `count` vertices to `to`, in the order the chip takes them.
+fn triangles(primitive: u8, count: u32, mut to: impl FnMut([u32; 3])) {
     match primitive {
-        0x80 | 0x88 => from(count / 4, &|q| {
-            let i = 4 * q;
-            vec![[i, i + 1, i + 2], [i, i + 2, i + 3]]
-        }),
-        0x90 => from(count / 3, &|t| vec![[3 * t, 3 * t + 1, 3 * t + 2]]),
+        0x80 | 0x88 => {
+            for i in (0..count / 4).map(|q| 4 * q) {
+                to([i, i + 1, i + 2]);
+                to([i, i + 2, i + 3]);
+            }
+        }
+        0x90 => (0..count / 3).for_each(|t| to([3 * t, 3 * t + 1, 3 * t + 2])),
         // (Every second one is turned around.)
-        0x98 => from(count.saturating_sub(2), &|t| {
-            vec![[t, t + 1 + (t & 1), t + 2 - (t & 1)]]
-        }),
-        0xa0 => from(count.saturating_sub(2), &|t| vec![[0, t + 1, t + 2]]),
-        _ => Vec::new(),
+        0x98 => {
+            (0..count.saturating_sub(2)).for_each(|t| to([t, t + 1 + (t & 1), t + 2 - (t & 1)]))
+        }
+        0xa0 => (0..count.saturating_sub(2)).for_each(|t| to([0, t + 1, t + 2])),
+        _ => {}
     }
 }
 
@@ -810,119 +906,34 @@ fn wide(a: &Out, b: &Out, width: f32) -> [Out; 4] {
 
 impl Drawer for Renderer {
     fn draw(&mut self, ram: &Ram, state: &State, what: Draw<'_>) {
-        let cull = state.bp[0] >> 14 & 3;
-        let Some(scissor) = self.scissor(state) else {
-            return;
-        };
         let flat = what.primitive >= 0xa8;
+        let cull = state.bp[0] >> 14 & 3;
         if cull == 3 && !flat {
             return;
         }
-        let key = Key::of(state);
-        let transform = Transform::new(state);
-        let read = vertex::read(ram, state, &what);
-        let out: Vec<Option<Out>> = read
-            .iter()
-            .map(|v| v.as_ref().map(|v| transform.vertex(v)))
-            .collect();
-
-        // The textures first: they may have to draw what was gathered.
-        let mut bound = [(0, USUAL); 8];
-        let mut scales = [[0f32; 2]; 16];
-        for (stage, unit, coordinate) in key.textures() {
-            if bound[unit].0 == 0 {
-                bound[unit] = (self.unit(ram, state, unit), Reading::of(state, unit));
-            }
-            // A coordinate is in parts of the size that is set for it, which is the texture's as a rule.
-            let about = About::of(state, unit);
-            let size = |register: usize| ((state.bp[register] & 0xffff) + 1) as f32;
-            scales[stage] = [
-                size(0x30 + 2 * coordinate) / about.width as f32,
-                size(0x31 + 2 * coordinate) / about.height as f32,
-            ];
-        }
-
-        let from = self.batch.indices.len() as u32;
-        let first = (self.batch.vertices.len() / Out::NUMBERS) as u32;
-        let count = out.len() as u32;
-        if flat {
-            let width = state.bp[0x22] >> if what.primitive == 0xb8 { 8 } else { 0 } & 0xff;
-            let mut n = first;
-            for [a, b] in lines(what.primitive, count) {
-                if let (Some(a), Some(b)) = (&out[a as usize], &out[b as usize]) {
-                    for o in wide(a, b, width as f32 / 6.0) {
-                        self.batch.vertices.extend(o.numbers());
-                    }
-                    self.batch.indices.extend([0, 1, 2, 2, 1, 3].map(|i| n + i));
-                    n += 4;
-                }
-            }
-        } else {
-            let none = Out {
-                position: [0.0; 4],
-                colours: [[0.0; 4]; 2],
-                coordinates: [[0.0; 3]; 8],
-            };
-            for o in &out {
-                self.batch.vertices.extend(o.unwrap_or(none).numbers());
-            }
-            for t in triangles(what.primitive, count) {
-                if t.iter().all(|&i| out[i as usize].is_some()) {
-                    self.batch.indices.extend(t.map(|i| first + i));
-                }
-            }
-        }
-        let to = self.batch.indices.len() as u32;
-        if from == to {
-            return;
-        }
-
-        let mut uniforms = Vec::with_capacity(UNIFORMS);
-        let mut int = |v: i32| uniforms.extend(v.to_le_bytes());
-        for c in state.colours.iter().chain(&state.constants) {
-            c.iter().for_each(|&v| int(v));
-        }
-        for [x, y] in scales {
-            [x, y, 0.0, 0.0]
-                .into_iter()
-                .for_each(|v| int(v.to_bits() as i32));
-        }
-        let (compare, bias) = (state.bp[0xf3], state.bp[0xf4]);
-        [compare & 0xff, compare >> 8 & 0xff, bias & 0xff_ffff, 0]
-            .into_iter()
-            .for_each(|v| int(v as i32));
-        uniforms.resize(UNIFORMS, 0);
-        let at = self.batch.uniforms.len();
-        let at = if at >= UNIFORMS && self.batch.uniforms[at - UNIFORMS..] == uniforms[..] {
-            at - UNIFORMS
-        } else {
-            self.batch.uniforms.extend(uniforms);
-            at
+        let now = Last {
+            version: state.version,
+            epoch: self.epoch,
+            flat,
         };
-
-        let mode = state.bp[0x41];
-        self.batch.draws.push(Step {
-            look: Look {
-                shader: Some(key),
-                cull: if flat { 0 } else { cull },
-                // Without blending the factors do not matter.
-                blend: match mode & 3 {
-                    0 => 0,
-                    2 => mode & 0xf002,
-                    _ => mode & 0xfe1,
-                },
-                depth: if state.bp[0x40] & 1 == 0 {
-                    0
-                } else {
-                    state.bp[0x40] & 31
-                },
-                write: [mode & 8 != 0, mode & 16 != 0 && has_alpha(state)],
-            },
-            bound,
-            uniforms: at as u32,
-            indices: from..to,
-            scissor,
-        });
+        if self.last != Some(now) {
+            let Some(step) = self.step(ram, state, flat) else {
+                return;
+            };
+            self.batch.draws.push(step);
+            self.last = Some(now);
+        }
+        if flat {
+            self.lines(ram, state, &what);
+        } else {
+            self.triangles(ram, state, &what);
+        }
+        let last = self
+            .batch
+            .draws
+            .last_mut()
+            .expect("just pushed, or there already");
+        last.indices.end = self.batch.indices.len() as u32;
     }
 
     fn copy(&mut self, ram: &Ram, state: &State, control: u32) {
@@ -1134,10 +1145,15 @@ mod tests {
 
     #[test]
     fn triangles_of_strips_and_quads() {
-        assert_eq!(triangles(0x98, 5), [[0, 1, 2], [1, 3, 2], [2, 3, 4]]);
-        assert_eq!(triangles(0x80, 4), [[0, 1, 2], [0, 2, 3]]);
-        assert_eq!(triangles(0xa0, 4), [[0, 1, 2], [0, 2, 3]]);
-        assert_eq!(triangles(0x98, 2).len(), 0);
+        let all = |primitive, count| {
+            let mut out = Vec::new();
+            triangles(primitive, count, |t| out.push(t));
+            out
+        };
+        assert_eq!(all(0x98, 5), [[0, 1, 2], [1, 3, 2], [2, 3, 4]]);
+        assert_eq!(all(0x80, 4), [[0, 1, 2], [0, 2, 3]]);
+        assert_eq!(all(0xa0, 4), [[0, 1, 2], [0, 2, 3]]);
+        assert_eq!(all(0x98, 2).len(), 0);
         assert_eq!(lines(0xb0, 3), [[0, 1], [1, 2]]);
     }
 }
