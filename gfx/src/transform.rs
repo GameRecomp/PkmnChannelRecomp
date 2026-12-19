@@ -3,7 +3,7 @@
 //! coordinates it makes. On the processor: the game has some 4,000 vertices a picture.
 
 use crate::vertex::Vertex;
-use rc_hw::gx::State;
+use rc_hw::gx::{State, XF};
 
 /// A vertex as the rasteriser gets it.
 #[derive(Debug, Clone, Copy, PartialEq, Default, bytemuck::Pod, bytemuck::Zeroable)]
@@ -36,11 +36,35 @@ fn normal(v: Vector) -> Vector {
 
 /// The transform unit's memory as numbers, and its settings.
 pub struct Transform<'a> {
-    xf: &'a [u32],
-    /// Where the picture begins in the rasteriser's place.
-    offset: [f32; 2],
+    xf: &'a [u32; XF],
+    f: &'a [f32; XF],
+    /// From a place before the eye to wgpu's: what x, y, z and 1 (or -z) are taken times.
+    x: [f32; 4],
+    y: [f32; 4],
+    z: [f32; 3],
+    perspective: bool,
     pub textures: usize,
-    channels: usize,
+    channels: [Channel; 2],
+    lit: usize,
+    lights: [Light; 8],
+}
+
+/// How a channel's colour is made.
+#[derive(Clone, Copy, Default)]
+struct Channel {
+    ambient: [f32; 4],
+    material: [f32; 4],
+    /// For red, green and blue, and for alpha.
+    control: [u32; 2],
+}
+
+#[derive(Clone, Copy, Default)]
+struct Light {
+    colour: [f32; 4],
+    angle: Vector,
+    distance: Vector,
+    position: Vector,
+    direction: Vector,
 }
 
 /// The registers' places.
@@ -60,174 +84,180 @@ const NORMAL_MATRICES: usize = 0x400;
 const AFTER_MATRICES: usize = 0x500;
 const LIGHTS: usize = 0x600;
 
+fn packed(v: u32) -> [f32; 4] {
+    v.to_be_bytes().map(|b| f32::from(b) / 255.0)
+}
+
+/// The lights a control register chooses, a bit for each.
+fn chosen(control: u32) -> u32 {
+    control >> 2 & 15 | (control >> 11 & 15) << 4
+}
+
 impl<'a> Transform<'a> {
     pub fn new(state: &'a State) -> Transform<'a> {
-        let xf = &state.xf[..];
+        let xf: &[u32; XF] = &state.xf;
+        let f: &[f32; XF] = bytemuck::cast_ref(xf);
         let offset = state.bp[0x59];
-        Transform {
+        let offset = [
+            (offset & 0x3ff) as f32 * 2.0,
+            (offset >> 10 & 0x3ff) as f32 * 2.0,
+        ];
+        let p: [f32; 6] = std::array::from_fn(|i| f[PROJECTION + i]);
+        // The viewport: half the size and the middle of it, in pixels; depth as 24 bits.
+        let v: [f32; 6] = std::array::from_fn(|i| f[VIEWPORT + i]);
+        let (wide, high, deep) = (WIDTH / 2.0, HEIGHT / 2.0, 16_777_215.0);
+        let middle = [
+            (v[3] - offset[0]) / wide - 1.0,
+            (v[4] - offset[1]) / high - 1.0,
+        ];
+        let perspective = xf[PROJECTION + 6] == 0;
+        let (sx, sy) = (v[0] / wide, -v[1] / high);
+        // In perspective the second number is taken times z, else it is added.
+        let pair = |scale: f32, first: f32, second: f32, middle: f32| {
+            if perspective {
+                [scale * first, scale * second, 0.0, middle]
+            } else {
+                [scale * first, 0.0, scale * second, middle]
+            }
+        };
+        let mut t = Transform {
             xf,
-            offset: [
-                (offset & 0x3ff) as f32 * 2.0,
-                (offset >> 10 & 0x3ff) as f32 * 2.0,
-            ],
+            f,
+            x: pair(sx, p[0], p[1], middle[0]),
+            y: pair(sy, p[2], p[3], -middle[1]),
+            z: [v[2] / deep * p[4], v[2] / deep * p[5], v[5] / deep],
+            perspective,
             textures: (xf[TEXTURES] as usize & 15).min(8),
-            channels: (xf[CHANNELS] as usize & 3).min(2),
+            channels: Default::default(),
+            lit: (xf[CHANNELS] as usize & 3).min(2),
+            lights: Default::default(),
+        };
+        let mut used = 0;
+        for c in 0..t.lit {
+            let control = [xf[COLOUR_CONTROL + c], xf[ALPHA_CONTROL + c]];
+            for control in control.into_iter().filter(|c| c & 2 != 0) {
+                used |= chosen(control);
+            }
+            t.channels[c] = Channel {
+                ambient: packed(xf[AMBIENT + c]),
+                material: packed(xf[MATERIAL + c]),
+                control,
+            };
         }
-    }
-
-    fn f(&self, at: usize) -> f32 {
-        f32::from_bits(self.xf[at])
+        for (l, light) in t
+            .lights
+            .iter_mut()
+            .enumerate()
+            .filter(|(l, _)| used >> l & 1 != 0)
+        {
+            let at = LIGHTS + 16 * l;
+            let three = |o: usize| -> Vector { std::array::from_fn(|i| f[at + o + i]) };
+            *light = Light {
+                colour: packed(xf[at + 3]),
+                angle: three(4),
+                distance: three(7),
+                position: three(10),
+                direction: three(13),
+            };
+        }
+        t
     }
 
     /// A row of four from the memory, times a vector.
+    #[inline(always)]
     fn row(&self, at: usize, v: [f32; 4]) -> f32 {
-        (0..4).map(|i| self.f(at + i) * v[i]).sum()
+        let m = &self.f[at..at + 4];
+        m[0] * v[0] + m[1] * v[1] + m[2] * v[2] + m[3] * v[3]
     }
 
-    fn rotated(&self, matrix: usize, v: Vector) -> Vector {
-        let at = NORMAL_MATRICES + 3 * (matrix & 31);
-        std::array::from_fn(|r| (0..3).map(|i| self.f(at + 3 * r + i) * v[i]).sum())
+    #[inline(always)]
+    fn rotated(&self, matrix: u8, v: Vector) -> Vector {
+        let at = NORMAL_MATRICES + 3 * usize::from(matrix & 31);
+        let m = &self.f[at..at + 9];
+        std::array::from_fn(|r| m[3 * r] * v[0] + m[3 * r + 1] * v[1] + m[3 * r + 2] * v[2])
     }
 
+    #[inline(always)]
     pub fn vertex(&self, v: &Vertex) -> Out {
         let [x, y, z] = v.position;
-        let at = 4 * v.matrix.min(61);
+        let at = 4 * usize::from(v.matrix.min(61));
         let eye = std::array::from_fn(|r| self.row(at + 4 * r, [x, y, z, 1.0]));
-        let light = v.normals.map(|n| self.rotated(v.matrix, n));
         let mut out = Out {
             position: self.project(eye),
             colours: [[0.0; 4]; 2],
             coordinates: [[0.0, 0.0, 1.0]; 8],
         };
-        let towards = normal(light[0]);
-        for c in 0..self.channels {
-            out.colours[c] = self.colour(c, eye, towards, v.colours[c]);
+        if self.lit > 0 {
+            let towards = normal(self.rotated(v.matrix, v.normals[0]));
+            for c in 0..self.lit {
+                out.colours[c] = self.colour(&self.channels[c], eye, towards, v.colours[c]);
+            }
         }
         for i in 0..self.textures {
-            out.coordinates[i] = self.coordinate(i, v, eye, &light, &out);
+            out.coordinates[i] = self.coordinate(i, v, eye, &out);
         }
         out
     }
 
+    #[inline(always)]
     fn project(&self, [x, y, z]: Vector) -> [f32; 4] {
-        let p: [f32; 6] = std::array::from_fn(|i| self.f(PROJECTION + i));
-        let (x, y, z, w) = if self.xf[PROJECTION + 6] == 0 {
-            (
-                p[0] * x + p[1] * z,
-                p[2] * y + p[3] * z,
-                p[4] * z + p[5],
-                -z,
-            )
-        } else {
-            (p[0] * x + p[1], p[2] * y + p[3], p[4] * z + p[5], 1.0)
-        };
-        // The viewport: half the size and the middle of it, in pixels; depth as 24 bits.
-        let v: [f32; 6] = std::array::from_fn(|i| self.f(VIEWPORT + i));
-        let middle = [v[3] - self.offset[0], v[4] - self.offset[1]];
-        let deepest = 16_777_215.0;
+        let w = if self.perspective { -z } else { 1.0 };
+        let on = |m: &[f32; 4], a: f32| m[0] * a + m[1] * z + m[2] + m[3] * w;
         [
-            (v[0] * x + (middle[0] - WIDTH / 2.0) * w) / (WIDTH / 2.0),
-            -(v[1] * y + (middle[1] - HEIGHT / 2.0) * w) / (HEIGHT / 2.0),
-            (v[2] * z + v[5] * w) / deepest,
+            on(&self.x, x),
+            on(&self.y, y),
+            self.z[0] * z + self.z[1] + self.z[2] * w,
             w,
         ]
     }
 
-    fn packed(&self, at: usize) -> [f32; 4] {
-        self.xf[at].to_be_bytes().map(|b| f32::from(b) / 255.0)
-    }
-
-    fn colour(&self, c: usize, eye: Vector, n: Vector, vertex: [f32; 4]) -> [f32; 4] {
-        let (ambient, material) = (self.packed(AMBIENT + c), self.packed(MATERIAL + c));
-        let lit = |control: u32, parts: std::ops::Range<usize>, out: &mut [f32; 4]| {
-            let material = if control & 1 != 0 { vertex } else { material };
+    #[inline(always)]
+    fn colour(&self, channel: &Channel, eye: Vector, n: Vector, vertex: [f32; 4]) -> [f32; 4] {
+        let lit = |control: u32| -> [f32; 4] {
+            let material = if control & 1 != 0 {
+                vertex
+            } else {
+                channel.material
+            };
             if control & 2 == 0 {
-                out[parts.clone()].copy_from_slice(&material[parts]);
-                return;
+                return material;
             }
             let mut sum = if control & 1 << 6 != 0 {
                 vertex
             } else {
-                ambient
+                channel.ambient
             };
-            let lights = control >> 2 & 15 | (control >> 11 & 15) << 4;
-            for l in (0..8).filter(|l| lights >> l & 1 != 0) {
-                let (strength, colour) = self.light(l, control, eye, n);
-                for p in parts.clone() {
-                    sum[p] += strength * colour[p];
+            let mut lights = chosen(control);
+            while lights != 0 {
+                let light = &self.lights[lights.trailing_zeros() as usize & 7];
+                lights &= lights - 1;
+                let strength = light.on(control, eye, n);
+                for (s, c) in sum.iter_mut().zip(light.colour) {
+                    *s += strength * c;
                 }
             }
-            for p in parts {
-                out[p] = material[p] * sum[p].clamp(0.0, 1.0);
-            }
+            std::array::from_fn(|i| material[i] * sum[i].clamp(0.0, 1.0))
         };
-        let mut out = [0.0; 4];
-        lit(self.xf[COLOUR_CONTROL + c], 0..3, &mut out);
-        lit(self.xf[ALPHA_CONTROL + c], 3..4, &mut out);
-        out
+        let [colour, alpha] = channel.control;
+        let [r, g, b, a] = lit(colour);
+        // (Mostly both are made in the same way.)
+        [r, g, b, if alpha == colour { a } else { lit(alpha)[3] }]
     }
 
-    /// How strongly a light shines on a place that looks to `n`, and its colour.
-    fn light(&self, l: usize, control: u32, eye: Vector, n: Vector) -> (f32, [f32; 4]) {
-        let at = LIGHTS + 16 * l;
-        let three = |o: usize| -> Vector { std::array::from_fn(|i| self.f(at + o + i)) };
-        let (angle, distance, position, direction) = (three(4), three(7), three(10), three(13));
-        let curve = |c: Vector, x: f32| c[0] + c[1] * x + c[2] * x * x;
-        let there: Vector = std::array::from_fn(|i| position[i] - eye[i]);
-        let (attenuation, to_light) = match control >> 9 & 3 {
-            // A highlight: the position is a direction, the other one the half way to the eye.
-            1 => {
-                let to = normal(position);
-                let x = if dot(n, to) >= 0.0 {
-                    dot(n, direction).max(0.0)
-                } else {
-                    0.0
-                };
-                (curve(angle, x).max(0.0) / curve(distance, x), to)
-            }
-            // A spot, weaker with the angle and with the distance.
-            3 => {
-                let far = dot(there, there).sqrt();
-                let to = normal(there);
-                let x = dot(to, direction).max(0.0);
-                (curve(angle, x).max(0.0) / curve(distance, far), to)
-            }
-            _ => (1.0, normal(there)),
-        };
-        let diffuse = match control >> 7 & 3 {
-            0 => 1.0,
-            1 => dot(n, to_light),
-            _ => dot(n, to_light).max(0.0),
-        };
-        let strength = attenuation * diffuse;
-        let strength = if strength.is_finite() { strength } else { 0.0 };
-        (strength, self.packed(at + 3))
-    }
-
-    fn coordinate(
-        &self,
-        i: usize,
-        v: &Vertex,
-        eye: Vector,
-        light: &[Vector; 3],
-        out: &Out,
-    ) -> Vector {
+    fn coordinate(&self, i: usize, v: &Vertex, eye: Vector, out: &Out) -> Vector {
         let how = self.xf[GENERATE + i];
-        let source = |n: usize| -> Vector {
-            match n {
-                0 => v.position,
-                1 => v.normals[0],
-                3 => v.normals[1],
-                4 => v.normals[2],
-                5..=12 => [v.coordinates[n - 5][0], v.coordinates[n - 5][1], 1.0],
-                _ => [0.0; 3],
-            }
-        };
         let mut made = match how >> 4 & 7 {
             0 => {
-                let [x, y, z] = source((how >> 7 & 31) as usize);
+                let [x, y, z] = match (how >> 7 & 31) as usize {
+                    0 => v.position,
+                    1 => v.normals[0],
+                    3 => v.normals[1],
+                    4 => v.normals[2],
+                    n @ 5..=12 => [v.coordinates[n - 5][0], v.coordinates[n - 5][1], 1.0],
+                    _ => [0.0; 3],
+                };
                 let z = if how & 4 != 0 { z } else { 1.0 };
-                let at = 4 * v.texture_matrix[i].min(61);
+                let at = 4 * usize::from(v.texture_matrix[i].min(61));
                 let row = |r: usize| self.row(at + 4 * r, [x, y, z, 1.0]);
                 [row(0), row(1), if how & 2 != 0 { row(2) } else { 1.0 }]
             }
@@ -235,9 +265,10 @@ impl<'a> Transform<'a> {
             1 => {
                 let (from, l) = ((how >> 12 & 7) as usize, (how >> 15 & 7) as usize);
                 let at = LIGHTS + 16 * l + 10;
-                let to = normal(std::array::from_fn(|k| self.f(at + k) - eye[k]));
-                let [s, t, q] = out.coordinates[from.min(7)];
-                return [s + dot(to, light[1]), t + dot(to, light[2]), q];
+                let to = normal(std::array::from_fn(|k| self.f[at + k] - eye[k]));
+                let across = [1, 2].map(|n| dot(to, self.rotated(v.matrix, v.normals[n])));
+                let [s, t, q] = out.coordinates[from];
+                return [s + across[0], t + across[1], q];
             }
             n => {
                 let c = out.colours[usize::from(n == 3)];
@@ -254,6 +285,56 @@ impl<'a> Transform<'a> {
             made = std::array::from_fn(|r| self.row(at + 4 * r, [s, t, q, 1.0]));
         }
         made
+    }
+}
+
+impl Light {
+    /// How strongly it shines on a place that looks to `n`.
+    #[inline(always)]
+    fn on(&self, control: u32, eye: Vector, n: Vector) -> f32 {
+        let curve = |c: Vector, x: f32| c[0] + c[1] * x + c[2] * x * x;
+        let (attenuation, to) = match control >> 9 & 3 {
+            // A highlight: the position is a direction, the other one the half way to the eye.
+            1 => {
+                let to = normal(self.position);
+                let x = if dot(n, to) >= 0.0 {
+                    dot(n, self.direction).max(0.0)
+                } else {
+                    0.0
+                };
+                (curve(self.angle, x).max(0.0) / curve(self.distance, x), to)
+            }
+            how => {
+                let there: Vector = std::array::from_fn(|i| self.position[i] - eye[i]);
+                let far = dot(there, there).sqrt();
+                let to = if far > 0.0 {
+                    there.map(|c| c / far)
+                } else {
+                    there
+                };
+                if how == 3 {
+                    // A spot, weaker with the angle and with the distance.
+                    let x = dot(to, self.direction).max(0.0);
+                    (
+                        curve(self.angle, x).max(0.0) / curve(self.distance, far),
+                        to,
+                    )
+                } else {
+                    (1.0, to)
+                }
+            }
+        };
+        let diffuse = match control >> 7 & 3 {
+            0 => 1.0,
+            1 => dot(n, to),
+            _ => dot(n, to).max(0.0),
+        };
+        let strength = attenuation * diffuse;
+        if strength.is_finite() {
+            strength
+        } else {
+            0.0
+        }
     }
 }
 
@@ -316,9 +397,18 @@ mod tests {
             .position
         };
         // Up is the top line, at the left; 480 of 528 lines are the viewport's.
-        assert_eq!(place(-1.0, 1.0, -1.0), [-1.0, 1.0, 0.0, 1.0]);
+        let top = place(-1.0, 1.0, -1.0);
+        assert!(
+            top.iter()
+                .zip([-1.0, 1.0, 0.0, 1.0])
+                .all(|(a, b)| (a - b).abs() < 1e-6),
+            "{top:?}"
+        );
         let low = place(1.0, -1.0, 0.0);
-        assert_eq!((low[0], low[2]), (1.0, 1.0));
+        assert!(
+            (low[0] - 1.0).abs() < 1e-6 && (low[2] - 1.0).abs() < 1e-6,
+            "{low:?}"
+        );
         assert!((low[1] - (1.0 - 2.0 * 480.0 / 528.0)).abs() < 1e-6);
     }
 

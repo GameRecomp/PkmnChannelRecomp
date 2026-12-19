@@ -70,12 +70,15 @@ pub struct Camera {
     queue: wgpu::Queue,
     screens: Screens,
     shots: Vec<(u64, PathBuf)>,
+    /// Draw every picture, not only what is looked at: to measure.
+    all: bool,
 }
 
 impl Camera {
     pub fn new(
         machine: &mut Machine<Console>,
         shots: Vec<(u64, PathBuf)>,
+        all: bool,
         scale: u32,
     ) -> Result<Camera, String> {
         let (device, queue) = rc_platform::offscreen()?;
@@ -87,6 +90,7 @@ impl Camera {
             queue,
             screens,
             shots,
+            all,
         })
     }
 
@@ -95,9 +99,12 @@ impl Camera {
         let now = machine.now();
         // Drawing takes longer than all the rest: only what is looked at, and a little before.
         let soon = self.shots.iter().any(|s| s.0 < now + CLOCK / 4);
-        self.screens.ignore(!soon);
+        self.screens.ignore(!soon && !self.all);
         while let Some(i) = self.shots.iter().position(|s| s.0 <= now) {
             let (_, path) = self.shots.remove(i);
+            if let Some(d) = &mut machine.devices().gx.drawer {
+                d.finish();
+            }
             let shown = machine
                 .devices()
                 .picture()

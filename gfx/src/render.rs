@@ -4,7 +4,11 @@
 //! The console draws into a picture of its own, 640 by 528, and copies parts of it to textures and to the screen's
 //! picture. So does this: draws are gathered until a copy, then they are one render pass. The copies stay on the
 //! GPU; the console's memory does not get them.
+//!
+//! [`Renderer`] is the part on the game's thread: it reads what the draws need out of the console's memory, at the time the
+//! chip would. What it made of it goes to a thread of its own, the [`Painter`]'s, which alone talks to the GPU.
 
+use crate::paint::{Batch, Look, Order, Painter, Part, Step, UNIFORMS};
 use crate::tev::Key;
 use crate::texture::{About, Reading};
 use crate::transform::{Out, Transform, HEIGHT, WIDTH};
@@ -13,7 +17,9 @@ use rc_hw::gx::{self, Draw, Drawer, State};
 use rc_runtime::Ram;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::thread::JoinHandle;
 
 /// A picture for the screen.
 #[derive(Clone)]
@@ -38,7 +44,7 @@ impl Screens {
         self.1.store(on, Ordering::Relaxed);
     }
 
-    fn ignored(&self) -> bool {
+    pub(crate) fn ignored(&self) -> bool {
         self.1.load(Ordering::Relaxed)
     }
 
@@ -48,7 +54,7 @@ impl Screens {
         all.get(&address).cloned()
     }
 
-    fn put(&self, address: u32, screen: Screen) {
+    pub(crate) fn put(&self, address: u32, screen: Screen) {
         let mut all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         // (A game has two or three.)
         if all.len() > 8 {
@@ -56,46 +62,6 @@ impl Screens {
         }
         all.insert(address, screen);
     }
-}
-
-const COLOUR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
-const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
-/// Bytes from one draw's numbers for the shader to the next one's.
-const UNIFORMS: usize = 512;
-
-/// What a render pipeline is made for.
-#[derive(Clone, PartialEq, Eq, Hash)]
-struct Look {
-    /// None: a plain colour, for clearing.
-    shader: Option<Key>,
-    /// Which side is not seen: none, the back, the front.
-    cull: u32,
-    /// The blending register without what does not matter.
-    blend: u32,
-    /// Whether it is compared, how, and whether it is written.
-    depth: u32,
-    /// Colour, alpha.
-    write: [bool; 2],
-}
-
-/// The textures and how they are read, for the eight units.
-type Bound = [(u64, Reading); 8];
-
-#[derive(Default)]
-struct Batch {
-    vertices: Vec<Out>,
-    indices: Vec<u32>,
-    uniforms: Vec<u8>,
-    draws: Vec<Step>,
-}
-
-struct Step {
-    look: Look,
-    bound: Bound,
-    uniforms: u32,
-    indices: std::ops::Range<u32>,
-    /// x, y, width, height in the target's pixels.
-    scissor: [u32; 4],
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -125,39 +91,31 @@ struct Copied {
 }
 
 pub struct Renderer {
-    device: wgpu::Device,
-    queue: wgpu::Queue,
     /// How many pixels are drawn for one of the console's, each way.
     scale: u32,
-    target: wgpu::TextureView,
-    depth: wgpu::TextureView,
     screens: Screens,
     batch: Batch,
     /// What the last draw was made with: the next one often is the same.
     last: Option<Last>,
     /// The vertices without a position of the draw that is made.
     lost: Vec<u32>,
-    modules: HashMap<Option<Key>, wgpu::ShaderModule>,
-    pipelines: HashMap<Look, wgpu::RenderPipeline>,
-    layout: wgpu::PipelineLayout,
-    uniform_layout: wgpu::BindGroupLayout,
-    texture_layout: wgpu::BindGroupLayout,
-    samplers: HashMap<Reading, wgpu::Sampler>,
-    groups: HashMap<Bound, wgpu::BindGroup>,
-    /// The textures by their numbers; number 0 is white.
-    views: HashMap<u64, wgpu::TextureView>,
     next: u64,
     textures: HashMap<About, Cached>,
     copies: HashMap<u32, Copied>,
     /// Counted up whenever textures in memory may have changed.
     epoch: u64,
-    copier: Copier,
+    /// To the painter; none once this is dropped.
+    orders: Option<Sender<Order>>,
+    /// From it: batches that are painted, whose memory is used again.
+    done: Receiver<Batch>,
+    /// How many batches it has.
+    ahead: usize,
+    spare: Vec<Batch>,
+    painter: Option<JoinHandle<()>>,
 }
 
-struct Copier {
-    pipeline: wgpu::RenderPipeline,
-    sampler: wgpu::Sampler,
-}
+/// So many batches may wait for the painter: about two pictures'.
+const AHEAD: usize = 4;
 
 /// A number for some bytes.
 fn hash(data: &[u8]) -> u64 {
@@ -179,171 +137,86 @@ const USUAL: Reading = Reading {
 
 impl Renderer {
     pub fn new(device: wgpu::Device, queue: wgpu::Queue, scale: u32, screens: Screens) -> Renderer {
-        let target = |label, format, usage| {
-            let t = device.create_texture(&wgpu::TextureDescriptor {
-                label: Some(label),
-                size: extent(WIDTH as u32 * scale, HEIGHT as u32 * scale),
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | usage,
-                view_formats: &[],
-            });
-            t.create_view(&Default::default())
-        };
-        let uniform_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("uniforms"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: true,
-                    min_binding_size: None,
-                },
-                count: None,
-            }],
-        });
-        let entry = |i: u32| wgpu::BindGroupLayoutEntry {
-            binding: i,
-            visibility: wgpu::ShaderStages::FRAGMENT,
-            ty: if i < 8 {
-                wgpu::BindingType::Texture {
-                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                    view_dimension: wgpu::TextureViewDimension::D2,
-                    multisampled: false,
+        let (orders, to_do) = channel::<Order>();
+        let (finished, done) = channel();
+        let shown = screens.clone();
+        let paint = move || {
+            let mut painter = Painter::new(device, queue, scale, shown);
+            for order in to_do {
+                if let Some(batch) = painter.follow(order) {
+                    // (Nobody wants it any more if the renderer is gone.)
+                    let _ = finished.send(batch);
                 }
-            } else {
-                wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)
-            },
-            count: None,
+            }
         };
-        let entries: Vec<_> = (0..16).map(entry).collect();
-        let texture_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("textures"),
-            entries: &entries,
-        });
-        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("tev"),
-            bind_group_layouts: &[Some(&uniform_layout), Some(&texture_layout)],
-            immediate_size: 0,
-        });
-        let copier = Copier::new(&device);
-        let sampled = wgpu::TextureUsages::TEXTURE_BINDING;
-        let mut r = Renderer {
-            target: target("the console's picture", COLOUR, sampled),
-            depth: target("its depth", DEPTH, wgpu::TextureUsages::empty()),
-            device,
-            queue,
+        Renderer {
             scale,
             screens,
             batch: Batch::default(),
             last: None,
             lost: Vec::new(),
-            modules: HashMap::new(),
-            pipelines: HashMap::new(),
-            layout,
-            uniform_layout,
-            texture_layout,
-            samplers: HashMap::new(),
-            groups: HashMap::new(),
-            views: HashMap::new(),
-            next: 0,
+            // (0 is the painter's: white.)
+            next: 1,
             textures: HashMap::new(),
             copies: HashMap::new(),
             epoch: 0,
-            copier,
-        };
-        r.texture((1, 1), &[vec![255; 4]]);
-        r
-    }
-
-    /// Read a picture back from the GPU: its size, and rows of red, green, blue, alpha.
-    pub fn pixels(
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        texture: &wgpu::Texture,
-    ) -> Result<Pixels, String> {
-        let size = texture.size();
-        let row = (size.width * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
-        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: None,
-            size: u64::from(row * size.height),
-            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let mut encoder = device.create_command_encoder(&Default::default());
-        let to = wgpu::TexelCopyBufferInfo {
-            buffer: &buffer,
-            layout: wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(row),
-                rows_per_image: None,
-            },
-        };
-        encoder.copy_texture_to_buffer(texture.as_image_copy(), to, size);
-        queue.submit([encoder.finish()]);
-        let (tell, told) = std::sync::mpsc::channel();
-        buffer.slice(..).map_async(wgpu::MapMode::Read, move |r| {
-            // (Nobody listens any more if this function is gone.)
-            let _ = tell.send(r);
-        });
-        let failed = |e: &dyn std::fmt::Display| format!("reading the picture: {e}");
-        device
-            .poll(wgpu::PollType::wait_indefinitely())
-            .map_err(|e| failed(&e))?;
-        told.recv()
-            .map_err(|e| failed(&e))?
-            .map_err(|e| failed(&e))?;
-        let mapped = buffer
-            .slice(..)
-            .get_mapped_range()
-            .map_err(|e| failed(&e))?;
-        let rows = mapped.chunks_exact(row as usize);
-        let rgba = rows
-            .flat_map(|r| r[..size.width as usize * 4].to_vec())
-            .collect();
-        Ok(Pixels {
-            width: size.width,
-            height: size.height,
-            rgba,
-        })
-    }
-
-    /// Put a texture on the GPU: its number.
-    fn texture(&mut self, (width, height): (u32, u32), levels: &[Vec<u8>]) -> u64 {
-        let t = self.device.create_texture(&wgpu::TextureDescriptor {
-            label: None,
-            size: extent(width, height),
-            mip_level_count: levels.len() as u32,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: COLOUR,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-        });
-        for (l, data) in levels.iter().enumerate() {
-            let (w, h) = ((width >> l).max(1), (height >> l).max(1));
-            let to = wgpu::TexelCopyTextureInfo {
-                mip_level: l as u32,
-                ..t.as_image_copy()
-            };
-            let layout = wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(w * 4),
-                rows_per_image: None,
-            };
-            self.queue.write_texture(to, data, layout, extent(w, h));
+            orders: Some(orders),
+            done,
+            ahead: 0,
+            spare: Vec::new(),
+            painter: Some(std::thread::spawn(paint)),
         }
-        self.keep(t.create_view(&Default::default()))
     }
 
-    fn keep(&mut self, view: wgpu::TextureView) -> u64 {
-        let number = self.next;
-        self.next += 1;
-        self.views.insert(number, view);
+    fn order(&self, order: Order) {
+        let orders = self.orders.as_ref().expect("only dropping takes it");
+        if orders.send(order).is_err() {
+            panic!("the painter has stopped");
+        }
+    }
+
+    /// Wait until the painter has no more than `left` batches.
+    fn wait(&mut self, left: usize) {
+        while self.ahead > left {
+            let Ok(batch) = self.done.recv() else {
+                panic!("the painter has stopped");
+            };
+            self.ahead -= 1;
+            self.spare.push(batch);
+        }
+    }
+
+    fn texture(&mut self, size: (u32, u32), levels: Vec<Vec<u8>>) -> u64 {
+        let number = self.number();
+        self.order(Order::Texture {
+            number,
+            size,
+            levels,
+        });
         number
+    }
+
+    fn number(&mut self) -> u64 {
+        self.next += 1;
+        self.next - 1
+    }
+
+    /// Give away what was gathered.
+    fn flush(&mut self) {
+        self.last = None;
+        if self.batch.draws.is_empty() {
+            return;
+        }
+        while let Ok(batch) = self.done.try_recv() {
+            self.ahead -= 1;
+            self.spare.push(batch);
+        }
+        self.wait(AHEAD - 1);
+        // (Its memory is as large as it was needed before: growing it anew each time took longer than all else.)
+        let empty = self.spare.pop().unwrap_or_default();
+        let batch = std::mem::replace(&mut self.batch, empty);
+        self.order(Order::Draw(batch));
+        self.ahead += 1;
     }
 
     /// The number of the texture a unit is set to.
@@ -373,7 +246,7 @@ impl Renderer {
             return c.number;
         }
         let levels = about.unpack(&data, palette);
-        let number = self.texture((about.width, about.height), &levels);
+        let number = self.texture((about.width, about.height), levels);
         let cached = Cached {
             number,
             hash,
@@ -396,224 +269,7 @@ impl Renderer {
         {
             self.flush();
         }
-        self.views.remove(&number);
-        self.groups
-            .retain(|bound, _| bound.iter().all(|b| b.0 != number));
-    }
-
-    fn group(&mut self, bound: &Bound) -> wgpu::BindGroup {
-        if let Some(g) = self.groups.get(bound) {
-            return g.clone();
-        }
-        for &(_, reading) in bound {
-            let device = &self.device;
-            self.samplers
-                .entry(reading)
-                .or_insert_with(|| sampler(device, &reading));
-        }
-        let views = bound
-            .iter()
-            .enumerate()
-            .map(|(i, (number, _))| wgpu::BindGroupEntry {
-                binding: i as u32,
-                resource: wgpu::BindingResource::TextureView(&self.views[number]),
-            });
-        let samplers = bound
-            .iter()
-            .enumerate()
-            .map(|(i, (_, reading))| wgpu::BindGroupEntry {
-                binding: 8 + i as u32,
-                resource: wgpu::BindingResource::Sampler(&self.samplers[reading]),
-            });
-        let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: None,
-            layout: &self.texture_layout,
-            entries: &views.chain(samplers).collect::<Vec<_>>(),
-        });
-        self.groups.insert(*bound, group.clone());
-        group
-    }
-
-    fn pipeline(&mut self, look: &Look) {
-        if self.pipelines.contains_key(look) {
-            return;
-        }
-        let device = &self.device;
-        let module = self.modules.entry(look.shader.clone()).or_insert_with(|| {
-            let source = match &look.shader {
-                Some(key) => key.shader(),
-                None => include_str!("common.wgsl").into(),
-            };
-            device.create_shader_module(wgpu::ShaderModuleDescriptor {
-                label: Some("tev"),
-                source: wgpu::ShaderSource::Wgsl(source.into()),
-            })
-        });
-        let formats = [wgpu::VertexFormat::Float32x4; 3].into_iter();
-        let formats = formats.chain([wgpu::VertexFormat::Float32x3; 8]);
-        let mut offset = 0;
-        let attributes: Vec<_> = formats
-            .enumerate()
-            .map(|(i, format)| {
-                let at = offset;
-                offset += format.size();
-                wgpu::VertexAttribute {
-                    format,
-                    offset: at,
-                    shader_location: i as u32,
-                }
-            })
-            .collect();
-        let mut write = wgpu::ColorWrites::empty();
-        write.set(wgpu::ColorWrites::COLOR, look.write[0]);
-        write.set(wgpu::ColorWrites::ALPHA, look.write[1]);
-        let fragment = if look.shader.is_some() {
-            "fragment"
-        } else {
-            "plain"
-        };
-        let compare = [
-            wgpu::CompareFunction::Never,
-            wgpu::CompareFunction::Less,
-            wgpu::CompareFunction::Equal,
-            wgpu::CompareFunction::LessEqual,
-            wgpu::CompareFunction::Greater,
-            wgpu::CompareFunction::NotEqual,
-            wgpu::CompareFunction::GreaterEqual,
-            wgpu::CompareFunction::Always,
-        ];
-        // Without the comparison nothing is written either.
-        let on = look.depth & 1 != 0;
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("tev"),
-            layout: Some(&self.layout),
-            vertex: wgpu::VertexState {
-                module,
-                entry_point: Some("vertex"),
-                compilation_options: Default::default(),
-                buffers: &[Some(wgpu::VertexBufferLayout {
-                    array_stride: offset,
-                    step_mode: wgpu::VertexStepMode::Vertex,
-                    attributes: &attributes,
-                })],
-            },
-            primitive: wgpu::PrimitiveState {
-                front_face: wgpu::FrontFace::Cw,
-                cull_mode: match look.cull {
-                    1 => Some(wgpu::Face::Back),
-                    2 => Some(wgpu::Face::Front),
-                    _ => None,
-                },
-                ..Default::default()
-            },
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: DEPTH,
-                depth_write_enabled: Some(on && look.depth & 16 != 0),
-                depth_compare: Some(if on {
-                    compare[(look.depth >> 1 & 7) as usize]
-                } else {
-                    wgpu::CompareFunction::Always
-                }),
-                stencil: Default::default(),
-                bias: Default::default(),
-            }),
-            multisample: Default::default(),
-            fragment: Some(wgpu::FragmentState {
-                module,
-                entry_point: Some(fragment),
-                compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: COLOUR,
-                    blend: blend(look.blend),
-                    write_mask: write,
-                })],
-            }),
-            multiview_mask: None,
-            cache: None,
-        });
-        self.pipelines.insert(look.clone(), pipeline);
-    }
-
-    /// Draw what was gathered.
-    fn flush(&mut self) {
-        self.last = None;
-        let batch = std::mem::take(&mut self.batch);
-        if batch.draws.is_empty() {
-            return;
-        }
-        for d in &batch.draws {
-            self.pipeline(&d.look);
-        }
-        let groups: Vec<_> = batch.draws.iter().map(|d| self.group(&d.bound)).collect();
-        let buffer = |data: &[u8], usage| {
-            let b = self.device.create_buffer(&wgpu::BufferDescriptor {
-                label: None,
-                size: data.len() as u64,
-                usage: usage | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            });
-            self.queue.write_buffer(&b, 0, data);
-            b
-        };
-        // (Every host we know has its lowest byte first, as the GPU.)
-        let vertices = buffer(
-            bytemuck::cast_slice(&batch.vertices),
-            wgpu::BufferUsages::VERTEX,
-        );
-        let indices = buffer(
-            bytemuck::cast_slice(&batch.indices),
-            wgpu::BufferUsages::INDEX,
-        );
-        let uniforms = buffer(&batch.uniforms, wgpu::BufferUsages::UNIFORM);
-        let uniforms = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: None,
-            layout: &self.uniform_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                    buffer: &uniforms,
-                    offset: 0,
-                    size: wgpu::BufferSize::new(UNIFORMS as u64),
-                }),
-            }],
-        });
-        let mut encoder = self.device.create_command_encoder(&Default::default());
-        {
-            let keep = wgpu::StoreOp::Store;
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("draws"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &self.target,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Load,
-                        store: keep,
-                    },
-                })],
-                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &self.depth,
-                    depth_ops: Some(wgpu::Operations {
-                        load: wgpu::LoadOp::Load,
-                        store: keep,
-                    }),
-                    stencil_ops: None,
-                }),
-                ..Default::default()
-            });
-            pass.set_vertex_buffer(0, vertices.slice(..));
-            pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
-            let steps = batch.draws.iter().zip(&groups);
-            for (d, group) in steps.filter(|(d, _)| !d.indices.is_empty()) {
-                pass.set_pipeline(&self.pipelines[&d.look]);
-                pass.set_bind_group(0, &uniforms, &[d.uniforms]);
-                pass.set_bind_group(1, group, &[]);
-                let [x, y, w, h] = d.scissor;
-                pass.set_scissor_rect(x, y, w, h);
-                pass.draw_indexed(d.indices.clone(), 0, 0..1);
-            }
-        }
-        self.queue.submit([encoder.finish()]);
+        self.order(Order::Forget(number));
     }
 
     /// Everything about a draw but its vertices; none if nothing would be seen.
@@ -767,84 +423,9 @@ impl Renderer {
     }
 }
 
-fn extent(width: u32, height: u32) -> wgpu::Extent3d {
-    wgpu::Extent3d {
-        width,
-        height,
-        depth_or_array_layers: 1,
-    }
-}
-
 /// Whether the picture has alpha: else it is 1 everywhere.
 fn has_alpha(state: &State) -> bool {
     state.bp[0x43] & 7 == 1
-}
-
-fn sampler(device: &wgpu::Device, r: &Reading) -> wgpu::Sampler {
-    let wrap = |w: u32| match w {
-        1 => wgpu::AddressMode::Repeat,
-        2 => wgpu::AddressMode::MirrorRepeat,
-        _ => wgpu::AddressMode::ClampToEdge,
-    };
-    let filter = |smooth| {
-        if smooth {
-            wgpu::FilterMode::Linear
-        } else {
-            wgpu::FilterMode::Nearest
-        }
-    };
-    device.create_sampler(&wgpu::SamplerDescriptor {
-        address_mode_u: wrap(r.wrap[0]),
-        address_mode_v: wrap(r.wrap[1]),
-        mag_filter: filter(r.smooth),
-        min_filter: filter(r.smooth_small),
-        mipmap_filter: if r.smooth_levels {
-            wgpu::MipmapFilterMode::Linear
-        } else {
-            wgpu::MipmapFilterMode::Nearest
-        },
-        lod_max_clamp: if r.levels { 32.0 } else { 0.0 },
-        ..Default::default()
-    })
-}
-
-/// The blending register as wgpu's.
-fn blend(mode: u32) -> Option<wgpu::BlendState> {
-    use wgpu::{BlendComponent, BlendFactor as F, BlendOperation as O, BlendState};
-    let both = |src_factor, dst_factor, operation| {
-        let c = BlendComponent {
-            src_factor,
-            dst_factor,
-            operation,
-        };
-        Some(BlendState { color: c, alpha: c })
-    };
-    if mode & 1 == 0 {
-        // Of the logical operations those that are factors: nothing at all; else it is as if it were written.
-        return match (mode >> 1 & 1, mode >> 12 & 15) {
-            (1, 0) => both(F::Zero, F::Zero, O::Add),
-            (1, 5) => both(F::Zero, F::One, O::Add),
-            _ => None,
-        };
-    }
-    if mode >> 11 & 1 != 0 {
-        return both(F::One, F::One, O::ReverseSubtract);
-    }
-    let factor = |n: u32, other: [F; 2]| match n & 7 {
-        0 => F::Zero,
-        1 => F::One,
-        2 => other[0],
-        3 => other[1],
-        4 => F::SrcAlpha,
-        5 => F::OneMinusSrcAlpha,
-        6 => F::DstAlpha,
-        _ => F::OneMinusDstAlpha,
-    };
-    both(
-        factor(mode >> 8, [F::Dst, F::OneMinusDst]),
-        factor(mode >> 5, [F::Src, F::OneMinusSrc]),
-        O::Add,
-    )
 }
 
 /// Give the triangles of `count` vertices to `to`, in the order the chip takes them.
@@ -969,29 +550,18 @@ impl Drawer for Renderer {
                 becomes(format, control & 1 << 15 != 0),
             )
         };
-        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("a copy"),
-            size: extent(width * self.scale, height * self.scale),
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: COLOUR,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                | wgpu::TextureUsages::TEXTURE_BINDING
-                | wgpu::TextureUsages::COPY_SRC,
-            view_formats: &[],
-        });
-        let view = texture.create_view(&Default::default());
-        let part = [
-            x as f32 / WIDTH,
-            y as f32 / HEIGHT,
-            w as f32 / WIDTH,
-            h as f32 / HEIGHT,
-        ];
-        self.copier
-            .copy(&self.device, &self.queue, &self.target, &view, part, how);
+        let part = Part {
+            from: [
+                x as f32 / WIDTH,
+                y as f32 / HEIGHT,
+                w as f32 / WIDTH,
+                h as f32 / HEIGHT,
+            ],
+            size: (width * self.scale, height * self.scale),
+            how,
+        };
         if shown {
-            self.screens.put(address, Screen { texture });
+            self.order(Order::Show { part, address });
             self.epoch += 1;
             self.tidy();
         } else {
@@ -1010,16 +580,17 @@ impl Drawer for Renderer {
                 palette: (0, 0),
             };
             let data = about.read(ram);
-            let number = self.keep(view);
+            // The texture that is there already is drawn over: who used it has been drawn.
+            let there = self.copies.get(&address).map(|c| c.number);
+            let number = there.unwrap_or_else(|| self.number());
+            self.order(Order::Copy { part, number });
             let copied = Copied {
                 number,
                 size: data.len(),
                 hash: hash(&data),
                 looked: self.epoch,
             };
-            if let Some(old) = self.copies.insert(address, copied) {
-                self.forget(old.number);
-            }
+            self.copies.insert(address, copied);
         }
         if control & 1 << 11 != 0 {
             self.clear(state, [x, y, w, h]);
@@ -1028,6 +599,15 @@ impl Drawer for Renderer {
 
     fn changed(&mut self) {
         self.epoch += 1;
+    }
+
+    fn finish(&mut self) {
+        self.flush();
+        self.wait(0);
+        // (Copies come without a batch: the answer to this one comes after them.)
+        self.order(Order::Draw(Batch::default()));
+        self.ahead += 1;
+        self.wait(0);
     }
 }
 
@@ -1066,89 +646,67 @@ fn becomes(format: u32, intensity: bool) -> u32 {
     }
 }
 
-impl Copier {
-    fn new(device: &wgpu::Device) -> Copier {
-        let module = device.create_shader_module(wgpu::include_wgsl!("copy.wgsl"));
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("copy"),
-            layout: None,
-            vertex: wgpu::VertexState {
-                module: &module,
-                entry_point: Some("corner"),
-                compilation_options: Default::default(),
-                buffers: &[],
-            },
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::TriangleStrip,
-                ..Default::default()
-            },
-            depth_stencil: None,
-            multisample: Default::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: &module,
-                entry_point: Some("colour"),
-                compilation_options: Default::default(),
-                targets: &[Some(COLOUR.into())],
-            }),
-            multiview_mask: None,
-            cache: None,
-        });
-        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            mag_filter: wgpu::FilterMode::Linear,
-            min_filter: wgpu::FilterMode::Linear,
-            ..Default::default()
-        });
-        Copier { pipeline, sampler }
-    }
-
-    fn copy(
-        &self,
+impl Renderer {
+    /// Read a picture back from the GPU: its size, and rows of red, green, blue, alpha.
+    pub fn pixels(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        from: &wgpu::TextureView,
-        to: &wgpu::TextureView,
-        part: [f32; 4],
-        how: u32,
-    ) {
-        let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
+        texture: &wgpu::Texture,
+    ) -> Result<Pixels, String> {
+        let size = texture.size();
+        let row = (size.width * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
+        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
-            size: 32,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            size: u64::from(row * size.height),
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let numbers = part.map(f32::to_bits).into_iter().chain([how, 0, 0, 0]);
-        let bytes: Vec<u8> = numbers.flat_map(u32::to_le_bytes).collect();
-        queue.write_buffer(&uniforms, 0, &bytes);
-        let entry = |binding, resource| wgpu::BindGroupEntry { binding, resource };
-        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: None,
-            layout: &self.pipeline.get_bind_group_layout(0),
-            entries: &[
-                entry(0, uniforms.as_entire_binding()),
-                entry(1, wgpu::BindingResource::TextureView(from)),
-                entry(2, wgpu::BindingResource::Sampler(&self.sampler)),
-            ],
-        });
         let mut encoder = device.create_command_encoder(&Default::default());
-        {
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("copy"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: to,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                ..Default::default()
-            });
-            pass.set_pipeline(&self.pipeline);
-            pass.set_bind_group(0, &group, &[]);
-            pass.draw(0..4, 0..1);
-        }
+        let to = wgpu::TexelCopyBufferInfo {
+            buffer: &buffer,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(row),
+                rows_per_image: None,
+            },
+        };
+        encoder.copy_texture_to_buffer(texture.as_image_copy(), to, size);
         queue.submit([encoder.finish()]);
+        let (tell, told) = std::sync::mpsc::channel();
+        buffer.slice(..).map_async(wgpu::MapMode::Read, move |r| {
+            // (Nobody listens any more if this function is gone.)
+            let _ = tell.send(r);
+        });
+        let failed = |e: &dyn std::fmt::Display| format!("reading the picture: {e}");
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map_err(|e| failed(&e))?;
+        told.recv()
+            .map_err(|e| failed(&e))?
+            .map_err(|e| failed(&e))?;
+        let mapped = buffer
+            .slice(..)
+            .get_mapped_range()
+            .map_err(|e| failed(&e))?;
+        let rows = mapped.chunks_exact(row as usize);
+        let rgba = rows
+            .flat_map(|r| r[..size.width as usize * 4].to_vec())
+            .collect();
+        Ok(Pixels {
+            width: size.width,
+            height: size.height,
+            rgba,
+        })
+    }
+}
+
+impl Drop for Renderer {
+    fn drop(&mut self) {
+        self.orders = None;
+        if let Some(p) = self.painter.take() {
+            // (If it has panicked it has said so.)
+            let _ = p.join();
+        }
     }
 }
 

@@ -108,6 +108,7 @@ impl Bench {
 
     fn show(&mut self, s: &State) -> Pixels {
         self.renderer.copy(&self.ram, s, 1 << 14 | 1 << 11);
+        self.renderer.finish();
         let shown = self.screens.get(SHOWN).expect("it was just copied there");
         Renderer::pixels(&self.device, &self.queue, &shown.texture).unwrap()
     }

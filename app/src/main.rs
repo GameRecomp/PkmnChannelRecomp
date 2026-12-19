@@ -20,6 +20,7 @@ usage: pkmnchannel [options] <disc image>
   --headless <seconds>         run without a window for so many seconds of the console's time
   --input <script>             the player in such a run, as '5:start 7.5:a': seconds and buttons
   --screenshot <list>          pictures of such a run, as '5:a.ppm 7.5:b.ppm'
+  --draw                       draw every picture of such a run, to measure
   --sound <file>               the sound of such a run as a WAV file
   --scale <n>                  draw n times as many pixels each way (window: 2, else 1)
   --interpret                  do not use translated code (slow, for trials)
@@ -38,6 +39,7 @@ struct Arguments {
     shots: Vec<(u64, PathBuf)>,
     scale: Option<u32>,
     sound: Option<PathBuf>,
+    draw: bool,
 }
 
 fn arguments() -> Option<Arguments> {
@@ -59,6 +61,7 @@ fn arguments() -> Option<Arguments> {
         shots: Vec::new(),
         scale: None,
         sound: None,
+        draw: false,
     };
     let mut args = std::env::args_os().skip(1);
     let mut disc = None;
@@ -72,6 +75,7 @@ fn arguments() -> Option<Arguments> {
             Some("--headless") => a.headless = Some(args.next()?.to_str()?.parse().ok()?),
             Some("--input") => a.script = headless::script(args.next()?.to_str()?)?,
             Some("--screenshot") => a.shots = headless::shots(args.next()?.to_str()?)?,
+            Some("--draw") => a.draw = true,
             Some("--sound") => a.sound = Some(args.next()?.into()),
             Some("--scale") => {
                 let n = args.next()?.to_str()?.parse().ok();
@@ -102,11 +106,11 @@ fn run(a: &Arguments) -> Result<(), Box<dyn std::error::Error>> {
         return Ok(play::run(&options, a.fullscreen, a.scale.unwrap_or(2))?);
     };
     let mut machine = game::start(&a.options)?;
-    let camera = if a.shots.is_empty() {
+    let camera = if a.shots.is_empty() && !a.draw {
         None
     } else {
         let (shots, scale) = (a.shots.clone(), a.scale.unwrap_or(1));
-        Some(headless::Camera::new(&mut machine, shots, scale)?)
+        Some(headless::Camera::new(&mut machine, shots, a.draw, scale)?)
     };
     let ended = headless::run(&mut machine, seconds, &a.script, camera, a.sound.as_deref());
     game::keep_card(&mut machine, a.options.user.as_deref())?;

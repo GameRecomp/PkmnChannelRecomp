@@ -30,6 +30,9 @@ pub struct Counts {
     pub copied: u32,
 }
 
+/// Words in the transform unit, its registers behind its memory.
+pub const XF: usize = 0x1058;
+
 /// The registers everything is drawn by.
 pub struct State {
     /// The rasteriser's, the TEV's and the pixel engine's.
@@ -41,7 +44,7 @@ pub struct State {
     /// The command processor's own: matrix indices, vertex formats, arrays.
     pub cp: [u32; 256],
     /// The transform unit's memory and registers.
-    pub xf: Vec<u32>,
+    pub xf: Box<[u32; XF]>,
     /// The upper half of the texture memory, where the palettes are.
     pub palettes: Vec<u8>,
     /// Counted up whenever something changes that is not a vertex' business: all but the matrices, the lights and the
@@ -59,7 +62,7 @@ impl Default for State {
             colours: [[0; 4]; 4],
             constants: [[0; 4]; 4],
             cp: [0; 256],
-            xf: vec![0; 0x1058],
+            xf: Box::new([0; XF]),
             palettes: vec![0; 512 << 10],
             version: 0,
         }
@@ -89,6 +92,8 @@ pub trait Drawer {
     fn copy(&mut self, ram: &Ram, state: &State, control: u32);
     /// Textures in memory may be others now.
     fn changed(&mut self);
+    /// Come back when everything is drawn.
+    fn finish(&mut self);
 }
 
 pub struct Gx {

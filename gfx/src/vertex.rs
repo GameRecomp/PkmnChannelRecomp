@@ -9,8 +9,8 @@ use rc_runtime::{physical, Ram};
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Vertex {
     /// The numbers of its matrices: the position's, and each texture coordinate's.
-    pub matrix: usize,
-    pub texture_matrix: [usize; 8],
+    pub matrix: u8,
+    pub texture_matrix: [u8; 8],
     pub position: [f32; 3],
     /// The normal, and two more across it for embossing.
     pub normals: [[f32; 3]; 3],
@@ -32,7 +32,7 @@ struct Reader<'a> {
 
 impl Reader<'_> {
     /// The next `n` bytes of the commands, of 16 that are looked at.
-    #[inline]
+    #[inline(always)]
     fn take(&mut self, n: usize) -> [u8; 16] {
         let mut out = [0; 16];
         match self.bytes.first_chunk::<16>() {
@@ -44,7 +44,7 @@ impl Reader<'_> {
     }
 
     /// A part of `size` bytes (16 at most); none: it is not there, or its number is the one for "no vertex".
-    #[inline]
+    #[inline(always)]
     fn part(&mut self, how: u32, array: usize, size: usize, offset: u32) -> Option<[u8; 16]> {
         let n = match how & 3 {
             0 => return None,
@@ -71,18 +71,22 @@ fn size(kind: u32) -> usize {
     [1, 1, 2, 2, 4][(kind & 7).min(4) as usize]
 }
 
-/// The `i`th number, with so many bits behind the point.
-fn number(b: &[u8], i: usize, kind: u32, shift: u32) -> f32 {
-    let at = i * size(kind);
-    let v = match kind & 7 {
-        0 => b[at].into(),
-        1 => (b[at] as i8).into(),
-        2 => u16::from_be_bytes([b[at], b[at + 1]]).into(),
-        3 => i16::from_be_bytes([b[at], b[at + 1]]).into(),
-        _ => return f32::from_be_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]]),
+/// The `i`th number of 16 bytes, with so many bits behind the point.
+#[inline(always)]
+fn number(b: &[u8; 16], i: usize, kind: u32, shift: u32) -> f32 {
+    let half = |i: usize| u16::from_be_bytes([b[2 * i & 15], b[(2 * i + 1) & 15]]);
+    let v: f32 = match kind & 7 {
+        0 => b[i & 15].into(),
+        1 => (b[i & 15] as i8).into(),
+        2 => half(i).into(),
+        3 => (half(i) as i16).into(),
+        _ => {
+            let i = 4 * i & 15;
+            return f32::from_be_bytes([b[i], b[(i + 1) & 15], b[(i + 2) & 15], b[(i + 3) & 15]]);
+        }
     };
-    let v: f32 = v;
-    v / (1u32 << shift) as f32
+    // (One over a power of two: exact.)
+    v * f32::from_bits((127 - shift) << 23)
 }
 
 /// The kinds of colours and their sizes: 565, 888, 888 and one to skip, 4444, 6666, 8888.
@@ -90,7 +94,7 @@ fn colour_size(kind: u32) -> usize {
     [2, 3, 4, 2, 3, 4][(kind & 7).min(5) as usize]
 }
 
-fn colour(b: &[u8], kind: u32) -> [f32; 4] {
+fn colour(b: &[u8; 16], kind: u32) -> [f32; 4] {
     let part = |v: u32, bits: u32| (v & ((1 << bits) - 1)) as f32 / ((1 << bits) - 1) as f32;
     let word = |n: usize| b[..n].iter().fold(0, |w, &b| w << 8 | u32::from(b));
     match kind & 7 {
@@ -159,14 +163,14 @@ pub fn read<'a>(
     let coordinates = coordinate_formats(a, b, c);
     let (first, second) = (cp[0x30], cp[0x40]);
     let usual = Vertex {
-        matrix: (first & 63) as usize,
+        matrix: (first & 63) as u8,
         texture_matrix: std::array::from_fn(|i| {
             let w = if i < 4 {
                 first >> (6 + 6 * i)
             } else {
                 second >> (6 * (i - 4))
             };
-            (w & 63) as usize
+            (w & 63) as u8
         }),
         position: [0.0; 3],
         normals: [[0.0; 3]; 3],
@@ -181,12 +185,12 @@ pub fn read<'a>(
     let vertex = move |_| {
         let mut v = usual;
         if low & 1 != 0 {
-            v.matrix = usize::from(r.take(1)[0] & 63);
+            v.matrix = r.take(1)[0] & 63;
         }
         if low & 0x1fe != 0 {
             for (i, m) in v.texture_matrix.iter_mut().enumerate() {
                 if low >> (1 + i) & 1 != 0 {
-                    *m = usize::from(r.take(1)[0] & 63);
+                    *m = r.take(1)[0] & 63;
                 }
             }
         }

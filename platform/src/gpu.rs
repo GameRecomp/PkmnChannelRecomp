@@ -41,13 +41,7 @@ impl Gpu {
         surface: wgpu::Surface<'static>,
         (width, height): (u32, u32),
     ) -> Result<Gpu, String> {
-        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            compatible_surface: Some(&surface),
-            ..Default::default()
-        }))
-        .map_err(|e| format!("no graphics adapter: {e}"))?;
-        let about = adapter.get_info();
-        eprintln!("[gpu] {} ({})", about.name, about.backend);
+        let adapter = adapter(instance, Some(&surface))?;
         // What every GPU has, but textures as large as this one takes.
         let limits = wgpu::Limits::downlevel_defaults().using_resolution(adapter.limits());
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
@@ -99,19 +93,67 @@ impl Gpu {
     }
 }
 
+/// The ways to the graphics to try, one after the other. WGPU_BACKEND chooses one (vulkan, gl, metal, dx12).
+///
+/// A debug build begins with OpenGL: in the virtual machines we develop in, Vulkan is a program that draws on the
+/// processor, while OpenGL reaches the host's GPU. A release takes whatever the system has.
+pub(crate) fn ways() -> Vec<wgpu::Backends> {
+    match wgpu::Backends::from_env() {
+        Some(chosen) => vec![chosen],
+        None if cfg!(debug_assertions) => vec![wgpu::Backends::GL, wgpu::Backends::all()],
+        None => vec![wgpu::Backends::all()],
+    }
+}
+
+/// The best adapter: one that draws on the processor only if there is no other.
+fn adapter(
+    instance: &wgpu::Instance,
+    surface: Option<&wgpu::Surface<'_>>,
+) -> Result<wgpu::Adapter, String> {
+    let best = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        compatible_surface: surface,
+        ..Default::default()
+    }))
+    .map_err(|e| format!("no graphics adapter: {e}"))?;
+    let slow = |a: &wgpu::Adapter| a.get_info().device_type == wgpu::DeviceType::Cpu;
+    let mut chosen = best;
+    if slow(&chosen) {
+        let all = pollster::block_on(instance.enumerate_adapters(wgpu::Backends::all()));
+        let fits = |a: &wgpu::Adapter| surface.is_none_or(|s| a.is_surface_supported(s));
+        if let Some(other) = all.into_iter().find(|a| !slow(a) && fits(a)) {
+            chosen = other;
+        }
+    }
+    let about = chosen.get_info();
+    eprintln!(
+        "[gpu] {} ({}, {:?})",
+        about.name, about.backend, about.device_type
+    );
+    Ok(chosen)
+}
+
 /// A device without a window, for pictures nobody looks at while they are made.
 pub fn offscreen() -> Result<(wgpu::Device, wgpu::Queue), String> {
-    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-        backends: wgpu::Backends::from_env().unwrap_or(wgpu::Backends::all()),
-        ..wgpu::InstanceDescriptor::new_without_display_handle()
-    });
-    let adapter = pollster::block_on(instance.request_adapter(&Default::default()))
-        .map_err(|e| format!("no graphics adapter: {e}"))?;
-    let device = wgpu::DeviceDescriptor {
-        label: Some("pkmnchannel"),
-        required_limits: wgpu::Limits::downlevel_defaults().using_resolution(adapter.limits()),
-        ..Default::default()
-    };
-    pollster::block_on(adapter.request_device(&device))
-        .map_err(|e| format!("no graphics device: {e}"))
+    let mut failed = String::new();
+    for way in ways() {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+            backends: way,
+            ..wgpu::InstanceDescriptor::new_without_display_handle()
+        });
+        let device = adapter(&instance, None).and_then(|adapter| {
+            let device = wgpu::DeviceDescriptor {
+                label: Some("pkmnchannel"),
+                required_limits: wgpu::Limits::downlevel_defaults()
+                    .using_resolution(adapter.limits()),
+                ..Default::default()
+            };
+            pollster::block_on(adapter.request_device(&device))
+                .map_err(|e| format!("no graphics device: {e}"))
+        });
+        match device {
+            Ok(device) => return Ok(device),
+            Err(e) => failed = e,
+        }
+    }
+    Err(failed)
 }

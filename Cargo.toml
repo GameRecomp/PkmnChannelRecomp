@@ -28,7 +28,7 @@ cranelift-codegen = { version = "0.137", default-features = false, features = ["
 cranelift-frontend = { version = "0.137", default-features = false, features = ["std"] }
 flate2 = "1"
 memmap2 = "0.9"
-bytemuck = { version = "1", features = ["derive"] }
+bytemuck = { version = "1", features = ["derive", "min_const_generics"] }
 # The window, the input and the sound device. SDL itself is C: the one library here that is not Rust (docs/PLAN.md).
 sdl3 = { version = "0.23", default-features = false, features = ["raw-window-handle"] }
 wgpu = "30"
@@ -58,12 +58,15 @@ debug = "line-tables-only"
 opt-level = 2
 debug = false
 
-# Work for each instruction: too slow otherwise, also for the tests.
+# Work for each instruction, vertex and sample: too slow otherwise, also for the tests. The numbers there are the
+# console's, which go around at their end; the tests of the crates themselves look for what must not.
 [profile.dev.package.rc-runtime]
-opt-level = 2
+opt-level = 3
+overflow-checks = false
 
 [profile.dev.package.rc-interp]
-opt-level = 2
+opt-level = 3
+overflow-checks = false
 
 [profile.dev.package.rc-ppc]
 opt-level = 2
@@ -75,11 +78,14 @@ opt-level = 2
 opt-level = 2
 
 [profile.dev.package.rc-hw]
-opt-level = 2
+opt-level = 3
+overflow-checks = false
 
 [profile.dev.package.rc-gfx]
-opt-level = 2
+opt-level = 3
+overflow-checks = false
 
 # The dispatcher is generic, so it is compiled with the program.
 [profile.dev.package.pkmnchannel]
-opt-level = 2
+opt-level = 3
+overflow-checks = false

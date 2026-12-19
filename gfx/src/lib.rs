@@ -5,6 +5,7 @@
 //! does (matrices, light, texture coordinates) on the processor, [`texture`] unpacks textures, [`tev`] makes a
 //! fragment shader of the TEV's settings, and [`Renderer`] puts it together.
 
+mod paint;
 mod render;
 mod tev;
 mod texture;

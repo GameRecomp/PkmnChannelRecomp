@@ -69,19 +69,27 @@ fn display(window: &Window) -> Option<Box<dyn WgpuHasDisplayHandle>> {
     Some(Box::new(Display(display)))
 }
 
-/// The device for a window; WGPU_BACKEND chooses the way to it (vulkan, gl, metal, dx12).
+/// The device for a window, by the first way that has one.
 fn graphics(window: &Window) -> Result<Gpu, String> {
-    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-        backends: wgpu::Backends::from_env().unwrap_or(wgpu::Backends::all()),
-        display: display(window),
-        ..wgpu::InstanceDescriptor::new_without_display_handle()
-    });
-    // SAFETY: the window is there for as long as the program shows anything: `run` drops it after the device.
-    unsafe {
-        wgpu::SurfaceTargetUnsafe::from_display_and_window(&window.inner, &window.inner)
-            .map_err(|e| format!("the window's handle: {e}"))
-            .and_then(|t| Gpu::new(&instance, t, window.inner.size_in_pixels()))
+    let mut failed = String::new();
+    for way in crate::gpu::ways() {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+            backends: way,
+            display: display(window),
+            ..wgpu::InstanceDescriptor::new_without_display_handle()
+        });
+        // SAFETY: the window is there for as long as the program shows anything: `run` drops it after the device.
+        let gpu = unsafe {
+            wgpu::SurfaceTargetUnsafe::from_display_and_window(&window.inner, &window.inner)
+                .map_err(|e| format!("the window's handle: {e}"))
+                .and_then(|t| Gpu::new(&instance, t, window.inner.size_in_pixels()))
+        };
+        match gpu {
+            Ok(gpu) => return Ok(gpu),
+            Err(e) => failed = e,
+        }
     }
+    Err(failed)
 }
 
 /// Open the window and show `stage` until it ends or the player closes the window.
