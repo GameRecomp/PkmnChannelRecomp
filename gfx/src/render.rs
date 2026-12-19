@@ -9,8 +9,8 @@ use crate::tev::Key;
 use crate::texture::{About, Reading};
 use crate::transform::{Out, Transform, HEIGHT, WIDTH};
 use crate::vertex;
-use rc_hw::gx::{Draw, Drawer, State};
-use rc_runtime::{physical, Ram};
+use rc_hw::gx::{self, Draw, Drawer, State};
+use rc_runtime::Ram;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -941,7 +941,7 @@ impl Drawer for Renderer {
         let (corner, size) = (state.bp[0x49], state.bp[0x4a]);
         let (x, y) = (corner & 0x3ff, corner >> 10 & 0x3ff);
         let (w, h) = ((size & 0x3ff) + 1, (size >> 10 & 0x3ff) + 1);
-        let address = physical(state.bp[0x4b] << 5);
+        let address = gx::address(state.bp[0x4b]);
         let shown = control & 1 << 14 != 0;
         let (width, height, how) = if shown {
             // Lines may be added on the way to the screen.

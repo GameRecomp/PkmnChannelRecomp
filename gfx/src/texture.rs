@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 //! Textures: in blocks of 32 bytes (64 for the largest format) in memory, as red, green, blue and alpha here.
 
-use rc_hw::gx::State;
-use rc_runtime::{physical, Ram};
+use rc_hw::gx::{address, State};
+use rc_runtime::Ram;
 
 /// What a texture unit is set to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -47,7 +47,7 @@ impl About {
         let most = (register(state, 0x84, unit) >> 8 & 0xff).div_ceil(16);
         let possible = width.max(height).ilog2();
         About {
-            address: physical(register(state, 0x94, unit) << 5),
+            address: address(register(state, 0x94, unit)),
             width,
             height,
             format,

@@ -66,6 +66,12 @@ impl Default for State {
     }
 }
 
+/// The address in a register of the chip's, which counts in 32 bytes. It has no more lines than for 64 MiB,
+/// and the game leaves other bits above them.
+pub const fn address(register: u32) -> u32 {
+    (register & 0x1f_ffff) << 5
+}
+
 /// Vertices as they are in the commands.
 pub struct Draw<'a> {
     /// Quads, triangles, a strip, a fan, lines, a strip of them, points: 0x80, 0x90, 0x98, 0xa0, 0xa8, 0xb0, 0xb8.
@@ -381,7 +387,7 @@ impl Gx {
                 to[places[1]] = signed(v >> 12);
             }
             0x65 => {
-                let from = physical(self.state.bp[0x64] << 5);
+                let from = address(self.state.bp[0x64]);
                 let to = (v as usize & 0x3ff) << 9;
                 let size = ((v >> 10 & 0x7ff) as usize) << 5;
                 let end = (to + size).min(self.state.palettes.len());
@@ -423,7 +429,7 @@ impl Gx {
         let y = 16.0 + 0.257 * r + 0.504 * g + 0.098 * b;
         let u = 128.0 - 0.148 * r - 0.291 * g + 0.439 * b;
         let v = 128.0 + 0.439 * r - 0.368 * g - 0.071 * b;
-        let to = physical(self.state.bp[0x4b] << 5);
+        let to = address(self.state.bp[0x4b]);
         let stride = (self.state.bp[0x4d] & 0x3ff) << 5;
         let size = self.state.bp[0x4a];
         let (width, height) = ((size & 0x3ff) + 1, (size >> 10 & 0x3ff) + 1);
