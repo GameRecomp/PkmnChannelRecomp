@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: MIT
+[package]
+name = "rc-manifest"
+description = "games/*/game.toml: the versions of a game and their hashes"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+toml.workspace = true
+
+[lints]
+workspace = true

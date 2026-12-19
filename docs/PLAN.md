@@ -18,7 +18,7 @@
 ## Milestones
 
 - [ ] **M0 Repository**: rules, audit, hooks, plan, CI
-- [ ] **M1 The disc**: read images, list and extract files, the DOL
+- [x] **M1 The disc**: read images, list and extract files, the DOL
 - [ ] **M2 Code**: decoder, discovery, interpreter, lifter, the two compared
 - [ ] **M3 Start**: runtime and the devices the SDK asks for until the game's main loop runs, without a window
 - [ ] **M4 Window**: SDL3 and wgpu, input to the controller, the picture in the external frame buffer

@@ -1,0 +1,86 @@
+// SPDX-License-Identifier: MIT
+//! `games/*/game.toml`: what is known about a game's versions.
+
+use serde::Deserialize;
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Manifest {
+    pub schema: u32,
+    pub game: Game,
+    #[serde(rename = "variant")]
+    pub variants: Vec<Variant>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Game {
+    pub id: String,
+    pub title: String,
+    pub console: String,
+}
+
+/// One version of the game: a disc.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Variant {
+    pub id: String,
+    /// The first six letters on the disc.
+    pub disc: String,
+    pub region: String,
+    pub languages: Vec<String>,
+    /// Whether the program runs it.
+    pub supported: bool,
+    /// Of the whole disc.
+    pub crc32: String,
+    pub sha1: String,
+    /// The executable, once it was looked at.
+    pub dol: Option<File>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct File {
+    pub size: u64,
+    pub sha256: String,
+}
+
+impl Manifest {
+    pub fn parse(text: &str) -> Result<Manifest, String> {
+        let m: Manifest = toml::from_str(text).map_err(|e| e.to_string())?;
+        if m.schema != 1 {
+            return Err(format!("schema {} is not known", m.schema));
+        }
+        Ok(m)
+    }
+
+    /// Pkmn Channel's.
+    pub fn pkmn_channel() -> Manifest {
+        Manifest::parse(include_str!("../../../../games/pkmnchannel/game.toml"))
+            .expect("the manifest in the repository (a test reads it)")
+    }
+
+    /// The version with these letters on its disc.
+    pub fn by_disc(&self, id: &str) -> Option<&Variant> {
+        self.variants.iter().find(|v| v.disc == id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_games_manifest_is_whole() {
+        let m = Manifest::pkmn_channel();
+        assert_eq!(m.game.id, "pkmnchannel");
+        for v in &m.variants {
+            assert_eq!(v.disc.len(), 6, "{}", v.id);
+            assert_eq!(v.crc32.len(), 8, "{}", v.id);
+            assert_eq!(v.sha1.len(), 40, "{}", v.id);
+            // What is run must be known.
+            assert!(!v.supported || v.dol.is_some(), "{}", v.id);
+        }
+        assert!(m.by_disc("GPAP01").is_some_and(|v| v.supported));
+    }
+}

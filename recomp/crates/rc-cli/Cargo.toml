@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: MIT
+[package]
+name = "rc-cli"
+description = "recomp: looks into discs and translates their code"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+rc-disc.workspace = true
+rc-manifest.workspace = true
+sha2.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "recomp"
+path = "src/main.rs"

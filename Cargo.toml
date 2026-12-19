@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: MIT
+# One workspace for everything: the recompiler (recomp/), the runtime, the hardware, the platform
+# layer and the program itself (app/). Our own code is Rust only (docs/PLAN.md).
+[workspace]
+resolver = "2"
+members = ["recomp/crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+rust-version = "1.95"
+publish = false
+
+[workspace.dependencies]
+rc-manifest = { path = "recomp/crates/rc-manifest" }
+rc-disc = { path = "recomp/crates/rc-disc" }
+flate2 = "1"
+serde = { version = "1", features = ["derive"] }
+sha2 = "0.10"
+toml = "0.8"
+
+# The recompiler crates forbid unsafe code; the runtime and the platform layer, which need it
+# (guest memory, executable memory, the window's surface), set their own lints.
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[profile.release]
+debug = "line-tables-only"
+
+[profile.dev]
+debug = "line-tables-only"
+
+# Others' code is optimised in dev builds too: Cranelift and wgpu are too slow otherwise.
+[profile.dev.package."*"]
+opt-level = 2

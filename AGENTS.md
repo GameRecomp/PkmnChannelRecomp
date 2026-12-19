@@ -30,5 +30,4 @@ with Cranelift, the console's hardware in Rust, wgpu for the picture, SDL3 for w
 - Commits step by step, each finished step at once: author **and** committer
   `TerminShock <357108427+TerminShock@users.noreply.github.com>`, never the local identity; the message describes the
   change only (`tools/hooks/` checks it). Push only when asked.
-- Before each commit: `cargo fmt --all`, `cargo clippy --workspace --all-targets -- -D warnings`,
-  `cargo test --workspace`, `tools/audit.sh`.
+- Before each commit: `tools/check.sh` (`cargo fmt`, `clippy` with warnings as errors, the tests, the audit).
