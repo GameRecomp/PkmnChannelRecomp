@@ -10,9 +10,12 @@ with Cranelift, the console's hardware in Rust, wgpu for the picture, SDL3 for w
 | Commands, options, scripted runs | `docs/DEVELOPMENT.md` |
 | What is known about the disc and the executable | `docs/RESEARCH.md`, `docs/TARGETS.md`, `games/*/game.toml` |
 | Rules | `CONTRIBUTING.md` |
+| **What may be looked at and what must not** | `docs/SOURCES.md` |
 
 ## Facts that matter
 
+- **Never use leaked material, the SDK's sources or headers, decompilations or libogc** (`docs/SOURCES.md`), not even to look
+  something up.
 - **One executable, no modules**: `default.dol` is all of the game's code. Nothing is loaded later but what the SDK
   copies to the exception vectors, which the interpreter runs.
 - **The border is the hardware, not the SDK**: the game's own copy of the SDK is translated with it. Never replace

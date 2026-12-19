@@ -46,3 +46,4 @@
 | 2026-12-19 | **Functions return to a dispatcher instead of calling each other.** The SDK switches threads and returns from interrupts by jumping to any address with another stack, which host calls could not follow. It costs a table lookup per call. |
 | 2026-12-19 | **Time is counted in instructions**, one cycle each, so that runs can be repeated exactly. |
 | 2026-12-19 | **The interpreter is kept for good**: for code the SDK copies to the exception vectors, for rare instructions, and to check the lifter. |
+| 2026-12-19 | **No leaked material, and nothing that may be made from it** (the maintainer's rule; [SOURCES.md](SOURCES.md)). libogc and decompilations are left out too, as their origin is disputed or cannot be checked. |

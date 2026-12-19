@@ -6,8 +6,9 @@ Once per clone: `git config core.hooksPath tools/hooks` (an audit before each co
 
 1. **No copyrighted material, anywhere**: no file from `orig/` or `generated/`, no disassembly or decompiled listings, no
    screenshots or text of the game, in commits, issues or pull requests. Behaviour described in your own words and
-   addresses are fine. Nor function names, addresses or data from projects that decompile the game: what we know comes
-   from our own analysis.
+   addresses are fine.
+   **Leaked material is strictly forbidden**, and so are the SDK's sources, headers and manuals and whatever is made from
+   them, decompilations and libogc among it. What may be used: [docs/SOURCES.md](docs/SOURCES.md).
 2. **English** in code, comments, documents and commit messages.
 3. **No personal data**: no real or user names, addresses or paths of your machine, in files as in commits. The audit
    looks for your own.

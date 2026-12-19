@@ -7,7 +7,7 @@ Our own findings about the European version. What is not known is marked **(open
 - CodeWarrior, no modules (no `.rel` on the disc). The SDK's libraries name themselves with their build dates: OS of
   2003-03-17, GX of 2003-02-07, the others of September and October 2002; CARD and MOU (a mouse) are among them.
 - Instructions: 360,000 words of code. Of the special ones: 33 kinds of paired singles, about 1,700 places, most of them
-  loads and stores; no instruction that the Gekko manual does not name. No `fctiw`, no string or multiple loads but
+  loads and stores; no instruction that IBM's manual of the 750CL does not name. No `fctiw`, no string or multiple loads but
   `lmw`/`stmw`.
 - The C library is Metrowerks'.
 
