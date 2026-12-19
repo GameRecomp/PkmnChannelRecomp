@@ -17,6 +17,9 @@ pub struct Function {
     pub end: u32,
     /// Where it can be entered, in order; the start is the first.
     pub entries: Vec<u32>,
+    /// Those that are only entered to go on where it was interrupted: where its loops begin, and where it first
+    /// needs the floating-point unit, which may be switched off.
+    pub loops: Vec<u32>,
 }
 
 /// Where code goes after an instruction.
@@ -96,13 +99,30 @@ pub fn functions(dol: &Dol) -> Vec<Function> {
             functions.push((start, end));
         }
     }
+    let mut loops = BTreeSet::new();
     for &(start, end) in &functions {
         for pc in (start..end).step_by(4) {
             let target =
                 flow(dol.instruction(pc).expect("in a section"), pc).and_then(|f| f.target);
-            // Where a loop begins time is looked at; other functions are entered from outside.
-            entries.extend(target.filter(|&t| t <= pc || t >= end));
+            match target {
+                // Other functions are entered from outside.
+                Some(t) if !(start..end).contains(&t) => {
+                    entries.insert(t);
+                }
+                // Where a loop begins time is looked at.
+                Some(t) if t <= pc => {
+                    loops.insert(t);
+                }
+                _ => {}
+            }
         }
+    }
+    loops.retain(|l| !entries.contains(l));
+    entries.extend(&loops);
+    for &(start, end) in &functions {
+        let needed = floats(dol, start, end, &entries);
+        loops.extend(needed.iter().filter(|n| !entries.contains(n)));
+        entries.extend(needed);
     }
     functions
         .into_iter()
@@ -110,7 +130,56 @@ pub fn functions(dol: &Dol) -> Vec<Function> {
             start,
             end,
             entries: entries.range(start..end).copied().collect(),
+            loops: loops.range(start..end).copied().collect(),
         })
+        .collect()
+}
+
+/// The blocks of a function (from `start` to `end`) with floating-point instructions that can be come to without any
+/// such before: there somebody has to look whether the unit is on. It can only be switched off
+/// where the function is left and entered again.
+fn floats(dol: &Dol, start: u32, end: u32, entries: &BTreeSet<u32>) -> Vec<u32> {
+    let word = |pc| dol.instruction(pc).expect("in the code");
+    let mut leaders: BTreeSet<u32> = entries.range(start..end).copied().collect();
+    for pc in (start..end).step_by(4) {
+        if let Some(f) = flow(word(pc), pc) {
+            leaders.extend(f.target.filter(|t| (start..end).contains(t)));
+            leaders.insert(pc + 4);
+        }
+    }
+    leaders.remove(&end);
+    // Each block: whether it has any, and where it goes.
+    let leaders: Vec<u32> = leaders.into_iter().collect();
+    let place = |a: u32| leaders.binary_search(&a).ok();
+    let mut blocks = Vec::new();
+    for (i, &from) in leaders.iter().enumerate() {
+        let to = leaders.get(i + 1).copied().unwrap_or(end);
+        let has = (from..to).step_by(4).any(|pc| Ins(word(pc)).is_float());
+        let next = match flow(word(to - 4), to - 4) {
+            None => vec![to],
+            Some(f) if f.call => vec![],
+            Some(f) => f.target.into_iter().chain(f.falls.then_some(to)).collect(),
+        };
+        blocks.push((has, next.into_iter().filter_map(place).collect::<Vec<_>>()));
+    }
+    // Where it may be off: at the entries, and behind blocks that do not need it.
+    let mut off: Vec<bool> = leaders.iter().map(|l| entries.contains(l)).collect();
+    let mut waiting: Vec<usize> = (0..off.len()).filter(|&i| off[i]).collect();
+    while let Some(i) = waiting.pop() {
+        let (has, next) = &blocks[i];
+        if !has {
+            for &n in next
+                .iter()
+                .filter(|&&n| !std::mem::replace(&mut off[n], true))
+            {
+                waiting.push(n);
+            }
+        }
+    }
+    let needed = leaders.iter().zip(&blocks).zip(&off);
+    needed
+        .filter(|((_, b), off)| b.0 && **off)
+        .map(|((l, _), _)| *l)
         .collect()
 }
 
@@ -241,6 +310,23 @@ mod tests {
         // (The first case has nothing that holds it to the branch before it, and it is no harm.)
         assert!(f.iter().all(|f| f.start != 0x1008));
         assert!(f.iter().any(|f| f.entries.contains(&0x1008)));
+    }
+
+    #[test]
+    fn floating_point_is_looked_for_once() {
+        let code = [
+            0x2c03_0000, // 1000 cmpwi r3, 0
+            0x4182_000c, // 1004 beq 1010
+            0xc023_0000, // 1008 lfs f1, 0(r3)
+            0xc043_0004, // 100c lfs f2, 4(r3)
+            0xec21_102a, // 1010 fadds: also come to without
+            0x4082_0008, // 1014 bne 101c
+            0xec21_102a, // 1018 fadds: only from there
+            BLR,
+        ];
+        let f = functions(&dol(&code, &[]));
+        assert_eq!(f[0].entries, [0x1000, 0x1008, 0x1010]);
+        assert_eq!(f[0].loops, [0x1008, 0x1010]);
     }
 
     #[test]

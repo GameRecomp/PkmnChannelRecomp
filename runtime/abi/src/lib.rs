@@ -48,6 +48,8 @@ pub mod spr {
 pub mod msr {
     /// External interrupts and the decrementer's.
     pub const EE: u32 = 0x8000;
+    /// The floating-point unit is on.
+    pub const FP: u32 = 0x2000;
     /// What an exception keeps of the register.
     pub const KEPT: u32 = 0x87c0_ffff;
     /// What an exception clears: interrupts, privilege, floating point, tracing, translation.
@@ -70,8 +72,34 @@ pub struct Helpers {
     /// Read `size` bytes that are not in plain memory.
     pub read: unsafe extern "C" fn(cpu: *mut Cpu, addr: u32, size: u32) -> u64,
     pub write: unsafe extern "C" fn(cpu: *mut Cpu, addr: u32, size: u32, value: u64),
+    /// There are at least [`BLOCK`] bytes in the pipe.
+    pub pipe: unsafe extern "C" fn(cpu: *mut Cpu),
+    /// `x * y + z`, rounded once.
+    pub fused: unsafe extern "C" fn(x: f64, y: f64, z: f64) -> f64,
     /// Do the instruction `word` at `cpu.pc` on the state, which goes on behind it.
     pub interpret: unsafe extern "C" fn(cpu: *mut Cpu, word: u32),
+}
+
+/// The pipe to the graphics chip, which takes what is written to [`PIPE_ADDRESS`] 32 bytes at a time. The
+/// games write to it more often than to anything else, so translated code does it itself.
+#[repr(C)]
+pub struct Pipe {
+    pub count: u32,
+    pub bytes: [u8; 2 * BLOCK],
+}
+
+pub const BLOCK: usize = 32;
+/// Physical; and as far as it goes, for any address within is the same.
+pub const PIPE_ADDRESS: u32 = 0x0c00_8000;
+pub const PIPE_SIZE: u32 = 0x1000;
+
+impl Default for Pipe {
+    fn default() -> Self {
+        Pipe {
+            count: 0,
+            bytes: [0; 2 * BLOCK],
+        }
+    }
 }
 
 #[repr(C)]
@@ -96,6 +124,8 @@ pub struct Cpu {
     pub cycles: i64,
     /// Set by translated code that came back from a loop which only waits for a change in memory.
     pub waits: u32,
+    /// Not 0: an exception waits for being allowed ([`msr::EE`]).
+    pub pending: u32,
     /// What `lwarx` reserved, its lowest bit set; or 0.
     pub reserved: u32,
     pub segments: [u32; 16],
@@ -104,11 +134,12 @@ pub struct Cpu {
     /// For translated code: the functions it calls, and whose state this is.
     pub helpers: *const Helpers,
     pub host: *mut c_void,
+    pub pipe: *mut Pipe,
 }
 
 /// Where the fields are, for code that is made.
 pub mod at {
-    use super::Cpu;
+    use super::{Cpu, Pipe};
     use std::mem::offset_of;
 
     pub const GPR: i32 = offset_of!(Cpu, gpr) as i32;
@@ -117,6 +148,11 @@ pub mod at {
     pub const PC: i32 = offset_of!(Cpu, pc) as i32;
     pub const LR: i32 = offset_of!(Cpu, lr) as i32;
     pub const CTR: i32 = offset_of!(Cpu, ctr) as i32;
+    pub const MSR: i32 = offset_of!(Cpu, msr) as i32;
+    pub const PENDING: i32 = offset_of!(Cpu, pending) as i32;
+    pub const PIPE: i32 = offset_of!(Cpu, pipe) as i32;
+    pub const PIPE_COUNT: i32 = offset_of!(Pipe, count) as i32;
+    pub const PIPE_BYTES: i32 = offset_of!(Pipe, bytes) as i32;
     pub const CA: i32 = offset_of!(Cpu, ca) as i32;
     pub const SO: i32 = offset_of!(Cpu, so) as i32;
     pub const CYCLES: i32 = offset_of!(Cpu, cycles) as i32;
@@ -142,11 +178,13 @@ impl Default for Cpu {
             fpscr: 0,
             cycles: 0,
             waits: 0,
+            pending: 0,
             reserved: 0,
             segments: [0; 16],
             spr: [0; 1024],
             helpers: std::ptr::null(),
             host: std::ptr::null_mut(),
+            pipe: std::ptr::null_mut(),
         }
     }
 }

@@ -20,7 +20,7 @@ pub use si::{button, Pad};
 pub use vi::Picture;
 
 use rc_disc::Disc;
-use rc_runtime::{Devices, Ram};
+use rc_runtime::{Devices, Ram, BLOCK};
 use std::collections::BTreeSet;
 
 /// A device that has its turn never.
@@ -190,9 +190,6 @@ impl Console {
     }
 }
 
-/// Where the graphics commands are written to, whatever the address within.
-const PIPE: std::ops::Range<u32> = 0x8000..0x9000;
-
 impl Devices for Console {
     fn read(&mut self, _: &Ram, at: u32, size: u32, now: u64) -> u64 {
         match size {
@@ -203,33 +200,29 @@ impl Devices for Console {
                 let word = self.read32(at & !3, now);
                 (word >> (32 - 8 * size - 8 * (at & 3)) & ((1 << (8 * size)) - 1)).into()
             }
-            _ => u64::from(self.read32(at, now)) << 32 | u64::from(self.read32(at + 4, now)),
+            _ => 0,
         }
     }
 
-    fn write(&mut self, ram: &Ram, at: u32, size: u32, value: u64, now: u64) {
-        if PIPE.contains(&at) {
-            let bytes = value.to_be_bytes();
-            if let Some((to, data)) = self.pi.gather(&bytes[8 - size as usize..]) {
-                ram.write(to, &data);
-                self.gx.written(ram, to, self.pi.wraps_to());
-            }
-            if let Some(e) = self.gx.failure.take() {
-                self.failure = Some(e);
-            }
-            return;
-        }
+    fn write(&mut self, ram: &Ram, at: u32, size: u32, value: u64, now: u64) -> bool {
         match size {
             4 => self.write32(ram, at, value as u32, now),
             2 if matches!(at >> 12, 0..=2 | 4 | 5) => self.write16(ram, at, value as u16, now),
-            8 => {
-                self.write32(ram, at, (value >> 32) as u32, now);
-                self.write32(ram, at + 4, value as u32, now);
-            }
             _ => self.log.once(format!(
                 "[hw] {size} bytes written to the register {at:#06x}"
             )),
         }
+        true
+    }
+
+    fn pipe(&mut self, ram: &Ram, block: &[u8; BLOCK]) -> bool {
+        let to = self.pi.next();
+        ram.write(to, block);
+        self.gx.written(ram, to, self.pi.ring());
+        if let Some(e) = self.gx.failure.take() {
+            self.failure = Some(e);
+        }
+        self.failure.is_some() || self.interrupt()
     }
 
     fn advance(&mut self, ram: &Ram, now: u64) {

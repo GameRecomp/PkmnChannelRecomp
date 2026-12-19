@@ -27,7 +27,11 @@ impl Bus for Memory {
 }
 
 fn machine() -> (Cpu, Memory) {
-    (Cpu::default(), Memory(vec![0; 0x1_0000]))
+    let cpu = Cpu {
+        msr: msr::FP,
+        ..Cpu::default()
+    };
+    (cpu, Memory(vec![0; 0x1_0000]))
 }
 
 fn run_all(cpu: &mut Cpu, m: &mut Memory, words: &[u32]) {
@@ -170,4 +174,14 @@ fn the_locked_caches_dma() {
     assert_eq!(m.0[0x4000..0x4040], m.0[0x1000..0x1040]);
     assert_eq!(m.0[0x4040], 0);
     assert_eq!(c.spr[spr::DMAL] & 2, 0);
+}
+
+#[test]
+fn the_floating_point_unit_may_be_off() {
+    let (mut c, mut m) = machine();
+    (c.pc, c.msr) = (0x8000_1000, 0x9032);
+    // An integer instruction does not mind, lfs f1, 0(r3) does.
+    run_all(&mut c, &mut m, &[0x3860_0000, 0xc023_0000]);
+    assert_eq!((c.pc, c.spr[spr::SRR0]), (0x800, 0x8000_1004));
+    assert_eq!(c.spr[spr::SRR1], 0x9032);
 }

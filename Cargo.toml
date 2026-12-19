@@ -78,3 +78,7 @@ opt-level = 2
 
 [profile.dev.package.rc-gfx]
 opt-level = 2
+
+# The dispatcher is generic, so it is compiled with the program.
+[profile.dev.package.pkmnchannel]
+opt-level = 2

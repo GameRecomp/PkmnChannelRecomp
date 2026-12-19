@@ -14,9 +14,9 @@ mod ram;
 pub use code::Code;
 pub use ram::Ram;
 
-pub use rc_abi::{physical, Cpu, RAM_SIZE};
+pub use rc_abi::{physical, Cpu, BLOCK, RAM_SIZE};
 
-use rc_abi::{msr, spr, Helpers, Lifted};
+use rc_abi::{msr, spr, Helpers, Lifted, Pipe, PIPE_ADDRESS, PIPE_SIZE};
 use rc_interp::{Bus, Stop};
 use std::ffi::c_void;
 
@@ -34,7 +34,10 @@ const LOCKED_SIZE: usize = 16 << 10;
 /// What is behind the registers. `at` is an offset into them; `now` is in cycles.
 pub trait Devices {
     fn read(&mut self, ram: &Ram, at: u32, size: u32, now: u64) -> u64;
-    fn write(&mut self, ram: &Ram, at: u32, size: u32, value: u64, now: u64);
+    /// True: something may be due earlier now, or the processor be interrupted.
+    fn write(&mut self, ram: &Ram, at: u32, size: u32, value: u64, now: u64) -> bool;
+    /// The graphics pipe has a block. True as for [`Devices::write`].
+    fn pipe(&mut self, ram: &Ram, block: &[u8; BLOCK]) -> bool;
     /// Do what was due until `now`.
     fn advance(&mut self, ram: &Ram, now: u64);
     /// When something is due next.
@@ -76,6 +79,8 @@ impl std::error::Error for Fault {}
 /// All but the CPU's state, which the translated code has.
 struct Host<D> {
     ram: Ram,
+    /// Translated code writes into it too: never a reference, always this pointer.
+    pipe: *mut Pipe,
     locked: Box<[u8; LOCKED_SIZE]>,
     devices: D,
     /// The time when `cpu.cycles` will be 0.
@@ -94,17 +99,21 @@ struct Host<D> {
     pc: u32,
     /// A device's register was accessed: what it says may depend on the time.
     asked: bool,
+    /// What is due next must be looked for again.
+    changed: bool,
 }
 
 impl<D: Devices> Host<D> {
     /// What changed may be due earlier than what was: let the code come back in time.
     fn schedule(&mut self, cpu: &mut Cpu) {
+        self.changed = false;
         if self.fault.is_none() {
             self.fault = self.devices.failure().map(Fault::Device);
         }
         let now = self.now_of(cpu);
         let mut due = self.devices.due().min(self.limit).min(self.decrementer_due);
         let exception = self.decremented || self.devices.interrupt();
+        cpu.pending = exception.into();
         if self.fault.is_some() || exception && cpu.msr & msr::EE != 0 {
             due = now;
         }
@@ -112,8 +121,31 @@ impl<D: Devices> Host<D> {
         cpu.cycles = (self.end - now) as i64;
     }
 
+    /// After an instruction: look again if it may have changed what is due. `msr` is the register before it.
+    #[inline]
+    fn keep_up(&mut self, cpu: &mut Cpu, msr: u32) {
+        if self.changed || self.fault.is_some() || cpu.msr != msr {
+            self.schedule(cpu);
+        }
+    }
+
     fn now_of(&self, cpu: &Cpu) -> u64 {
         self.end.wrapping_sub(cpu.cycles as u64)
+    }
+}
+
+impl<D: Devices> Host<D> {
+    /// Hand over the blocks in the pipe.
+    fn empty_pipe(&mut self) {
+        // SAFETY: as in `write`.
+        let pipe = unsafe { &mut *self.pipe };
+        while pipe.count as usize >= BLOCK {
+            let mut block = [0; BLOCK];
+            block.copy_from_slice(&pipe.bytes[..BLOCK]);
+            pipe.bytes.copy_within(BLOCK.., 0);
+            pipe.count -= BLOCK as u32;
+            self.changed |= self.devices.pipe(&self.ram, &block);
+        }
     }
 }
 
@@ -129,6 +161,10 @@ impl<D: Devices> Bus for Host<D> {
         }
         if REGISTERS.contains(&at) {
             self.asked = true;
+            if size == 8 {
+                // The bus to the devices has 32 bits.
+                return self.read(addr, 4) << 32 | self.read(addr + 4, 4);
+            }
             return self
                 .devices
                 .read(&self.ram, at - REGISTERS.start, size, self.now);
@@ -144,9 +180,21 @@ impl<D: Devices> Bus for Host<D> {
         } else if let Some(place) = locked(addr, size) {
             let from = 8 - size as usize;
             self.locked[place].copy_from_slice(&value.to_be_bytes()[from..]);
+        } else if (PIPE_ADDRESS..PIPE_ADDRESS + PIPE_SIZE).contains(&at) {
+            // SAFETY: the machine's own pipe; nobody else has a reference to it, and no more than 8 bytes come to
+            // less than a block.
+            let pipe = unsafe { &mut *self.pipe };
+            let (count, bytes) = (pipe.count as usize, value.to_be_bytes());
+            let size = size as usize;
+            pipe.bytes[count..count + size].copy_from_slice(&bytes[8 - size..]);
+            pipe.count += size as u32;
+            self.empty_pipe();
+        } else if REGISTERS.contains(&at) && size == 8 {
+            self.write(addr, 4, value >> 32);
+            self.write(addr + 4, 4, value & 0xffff_ffff);
         } else if REGISTERS.contains(&at) {
             let at = at - REGISTERS.start;
-            self.devices.write(&self.ram, at, size, value, self.now);
+            self.changed |= self.devices.write(&self.ram, at, size, value, self.now);
         } else {
             self.nowhere(addr);
         }
@@ -171,6 +219,14 @@ impl<D: Devices> Bus for Host<D> {
         // (Its exception comes when it goes from 0 to -1.)
         self.decrementer_due = now + (u64::from(value) + 1) * TICK;
         self.decremented = false;
+        self.changed = true;
+    }
+}
+
+impl<D> Drop for Host<D> {
+    fn drop(&mut self) {
+        // SAFETY: made from a box in `Machine::new`; the code that writes into it is not running.
+        drop(unsafe { Box::from_raw(self.pipe) });
     }
 }
 
@@ -203,7 +259,10 @@ unsafe extern "C" fn read<D: Devices>(cpu: *mut Cpu, addr: u32, size: u32) -> u6
     let (cpu, host) = unsafe { (&mut *cpu, &mut *(*cpu).host.cast::<Host<D>>()) };
     host.now = host.now_of(cpu);
     let v = host.read(addr, size);
-    host.schedule(cpu);
+    // (What is read makes nothing due.)
+    if host.fault.is_some() {
+        host.schedule(cpu);
+    }
     v
 }
 
@@ -212,7 +271,19 @@ unsafe extern "C" fn write<D: Devices>(cpu: *mut Cpu, addr: u32, size: u32, valu
     let (cpu, host) = unsafe { (&mut *cpu, &mut *(*cpu).host.cast::<Host<D>>()) };
     host.now = host.now_of(cpu);
     host.write(addr, size, value);
-    host.schedule(cpu);
+    host.keep_up(cpu, cpu.msr);
+}
+
+unsafe extern "C" fn pipe<D: Devices>(cpu: *mut Cpu) {
+    // SAFETY: as above.
+    let (cpu, host) = unsafe { (&mut *cpu, &mut *(*cpu).host.cast::<Host<D>>()) };
+    host.now = host.now_of(cpu);
+    host.empty_pipe();
+    host.keep_up(cpu, cpu.msr);
+}
+
+extern "C" fn fused(x: f64, y: f64, z: f64) -> f64 {
+    x.mul_add(y, z)
 }
 
 unsafe extern "C" fn interpret<D: Devices>(cpu: *mut Cpu, word: u32) {
@@ -220,10 +291,11 @@ unsafe extern "C" fn interpret<D: Devices>(cpu: *mut Cpu, word: u32) {
     let (cpu, host) = unsafe { (&mut *cpu, &mut *(*cpu).host.cast::<Host<D>>()) };
     host.now = host.now_of(cpu);
     host.pc = cpu.pc;
+    let msr = cpu.msr;
     if let Err(stop) = rc_interp::run(cpu, host, word) {
         host.fault.get_or_insert(Fault::Stop(stop));
     }
-    host.schedule(cpu);
+    host.keep_up(cpu, msr);
 }
 
 impl<D: Devices> Machine<D> {
@@ -231,13 +303,18 @@ impl<D: Devices> Machine<D> {
         let helpers = Box::new(Helpers {
             read: read::<D>,
             write: write::<D>,
+            pipe: pipe::<D>,
+            fused,
             interpret: interpret::<D>,
         });
+        let pipe = Box::into_raw(Box::<Pipe>::default());
         let cpu = Box::new(Cpu {
             helpers: &*helpers,
+            pipe,
             ..Cpu::default()
         });
         let host = Box::new(Host {
+            pipe,
             ram: Ram::default(),
             locked: Box::new([0; LOCKED_SIZE]),
             devices,
@@ -251,6 +328,7 @@ impl<D: Devices> Machine<D> {
             fault: None,
             pc: 0,
             asked: false,
+            changed: false,
         });
         Machine {
             cpu,
@@ -356,10 +434,11 @@ impl<D: Devices> Machine<D> {
         host.now = host.now_of(cpu);
         host.pc = cpu.pc;
         cpu.cycles -= 1;
+        let msr = cpu.msr;
         if let Err(stop) = rc_interp::step(cpu, host) {
             host.fault.get_or_insert(Fault::Stop(stop));
         }
-        host.schedule(cpu);
+        host.keep_up(cpu, msr);
     }
 }
 

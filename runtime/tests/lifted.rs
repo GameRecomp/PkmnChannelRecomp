@@ -18,8 +18,15 @@ impl Devices for Log {
         let v = u64::from(at).wrapping_mul(0x9e37_79b9_7f4a_7c15);
         v >> (64 - 8 * size)
     }
-    fn write(&mut self, _: &Ram, at: u32, size: u32, value: u64, _: u64) {
+    fn write(&mut self, _: &Ram, at: u32, size: u32, value: u64, _: u64) -> bool {
         self.0.push((at, size, value));
+        false
+    }
+    fn pipe(&mut self, _: &Ram, block: &[u8; rc_runtime::BLOCK]) -> bool {
+        let words = block.as_chunks::<8>().0.iter();
+        self.0
+            .extend(words.map(|w| (0x8000, 8, u64::from_be_bytes(*w))));
+        false
     }
     fn advance(&mut self, _: &Ram, _: u64) {}
     fn due(&self) -> u64 {
@@ -461,4 +468,32 @@ fn the_edges_of_integers() {
         }
     }
     assert_eq!(kinds, 33);
+}
+
+#[test]
+fn an_interrupt_does_not_lose_floating_point_registers() {
+    let Some(target) = Target::host() else { return };
+    let compiler = Compiler::new(target, true).unwrap();
+    // fadds f1, f1, f2 for ever, with the unit off at first; the exception switches it on.
+    let mut m = Machine::new(Log::default(), lift(&compiler, &[0xec21_102a, 0x4bff_fffc]));
+    let vector = [
+        0x7c7b_02a6, // mfsrr1 r3
+        0x6063_2000, // ori r3, r3, 0x2000
+        0x7c7b_03a6, // mtsrr1 r3
+        0x38a5_0001, // addi r5, r5, 1
+        0x4c00_0064, // rfi
+    ];
+    for (i, w) in vector.into_iter().enumerate() {
+        m.ram().set_word(0x800 + 4 * i as u32, w);
+    }
+    let cpu = m.cpu();
+    cpu.pc = CODE;
+    cpu.set_f(2, 0, 1.0);
+    m.run(1_000).unwrap();
+    assert_eq!(m.cpu().gpr[5], 1);
+    assert!(
+        (490.0..=500.0).contains(&m.cpu().f(1, 0)),
+        "{}",
+        m.cpu().f(1, 0)
+    );
 }

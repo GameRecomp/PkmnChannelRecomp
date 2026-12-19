@@ -114,6 +114,38 @@ impl Ins {
     pub fn op(self) -> Op {
         decode(self)
     }
+
+    /// Whether it needs the floating-point unit: an exception comes instead where that is switched off.
+    pub fn is_float(self) -> bool {
+        match self.primary() {
+            4 | 48..=57 | 59..=61 | 63 => self.op() != Op::DcbzL,
+            31 => self
+                .op()
+                .access()
+                .is_some_and(|a| matches!(a.moves, Moves::Single | Moves::Double | Moves::LowWord)),
+            _ => false,
+        }
+    }
+
+    /// The general registers it may write, a bit for each (bit 0: r0); rather one too many.
+    pub fn writes(self) -> u32 {
+        use Op::*;
+        let (d, a) = (1u32 << self.d(), 1u32 << self.a());
+        let op = self.op();
+        if let Some(access) = op.access() {
+            let float = matches!(access.moves, Moves::Single | Moves::Double | Moves::LowWord);
+            let loaded = if access.store || float { 0 } else { d };
+            return loaded | if access.update { a } else { 0 };
+        }
+        match op {
+            Lmw => u32::MAX << self.d(),
+            PsqLu | PsqStu | PsqLux | PsqStux => a,
+            Stmw | PsqL | PsqSt | PsqLx | PsqStx => 0,
+            Cmp | Cmpi | Cmpl | Cmpli | Mtspr | Mtcrf | Mtmsr | Bc | B | Bclr | Bcctr => 0,
+            _ if matches!(self.primary(), 4 | 19 | 59 | 63) => 0,
+            _ => d | a,
+        }
+    }
 }
 
 /// Ones from bit `mb` to bit `me`, counted from the top, around the end if `me` is before `mb`.

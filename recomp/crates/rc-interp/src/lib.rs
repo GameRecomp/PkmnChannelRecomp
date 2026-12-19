@@ -57,6 +57,11 @@ pub fn run(cpu: &mut Cpu, bus: &mut dyn Bus, word: u32) -> Result<(), Stop> {
     let pc = cpu.pc;
     let next = pc.wrapping_add(4);
     let op = i.op();
+    if cpu.msr & msr::FP == 0 && i.is_float() {
+        // The system saves the registers only when somebody else wants them.
+        cpu.exception(0x800, pc);
+        return Ok(());
+    }
     cpu.pc = next;
     if let Some(a) = op.access() {
         let offset = if a.indexed {

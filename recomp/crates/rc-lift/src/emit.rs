@@ -6,7 +6,7 @@ use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{types, AbiParam, Block, InstBuilder, SigRef, Signature, Value};
 use cranelift_codegen::isa::CallConv;
 use cranelift_frontend::{FunctionBuilder, Switch};
-use rc_abi::{at, spr, Helpers};
+use rc_abi::{at, msr, spr, Helpers};
 use rc_discover::{flow, Function};
 use rc_ppc::{Ins, Op};
 use std::collections::{BTreeSet, HashMap};
@@ -20,6 +20,8 @@ pub struct Emitter<'a, 'b> {
     function: &'a Function,
     blocks: HashMap<u32, Block>,
     signatures: Signatures,
+    /// What is known of the registers where each block begins ([`constants`]).
+    constants: HashMap<u32, Constants>,
     /// The block that is made only waits ([`waits`]).
     waits: bool,
 }
@@ -28,8 +30,12 @@ pub struct Emitter<'a, 'b> {
 struct Signatures {
     read: SigRef,
     write: SigRef,
+    pipe: SigRef,
+    fused: SigRef,
     interpret: SigRef,
 }
+
+type Constants = [Option<u32>; 32];
 
 pub fn function(
     b: &mut FunctionBuilder<'_>,
@@ -43,10 +49,12 @@ pub fn function(
         s.returns.extend(returns.iter().map(|&t| AbiParam::new(t)));
         b.import_signature(s)
     };
-    use types::{I32, I64};
+    use types::{F64, I32, I64};
     let signatures = Signatures {
         read: signature(&[I64, I32, I32], &[I64]),
         write: signature(&[I64, I32, I32, I64], &[]),
+        pipe: signature(&[I64], &[]),
+        fused: signature(&[F64; 3], &[F64]),
         interpret: signature(&[I64, I32], &[]),
     };
     // Where blocks begin: at the entries, where branches go, and behind them.
@@ -72,6 +80,7 @@ pub fn function(
         function: f,
         blocks,
         signatures,
+        constants: constants(f, &leaders, word),
         waits: false,
     };
     e.enter();
@@ -80,6 +89,87 @@ pub fn function(
         let end = leaders.peek().copied().unwrap_or(f.end);
         e.block(start, end, word);
     }
+}
+
+/// The registers whose numbers are known where a block begins: every way to it has the same one. Nothing is
+/// known where the function is entered, but for the places where it only goes on after an interruption, which
+/// changes nothing.
+fn constants(
+    f: &Function,
+    leaders: &BTreeSet<u32>,
+    word: &dyn Fn(u32) -> u32,
+) -> HashMap<u32, Constants> {
+    let mut known: HashMap<u32, Constants> = HashMap::new();
+    let entered = f
+        .entries
+        .iter()
+        .filter(|e| f.loops.binary_search(e).is_err());
+    known.extend(entered.map(|&e| (e, [None; 32])));
+    let mut waiting: Vec<u32> = known.keys().copied().collect();
+    waiting.sort_unstable();
+    while let Some(start) = waiting.pop() {
+        let mut c = known[&start];
+        let mut pc = start;
+        let mut next = Vec::new();
+        loop {
+            let w = word(pc);
+            let after = pc + 4;
+            if let Some(flow) = flow(w, pc) {
+                // (Behind a call the function is entered anew.)
+                if !flow.call {
+                    next.extend(flow.target);
+                    if flow.falls {
+                        next.push(after);
+                    }
+                }
+                break;
+            }
+            let i = Ins(w);
+            let base = |r: usize| if r == 0 { Some(0) } else { c[r] };
+            let made = match i.op() {
+                Op::Addi => Some((i.d(), base(i.a()).map(|v| v.wrapping_add(i.simm() as u32)))),
+                Op::Addis => Some((i.d(), base(i.a()).map(|v| v.wrapping_add(i.uimm() << 16)))),
+                Op::Ori => Some((i.a(), c[i.d()].map(|v| v | i.uimm()))),
+                _ => None,
+            };
+            if let Some((r, v)) = made {
+                c[r] = v;
+            } else {
+                let writes = i.writes();
+                for (r, v) in c.iter_mut().enumerate() {
+                    if writes >> r & 1 != 0 {
+                        *v = None;
+                    }
+                }
+            }
+            pc = after;
+            if pc >= f.end || leaders.contains(&pc) {
+                next.push(pc);
+                break;
+            }
+        }
+        for to in next.into_iter().filter(|t| (f.start..f.end).contains(t)) {
+            let same = match known.get_mut(&to) {
+                None => {
+                    known.insert(to, c);
+                    false
+                }
+                Some(there) => {
+                    let before = *there;
+                    for (t, v) in there.iter_mut().zip(&c) {
+                        if t != v {
+                            *t = None;
+                        }
+                    }
+                    before == *there
+                }
+            };
+            if !same {
+                waiting.push(to);
+            }
+        }
+    }
+    known
 }
 
 /// Whether a block (its instructions, its address, its last one's) goes back to itself until something it
@@ -142,6 +232,16 @@ impl Emitter<'_, '_> {
         let block = self.blocks[&start];
         self.b.switch_to_block(block);
         self.forget();
+        if let Some(c) = self.constants.get(&start) {
+            self.known.constant = *c;
+        }
+        let floats = (start..end).step_by(4).map(word_at);
+        if let Some(first) = floats.map(Ins).find(|i| i.is_float()) {
+            // (Else the unit is on: `rc_discover` made sure.)
+            if self.function.entries.binary_search(&start).is_ok() {
+                self.need_float(first, start);
+            }
+        }
         let cycles = self.load_state(types::I64, at::CYCLES);
         let left = self
             .b
@@ -159,6 +259,20 @@ impl Emitter<'_, '_> {
         }
         self.flush();
         self.go(end, end - 4);
+    }
+
+    /// Where the floating-point unit is off, the block is not begun: the interpreter makes the exception, after
+    /// which it is.
+    fn need_float(&mut self, first: Ins, start: u32) {
+        let msr = self.load_state(types::I32, at::MSR);
+        let on = self.b.ins().band_imm_u(msr, i64::from(msr::FP));
+        let (stop, go) = (self.b.create_block(), self.b.create_block());
+        self.b.set_cold_block(stop);
+        self.b.ins().brif(on, go, &[], stop, &[]);
+        self.b.switch_to_block(stop);
+        self.call_interpreter(first, start);
+        self.b.ins().return_(&[]);
+        self.b.switch_to_block(go);
     }
 
     /// Go on at an address that is known, from the instruction at `pc`. The state is up to date.
@@ -204,6 +318,9 @@ impl Emitter<'_, '_> {
     /// The instruction that ends a block.
     fn leave(&mut self, i: Ins, pc: u32) {
         let next = pc + 4;
+        if i.op() == Op::Mtmsr {
+            return self.allow(i, next);
+        }
         let (target, conditional) = match i.op() {
             Op::B => (Some(i.target(pc)), false),
             Op::Bc => (Some(i.conditional_target(pc)), true),
@@ -247,6 +364,29 @@ impl Emitter<'_, '_> {
             }
             (None, to) => self.exit(to.expect("one of the two")),
         }
+    }
+
+    /// `mtmsr`: if it allows an exception that waits already, the dispatcher has to see to it.
+    fn allow(&mut self, i: Ins, next: u32) {
+        let v = self.gpr(i.d());
+        self.store_state(v, at::MSR);
+        self.flush();
+        let pending = self.load_state(types::I32, at::PENDING);
+        let allowed = self.b.ins().band_imm_u(v, i64::from(msr::EE));
+        let nothing = self.number(0);
+        let due = self.b.ins().select(pending, allowed, nothing);
+        let (stop, on) = (self.b.create_block(), self.b.create_block());
+        self.b.set_cold_block(stop);
+        self.b.ins().brif(due, stop, &[], on, &[]);
+        self.b.switch_to_block(stop);
+        let left = self.load_state(types::I64, at::CYCLES);
+        let none = self.b.ins().iconst(types::I64, 0);
+        let left = self.b.ins().smin(left, none);
+        self.store_state(left, at::CYCLES);
+        let to = self.number(next);
+        self.exit(to);
+        self.b.switch_to_block(on);
+        self.go(next, next - 4);
     }
 
     /// Whether a conditional branch is taken; none: always.
@@ -317,6 +457,19 @@ impl Emitter<'_, '_> {
         let size = self.number(size);
         let args = [self.cpu, addr, size, v];
         self.b.ins().call_indirect(self.signatures.write, f, &args);
+    }
+
+    pub fn call_pipe(&mut self) {
+        let f = self.helper(offset_of!(Helpers, pipe));
+        let args = [self.cpu];
+        self.b.ins().call_indirect(self.signatures.pipe, f, &args);
+    }
+
+    /// `x * y + z` of doubles, rounded once.
+    pub fn call_fused(&mut self, args: [Value; 3]) -> Value {
+        let f = self.helper(offset_of!(Helpers, fused));
+        let call = self.b.ins().call_indirect(self.signatures.fused, f, &args);
+        self.b.inst_results(call)[0]
     }
 
     fn instruction(&mut self, i: Ins, pc: u32) {
@@ -432,6 +585,10 @@ impl Emitter<'_, '_> {
                 self.set_field(i.crfd(), Field::Value(v));
             }
             Crand | Crandc | Creqv | Crnand | Crnor | Cror | Crorc | Crxor => self.logic(i, op),
+            Mfmsr => {
+                let v = self.load_state(types::I32, at::MSR);
+                self.set_gpr(d, v);
+            }
             Mfspr => {
                 let v = match i.spr() {
                     spr::LR => self.lr(),

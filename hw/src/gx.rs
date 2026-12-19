@@ -92,6 +92,8 @@ pub struct Gx {
     token: u16,
     /// The bytes of a command that is not whole yet.
     begun: Vec<u8>,
+    /// How long that must at least be, if it is known.
+    needed: usize,
     pub failure: Option<String>,
 }
 
@@ -107,6 +109,7 @@ impl Default for Gx {
             pixel: [0; 8],
             token: 0,
             begun: Vec::new(),
+            needed: 0,
             failure: None,
         }
     }
@@ -239,6 +242,12 @@ impl Gx {
             self.set_pair(DISTANCE, self.pair(DISTANCE) - 32);
             let mut bytes = std::mem::take(&mut self.begun);
             bytes.extend(block);
+            // A long command that is not whole yet need not be looked at again for each block of it.
+            if bytes.len() < self.needed {
+                self.begun = bytes;
+                continue;
+            }
+            self.needed = 0;
             let done = self.run(ram, &bytes, false);
             bytes.drain(..done);
             self.begun = bytes;
@@ -316,6 +325,7 @@ impl Gx {
                 let size =
                     3 + (count * vertex_size(&self.state.cp, usize::from(b[0] & 7))) as usize;
                 if b.len() < size {
+                    self.needed = size;
                     return None;
                 }
                 self.counts.draws += 1;

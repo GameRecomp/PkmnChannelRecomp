@@ -55,8 +55,19 @@ impl Emitter<'_, '_> {
                 let v = self.three((a, 0), (c, 0), (b, 0), subtract, negate);
                 self.set_singles(d, [v, v]);
             }
-            // (Doubles are multiplied and added with one rounding, which not every host can.)
-            Fmadd | Fmsub | Fnmadd | Fnmsub => return false,
+            // (Rounded once, which not every host can: the runtime does it.)
+            Fmadd | Fmsub | Fnmadd | Fnmsub => {
+                let (x, y) = (self.double(a, 0), self.double(c, 0));
+                let mut z = self.double(b, 0);
+                if matches!(op, Fmsub | Fnmsub) {
+                    z = self.b.ins().fneg(z);
+                }
+                let mut v = self.call_fused([x, y, z]);
+                if matches!(op, Fnmadd | Fnmsub) {
+                    v = self.b.ins().fneg(v);
+                }
+                self.set_double(d, v);
+            }
             Fres => {
                 let v = self.reciprocal(b, 0);
                 self.set_singles(d, [v, v]);

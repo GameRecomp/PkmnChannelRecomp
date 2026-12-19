@@ -2,10 +2,10 @@
 //! Loads and stores. An address in plain memory is accessed directly, every other one by the bus.
 
 use crate::emit::Emitter;
-use crate::state::Half;
+use crate::state::{trusted, Half};
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{types, BlockArg, InstBuilder, MemFlagsData, Type, Value};
-use rc_abi::{at, spr, PHYSICAL, RAM_SIZE};
+use rc_abi::{at, physical, spr, BLOCK, PHYSICAL, PIPE_ADDRESS, PIPE_SIZE, RAM_SIZE};
 use rc_ppc::{Ins, Moves, Op};
 
 /// An address: the value, and the number if it is known now.
@@ -195,7 +195,34 @@ impl Emitter<'_, '_> {
         }
     }
 
+    /// Into the pipe to the graphics chip.
+    fn store_pipe(&mut self, size: u32, v: Value) {
+        let pipe = self.load_state(types::I64, at::PIPE);
+        let count = self
+            .b
+            .ins()
+            .load(types::I32, trusted(), pipe, at::PIPE_COUNT);
+        let offset = self.b.ins().uextend(types::I64, count);
+        let to = self.b.ins().iadd(pipe, offset);
+        self.store_plain(to, at::PIPE_BYTES, size, v);
+        let count = self.b.ins().iadd_imm_s(count, i64::from(size));
+        self.b.ins().store(trusted(), count, pipe, at::PIPE_COUNT);
+        let room = self
+            .b
+            .ins()
+            .icmp_imm_u(IntCC::UnsignedLessThan, count, BLOCK as i64);
+        let full = |e: &mut Self| {
+            e.call_pipe();
+            vec![]
+        };
+        self.either(room, &[], |_| vec![], full);
+    }
+
     fn store(&mut self, addr: Address, size: u32, v: Value) {
+        let pipe = PIPE_ADDRESS..PIPE_ADDRESS + PIPE_SIZE;
+        if addr.known.is_some_and(|a| pipe.contains(&physical(a))) {
+            return self.store_pipe(size, v);
+        }
         let (plain, at) = self.plain(addr);
         match plain {
             Ok(true) => self.store_plain(at, 0, size, v),
@@ -290,29 +317,26 @@ impl Emitter<'_, '_> {
             self.known.constant[a]
         };
         let addr = self.sum(a, base, Some(offset as u32), None);
-        let (plain, at) = self.plain(addr);
         let gqr = self.load_state(types::I32, at::SPR + 4 * (spr::GQR0 + gqr) as i32);
         // The kinds with bit 2 are the integers.
         let kind = if store { 4 } else { 4 << 16 };
         let kind = self.b.ins().band_imm_u(gqr, kind);
-        let mut usual = self.b.ins().icmp_imm_s(IntCC::Equal, kind, 0);
-        match plain {
-            Ok(true) => {}
-            Ok(false) => return self.interpret(i, pc),
-            Err(plain) => usual = self.b.ins().band(usual, plain),
-        }
+        let usual = self.b.ins().icmp_imm_s(IntCC::Equal, kind, 0);
+        let size = if one { 4 } else { 8 };
         if store {
             let v = self.single(d, 0);
-            let first = self.bits(types::I32, v);
-            let second = (!one).then(|| {
-                let v = self.single(d, 1);
-                self.bits(types::I32, v)
-            });
+            let mut v = self.bits(types::I32, v);
+            if !one {
+                let w = self.single(d, 1);
+                let w = self.bits(types::I32, w);
+                // The first one at the top.
+                let first = self.b.ins().uextend(types::I64, v);
+                let first = self.b.ins().ishl_imm_u(first, 32);
+                let w = self.b.ins().uextend(types::I64, w);
+                v = self.b.ins().bor(first, w);
+            }
             let here = |e: &mut Self| {
-                e.store_plain(at, 0, 4, first);
-                if let Some(v) = second {
-                    e.store_plain(at, 4, 4, v);
-                }
+                e.store(addr, size, v);
                 vec![]
             };
             let there = |e: &mut Self| {
@@ -323,15 +347,18 @@ impl Emitter<'_, '_> {
             self.either(usual, &[], here, there);
         } else {
             let here = |e: &mut Self| {
-                let v = e.load_plain(at, 0, 4);
-                let first = e.bits(types::F32, v);
-                let second = if one {
-                    e.b.ins().f32const(1.0)
-                } else {
-                    let v = e.load_plain(at, 4, 4);
-                    e.bits(types::F32, v)
-                };
-                vec![first, second]
+                let v = e.load(addr, size);
+                if one {
+                    let first = e.bits(types::F32, v);
+                    return vec![first, e.b.ins().f32const(1.0)];
+                }
+                let first = e.b.ins().ushr_imm_u(v, 32);
+                [first, v]
+                    .map(|w| {
+                        let w = e.b.ins().ireduce(types::I32, w);
+                        e.bits(types::F32, w)
+                    })
+                    .to_vec()
             };
             let there = |e: &mut Self| {
                 e.flush();
