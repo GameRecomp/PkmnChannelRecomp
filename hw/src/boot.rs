@@ -4,7 +4,7 @@
 
 use crate::Console;
 use rc_disc::Dol;
-use rc_runtime::{Machine, CLOCK, RAM_SIZE};
+use rc_runtime::{Machine, CLOCK, RAM_SIZE, TICK};
 
 /// The disc's second header, which the game finds through a pointer.
 const SECOND_HEADER: (u64, usize) = (0x440, 0x2000);
@@ -14,7 +14,8 @@ fn cached(physical: u32) -> u32 {
 }
 
 /// Make the machine ready to run the disc's executable (`file`).
-pub fn boot(m: &mut Machine<Console>, file: &[u8], pal: bool) -> Result<(), String> {
+/// `clock`: the local time in seconds since 2000.
+pub fn boot(m: &mut Machine<Console>, file: &[u8], pal: bool, clock: u32) -> Result<(), String> {
     let dol = Dol::parse(file).map_err(|e| e.to_string())?;
     let disc = m.devices().di.disc();
     let fst = disc.fst;
@@ -57,5 +58,8 @@ pub fn boot(m: &mut Machine<Console>, file: &[u8], pal: bool) -> Result<(), Stri
     }
     rc_runtime::started(m.cpu());
     m.cpu().pc = dol.entry;
+    // The time goes on from what the clock says.
+    m.devices().exi.set_clock(clock);
+    m.set_time(u64::from(clock) * (CLOCK / TICK));
     Ok(())
 }

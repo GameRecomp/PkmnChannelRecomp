@@ -7,6 +7,7 @@
 
 mod ai;
 pub mod boot;
+mod card;
 mod di;
 mod dsp;
 mod exi;
@@ -16,6 +17,7 @@ mod pi;
 mod si;
 mod vi;
 
+pub use card::Card;
 pub use si::{button, Pad};
 pub use vi::Picture;
 
@@ -101,6 +103,16 @@ impl Console {
     /// The settings the console keeps: its language, by the order en, de, fr, es, it, nl.
     pub fn set_language(&mut self, language: u8) {
         self.exi.set_language(language);
+    }
+
+    /// Put a memory card into the first slot.
+    pub fn insert(&mut self, card: Card) {
+        self.exi.card = Some(card);
+    }
+
+    /// The card's content, if the game has changed it since the last time.
+    pub fn card_changed(&mut self) -> Option<&[u8]> {
+        self.exi.card.as_mut()?.take_changed()
     }
 
     /// What is on the screen.

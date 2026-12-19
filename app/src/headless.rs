@@ -13,16 +13,26 @@ use std::time::Instant;
 pub struct Press {
     at: u64,
     buttons: u16,
+    /// Which way the stick is pushed: right and up.
+    stick: (i8, i8),
 }
 
 /// How long a button is held.
 const HELD: u64 = CLOCK / 5;
 
-/// What the player does: `5:start 7.5:a`, each a time in seconds and a button.
+/// What the player does: `5:start 7.5:stick-left`, each a time in seconds and a button, or a way of the stick.
 pub fn script(text: &str) -> Option<Vec<Press>> {
     let press = |word: &str| {
         let (at, name) = word.split_once(':')?;
+        let stick = match name {
+            "stick-left" => (-100, 0),
+            "stick-right" => (100, 0),
+            "stick-up" => (0, 100),
+            "stick-down" => (0, -100),
+            _ => (0, 0),
+        };
         let buttons = match name {
+            _ if stick != (0, 0) => 0,
             "a" => button::A,
             "b" => button::B,
             "x" => button::X,
@@ -39,7 +49,7 @@ pub fn script(text: &str) -> Option<Vec<Press>> {
         };
         let at = at.parse::<f64>().ok().filter(|t| *t >= 0.0)?;
         let at = (at * CLOCK as f64) as u64;
-        Some(Press { at, buttons })
+        Some(Press { at, buttons, stick })
     };
     text.split_whitespace().map(press).collect()
 }
@@ -83,6 +93,9 @@ impl Camera {
     /// Write the pictures whose time has come, as PPM.
     fn look(&mut self, machine: &mut Machine<Console>) -> Result<(), String> {
         let now = machine.now();
+        // Drawing takes longer than all the rest: only what is looked at, and a little before.
+        let soon = self.shots.iter().any(|s| s.0 < now + CLOCK / 4);
+        self.screens.ignore(!soon);
         while let Some(i) = self.shots.iter().position(|s| s.0 <= now) {
             let (_, path) = self.shots.remove(i);
             let shown = machine
@@ -110,10 +123,13 @@ impl Camera {
 
 fn pad(script: &[Press], now: u64) -> Pad {
     let held = script.iter().filter(|p| (p.at..p.at + HELD).contains(&now));
-    Pad {
-        buttons: held.fold(0, |b, p| b | p.buttons),
-        ..Pad::default()
+    let mut pad = Pad::default();
+    for p in held {
+        pad.buttons |= p.buttons;
+        pad.stick[0] = pad.stick[0].saturating_add_signed(p.stick.0);
+        pad.stick[1] = pad.stick[1].saturating_add_signed(p.stick.1);
     }
+    pad
 }
 
 pub fn run(
@@ -212,6 +228,8 @@ mod tests {
             pad(&s, CLOCK + CLOCK / 8).buttons,
             button::A | button::START
         );
+        let s = script("1:stick-left 1:stick-up").unwrap();
+        assert_eq!(pad(&s, CLOCK).stick, [28, 228]);
         assert!(script("1:nothing").is_none());
         assert!(script("-1:a").is_none());
     }

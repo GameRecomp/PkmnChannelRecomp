@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MIT
-//! The expansion interface: the chip with the clock and the settings, and the slots for memory cards,
-//! which are empty so far (docs/PLAN.md, M7).
+//! The expansion interface: the chip with the clock and the settings, and the slots for memory cards, of
+//! which the second is empty.
 
+use crate::card::Card;
 use crate::{Log, NEVER};
-use rc_runtime::Ram;
+use rc_runtime::{Ram, CLOCK};
 
 /// A channel's registers: status, address, length, control, data.
 const REGS: u32 = 5;
@@ -20,6 +21,8 @@ const THERE: u32 = 1 << 12;
 pub struct Exi {
     channels: [[u32; REGS as usize]; 3],
     chip: Chip,
+    /// In the first slot.
+    pub card: Option<Card>,
 }
 
 /// The chip on the first channel: which of its parts was asked for, and where it is in it.
@@ -27,7 +30,9 @@ struct Chip {
     command: Option<u32>,
     at: usize,
     settings: [u8; 64],
+    /// Seconds since 2000 when the console was started.
     clock: u32,
+    now: u64,
     /// A line for the developer, sent letter by letter.
     line: Vec<u8>,
 }
@@ -39,10 +44,13 @@ impl Default for Chip {
             at: 0,
             settings: [0; 64],
             clock: 0,
+            now: 0,
             line: Vec::new(),
         };
         // Set up once already, with stereo sound.
         chip.settings[0x13] = 0x08 | 0x04;
+        // The checksums of the two cards' numbers, which are all zeros.
+        chip.settings[0x3a..0x3c].fill(0xff);
         chip.seal();
         chip
     }
@@ -77,11 +85,12 @@ impl Chip {
         for b in data {
             match place {
                 0x2000_0000 => {
-                    let mut clock = self.clock.to_be_bytes();
+                    let passed = (self.now / CLOCK) as u32;
+                    let mut clock = self.clock.wrapping_add(passed).to_be_bytes();
                     let c = &mut clock[self.at & 3];
                     if write {
                         *c = *b;
-                        self.clock = u32::from_be_bytes(clock);
+                        self.clock = u32::from_be_bytes(clock).wrapping_sub(passed);
                     } else {
                         *b = *c;
                     }
@@ -119,12 +128,23 @@ impl Exi {
         self.chip.seal();
     }
 
-    pub fn read(&self, reg: u32) -> u32 {
-        let (c, r) = ((reg / 4 / REGS) as usize, (reg / 4 % REGS) as usize);
-        self.channels.get(c).map_or(0, |c| c[r])
+    /// What the clock says at the start: seconds since 2000.
+    pub fn set_clock(&mut self, seconds: u32) {
+        self.chip.clock = seconds;
     }
 
-    pub fn write(&mut self, ram: &Ram, log: &mut Log, reg: u32, v: u32, _now: u64) {
+    pub fn read(&self, reg: u32) -> u32 {
+        let (c, r) = ((reg / 4 / REGS) as usize, (reg / 4 % REGS) as usize);
+        let there = if reg == 0 && self.card.is_some() {
+            THERE
+        } else {
+            0
+        };
+        self.channels.get(c).map_or(0, |c| c[r]) | there
+    }
+
+    pub fn write(&mut self, ram: &Ram, log: &mut Log, reg: u32, v: u32, now: u64) {
+        self.chip.now = now;
         let (c, r) = ((reg / 4 / REGS) as usize, (reg / 4 % REGS) as usize);
         let Some(channel) = self.channels.get_mut(c) else {
             return;
@@ -141,6 +161,9 @@ impl Exi {
         // Another device is chosen, or none: what was begun is over.
         if c == 0 && (old ^ v) & 0x380 != 0 {
             self.chip.command = None;
+            if let Some(card) = self.card.as_mut().filter(|_| old & 0x80 != 0) {
+                card.deselect(now);
+            }
         }
     }
 
@@ -162,6 +185,14 @@ impl Exi {
         }
         match (c, status >> 7 & 7) {
             (0, 2) => self.chip.transfer(log, &mut bytes, write),
+            (0, 1) if self.card.is_some() => {
+                let card = self.card.as_mut().expect("just seen");
+                if write {
+                    card.write(&bytes);
+                } else {
+                    card.read(&mut bytes);
+                }
+            }
             // Nobody there: the line is high.
             _ => bytes.fill(0xff),
         }
@@ -177,10 +208,14 @@ impl Exi {
         channel[0] |= DONE;
     }
 
-    pub fn advance(&mut self, _now: u64) {}
+    pub fn advance(&mut self, now: u64) {
+        if self.card.as_mut().is_some_and(|c| c.advance(now)) {
+            self.channels[0][0] |= EXTERNAL;
+        }
+    }
 
     pub fn due(&self) -> u64 {
-        NEVER
+        self.card.as_ref().and_then(|c| c.due).unwrap_or(NEVER)
     }
 
     pub fn interrupt(&self) -> bool {

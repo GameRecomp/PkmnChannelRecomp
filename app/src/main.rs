@@ -25,6 +25,7 @@ usage: pkmnchannel [options] <disc image>
   --interpret                  do not use translated code (slow, for trials)
   --log                        tell what the devices are asked for
   --dump <file>                write the console's memory there when a run without a window ends
+  --user <folder>              where the memory card is kept (without a window: nowhere if not given)
   --generated <folder>         where translated code is kept (generated)
 ";
 
@@ -47,6 +48,9 @@ fn arguments() -> Option<Arguments> {
             language: 0,
             interpret: false,
             log: false,
+            user: None,
+            // Noon of the first of July 2004, for runs that are the same each time.
+            clock: 141_998_400,
         },
         headless: None,
         dump: None,
@@ -77,6 +81,7 @@ fn arguments() -> Option<Arguments> {
             Some("--fullscreen") => a.fullscreen = true,
             Some("--dump") => a.dump = Some(args.next()?.into()),
             Some("--log") => a.options.log = true,
+            Some("--user") => a.options.user = Some(args.next()?.into()),
             Some("--generated") => a.options.generated = args.next()?.into(),
             Some(o) if o.starts_with("--") => return None,
             _ if disc.is_some() => return None,
@@ -89,7 +94,12 @@ fn arguments() -> Option<Arguments> {
 
 fn run(a: &Arguments) -> Result<(), Box<dyn std::error::Error>> {
     let Some(seconds) = a.headless else {
-        return Ok(play::run(&a.options, a.fullscreen, a.scale.unwrap_or(2))?);
+        let options = Options {
+            user: a.options.user.clone().or_else(game::user_folder),
+            clock: game::clock(),
+            ..a.options.clone()
+        };
+        return Ok(play::run(&options, a.fullscreen, a.scale.unwrap_or(2))?);
     };
     let mut machine = game::start(&a.options)?;
     let camera = if a.shots.is_empty() {
@@ -99,6 +109,7 @@ fn run(a: &Arguments) -> Result<(), Box<dyn std::error::Error>> {
         Some(headless::Camera::new(&mut machine, shots, scale)?)
     };
     let ended = headless::run(&mut machine, seconds, &a.script, camera, a.sound.as_deref());
+    game::keep_card(&mut machine, a.options.user.as_deref())?;
     if let Some(path) = &a.dump {
         let mut memory = vec![0; rc_runtime::RAM_SIZE as usize];
         machine.ram().read(0, &mut memory);

@@ -2,7 +2,7 @@
 //! The game: its disc, its translated code, and the console it runs on.
 
 use rc_disc::Disc;
-use rc_hw::{boot, Console, Pad};
+use rc_hw::{boot, Card, Console, Pad};
 use rc_lift::{blob, Compiler, Target};
 use rc_manifest::Manifest;
 use rc_runtime::{Code, Machine};
@@ -24,6 +24,10 @@ pub struct Options {
     /// Let the interpreter do everything.
     pub interpret: bool,
     pub log: bool,
+    /// Where the player's files are; none: nothing is kept.
+    pub user: Option<PathBuf>,
+    /// The local time in seconds since 2000.
+    pub clock: u32,
 }
 
 pub fn start(o: &Options) -> Result<Machine<Console>, Error> {
@@ -57,8 +61,10 @@ pub fn start(o: &Options) -> Result<Machine<Console>, Error> {
     console.log.on = o.log;
     console.set_language(o.language);
     console.set_pads([Some(Pad::default()), None, None, None]);
+    let kept = o.user.as_deref().map(read_card).transpose()?.flatten();
+    console.insert(Card::new(kept)?);
     let mut machine = Machine::new(console, code);
-    boot::boot(&mut machine, &file, variant.region == "pal")?;
+    boot::boot(&mut machine, &file, variant.region == "pal", o.clock)?;
     Ok(machine)
 }
 
@@ -82,4 +88,54 @@ fn translated(folder: &Path, file: &[u8]) -> Result<Code, Error> {
     };
     // SAFETY: `read` made sure that it is our lifter's, of this version and for this machine.
     Ok(unsafe { Code::new(&blob.entries, &blob.code)? })
+}
+
+/// The memory card in the player's folder, as it is in the console's: other programs can read it.
+const CARD: &str = "memory-card-a.raw";
+
+fn read_card(user: &Path) -> Result<Option<Vec<u8>>, String> {
+    let path = user.join(CARD);
+    match std::fs::read(&path) {
+        Ok(data) => Ok(Some(data)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        // (Not a new one: it would be written over the player's.)
+        Err(e) => Err(format!("{}: {e}", path.display())),
+    }
+}
+
+/// Keep the card if the game has changed it.
+pub fn keep_card(machine: &mut Machine<Console>, user: Option<&Path>) -> Result<(), String> {
+    let (Some(data), Some(user)) = (machine.devices().card_changed(), user) else {
+        return Ok(());
+    };
+    let path = user.join(CARD);
+    let new = path.with_extension("new");
+    let written = std::fs::create_dir_all(user)
+        .and_then(|()| std::fs::write(&new, data))
+        .and_then(|()| std::fs::rename(&new, &path));
+    written.map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// Where the player's files are if nobody says otherwise.
+pub fn user_folder() -> Option<PathBuf> {
+    let variable = |name| {
+        std::env::var_os(name)
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+    };
+    let base = if cfg!(windows) {
+        variable("APPDATA")
+    } else if cfg!(target_os = "macos") {
+        variable("HOME").map(|h| h.join("Library/Application Support"))
+    } else {
+        variable("XDG_DATA_HOME").or_else(|| variable("HOME").map(|h| h.join(".local/share")))
+    };
+    base.map(|b| b.join("pkmnchannelrecomp"))
+}
+
+/// The local time as the console counts it, from 2000 on.
+pub fn clock() -> u32 {
+    const YEAR_2000: i64 = 946_684_800;
+    let now = rc_platform::local_time().unwrap_or(YEAR_2000);
+    (now - YEAR_2000).clamp(0, u32::MAX.into()) as u32
 }

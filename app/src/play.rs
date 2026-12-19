@@ -71,11 +71,12 @@ fn game(
     const PART: u64 = CLOCK / 240;
     let mut fields = 0;
     let mut began = Instant::now();
+    let mut keep_at = CLOCK;
     loop {
         {
             let s = lock(shared);
             if s.quit {
-                return Ok(());
+                break;
             }
             machine.devices().set_pads([Some(s.pad), None, None, None]);
         }
@@ -92,6 +93,11 @@ fn game(
                 lock(shared).picture = Some(p.texture);
             }
         }
+        // (Once a second, for a save is many pages.)
+        if machine.now() >= keep_at {
+            keep_at = machine.now() + CLOCK;
+            game::keep_card(&mut machine, options.user.as_deref())?;
+        }
         // Not faster than the console; what is lost is not made up for.
         let due = Duration::from_secs_f64(machine.now() as f64 / CLOCK as f64);
         let passed = began.elapsed();
@@ -101,6 +107,7 @@ fn game(
             began += passed - due;
         }
     }
+    game::keep_card(&mut machine, options.user.as_deref())
 }
 
 struct Player {

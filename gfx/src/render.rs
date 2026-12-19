@@ -12,6 +12,7 @@ use crate::vertex;
 use rc_hw::gx::{self, Draw, Drawer, State};
 use rc_runtime::Ram;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 /// A picture for the screen.
@@ -29,9 +30,18 @@ pub struct Pixels {
 
 /// The screen's pictures by where the console has them in memory.
 #[derive(Clone, Default)]
-pub struct Screens(Arc<Mutex<HashMap<u32, Screen>>>);
+pub struct Screens(Arc<Mutex<HashMap<u32, Screen>>>, Arc<AtomicBool>);
 
 impl Screens {
+    /// Nobody looks for now: nothing needs to be drawn. (The game draws every picture anew.)
+    pub fn ignore(&self, on: bool) {
+        self.1.store(on, Ordering::Relaxed);
+    }
+
+    fn ignored(&self) -> bool {
+        self.1.load(Ordering::Relaxed)
+    }
+
     /// The picture at this physical address.
     pub fn get(&self, address: u32) -> Option<Screen> {
         let all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
@@ -908,7 +918,7 @@ impl Drawer for Renderer {
     fn draw(&mut self, ram: &Ram, state: &State, what: Draw<'_>) {
         let flat = what.primitive >= 0xa8;
         let cull = state.bp[0] >> 14 & 3;
-        if cull == 3 && !flat {
+        if cull == 3 && !flat || self.screens.ignored() {
             return;
         }
         let now = Last {
@@ -938,6 +948,9 @@ impl Drawer for Renderer {
 
     fn copy(&mut self, ram: &Ram, state: &State, control: u32) {
         self.flush();
+        if self.screens.ignored() {
+            return;
+        }
         let (corner, size) = (state.bp[0x49], state.bp[0x4a]);
         let (x, y) = (corner & 0x3ff, corner >> 10 & 0x3ff);
         let (w, h) = ((size & 0x3ff) + 1, (size >> 10 & 0x3ff) + 1);
