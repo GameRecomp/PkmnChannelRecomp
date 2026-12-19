@@ -23,3 +23,24 @@ Our own findings about the European version. What is not known is marked **(open
 | `<language>/pch/*.bmg` | the texts, five languages |
 | `*.bin` in `pch` | what the Pkmn mini in the game needs, among others **(open)** |
 | `pch/*.tpl`, `*.rgb`, `*.tzm` | pictures; `.tzm` **(open)** |
+
+## How it starts
+
+1. The SDK asks the drive who it is, measures the sound's sample rates against the time base (again and again until the
+   result is plausible, so time must be right), and loads the sound library's DSP program, which is inside the executable at `0x802986c0`.
+2. The video mode is set to 60 fields a second, although the disc is a PAL one: 640 by 448, one picture for two fields, so 30
+   pictures a second.
+3. The sound's list of samples is read, then about 60 models and motions, then a video is streamed in parts of 64 KB.
+
+Two threads: the game's (priority 16) and one that reads the disc (15).
+
+## Sound
+
+Every 5 ms the sound library sends its DSP program the word `0xbabe0000` plus a length, then the address of a list of commands. It goes on when
+the program answers `0xdcd10001`. The sound it made is played by the sound interface's DMA from two blocks of 0x280 bytes
+in turn, at 32,000 pairs of samples a second. What the list says **(open)**.
+
+## Graphics
+
+The ring for commands is 256 KB at `0x8047c0c0`; its end is given as the address of its last word. The game waits for "all is
+drawn" after each picture.

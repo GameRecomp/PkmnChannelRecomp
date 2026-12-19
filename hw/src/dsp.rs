@@ -27,6 +27,12 @@ const COPYING: u16 = 1 << 9;
 const READY: u32 = 0x8071_feed;
 /// A program says it runs.
 const STARTED: u32 = 0xdcd1_0000;
+/// It has done what it was asked for and goes on.
+const CONTINUES: u32 = 0xdcd1_0001;
+/// The sound library's order: this, and the length of a list of commands; its address comes next.
+const ORDER: u32 = 0xbabe_0000;
+/// How long the program is given for a list: a block of sound is 5 ms.
+const WORK: u64 = CLOCK / 1000;
 
 pub struct Dsp {
     memory: Vec<u8>,
@@ -35,6 +41,8 @@ pub struct Dsp {
     to_dsp: u16,
     from_dsp: VecDeque<u32>,
     program: Program,
+    /// When the list is done that the program works on.
+    worked: u64,
     /// When the copy that runs is done.
     copied: u64,
     /// The block that is played: its end, and how many more like it there are in 32 bytes.
@@ -52,8 +60,9 @@ enum Program {
         command: u32,
         from: u32,
     },
+    /// The length of the list whose address comes next, or 0.
     Runs {
-        from: u32,
+        list: u32,
     },
 }
 
@@ -66,6 +75,7 @@ impl Default for Dsp {
             to_dsp: 0,
             from_dsp: VecDeque::new(),
             program: Program::Halted,
+            worked: NEVER,
             copied: NEVER,
             played: NEVER,
             block: 0,
@@ -105,7 +115,7 @@ impl Dsp {
             0x00 => self.to_dsp = v,
             0x02 => {
                 let mail = u32::from(self.to_dsp) << 16 | u32::from(v);
-                self.mail(mail, log);
+                self.mail(mail, log, now);
             }
             CONTROL => {
                 let flags = self.control & FLAGS & !v;
@@ -114,6 +124,7 @@ impl Dsp {
                 if v & RESET != 0 {
                     self.program = Program::Halted;
                     self.from_dsp.clear();
+                    self.worked = NEVER;
                 }
                 let runs = v & HALT == 0;
                 if runs && (was_halted || v & RESET != 0) && self.program == Program::Halted {
@@ -181,7 +192,7 @@ impl Dsp {
         self.control |= PLAYED;
     }
 
-    fn mail(&mut self, mail: u32, log: &Log) {
+    fn mail(&mut self, mail: u32, log: &Log, now: u64) {
         match self.program {
             Program::Halted => log.say(|| format!("[dsp] mail to nobody: {mail:#010x}")),
             Program::Loader { command: 0, from } => {
@@ -198,12 +209,22 @@ impl Dsp {
                 // "Begin at."
                 if command == 0x80f3_d001 {
                     log.say(|| format!("[dsp] a program begins, loaded from {from:#010x}"));
-                    self.program = Program::Runs { from };
+                    self.program = Program::Runs { list: 0 };
                     self.send(STARTED);
                 }
             }
-            Program::Runs { from } => {
-                log.say(|| format!("[dsp] mail to the program of {from:#010x}: {mail:#010x}"));
+            Program::Runs { list: 0 } if mail & 0xffff_0000 == ORDER => {
+                self.program = Program::Runs {
+                    list: mail & 0xffff,
+                };
+            }
+            Program::Runs { list: 0 } => {
+                log.say(|| format!("[dsp] mail to the program: {mail:#010x}"));
+            }
+            // The list itself is not done yet: there is no sound (docs/PLAN.md, M6).
+            Program::Runs { .. } => {
+                self.program = Program::Runs { list: 0 };
+                self.worked = now + WORK;
             }
         }
     }
@@ -214,6 +235,10 @@ impl Dsp {
     }
 
     pub fn advance(&mut self, ram: &Ram, ai: &Ai, _log: &Log, now: u64) {
+        if now >= self.worked {
+            self.worked = NEVER;
+            self.send(CONTINUES);
+        }
         if now >= self.copied {
             self.copied = NEVER;
             self.control |= COPIED;
@@ -224,7 +249,7 @@ impl Dsp {
     }
 
     pub fn due(&self) -> u64 {
-        self.copied.min(self.played)
+        self.copied.min(self.played).min(self.worked)
     }
 
     pub fn interrupt(&self) -> bool {
@@ -279,6 +304,13 @@ mod tests {
         }
         assert!(d.interrupt());
         assert_eq!((d.read(4, 0), d.read(6, 0)), (0xdcd1, 0));
-        assert_eq!(d.program, Program::Runs { from: 0x1234 });
+        assert_eq!(d.program, Program::Runs { list: 0 });
+        for mail in [0xbabe_0030u32, 0x8000_1000] {
+            d.write(&ram, &ai, &log, 0, (mail >> 16) as u16, 0);
+            d.write(&ram, &ai, &log, 2, mail as u16, 0);
+        }
+        assert_eq!(d.read(4, 0), 0);
+        d.advance(&ram, &ai, &log, d.due());
+        assert_eq!((d.read(4, 0), d.read(6, 0)), (0xdcd1, 1));
     }
 }

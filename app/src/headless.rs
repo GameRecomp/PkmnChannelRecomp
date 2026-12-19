@@ -35,6 +35,7 @@ fn report(machine: &mut Machine<Console>, began: Instant) {
         c.draws,
         c.vertices
     );
+    eprintln!("graphics commands: {}", console.gx.state());
     eprintln!("on the screen: {:?}", console.picture());
 }
 

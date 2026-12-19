@@ -1,0 +1,43 @@
+# Development
+
+Needed: Rust (stable). From M4 on also SDL3 (`libsdl3-dev`, or built in: `--features bundled-sdl`, with CMake and a C compiler).
+
+```sh
+git config core.hooksPath tools/hooks             # once
+cargo build -p pkmnchannel
+target/debug/pkmnchannel orig/GPAP01.gcz          # the first start translates the game: a second
+tools/check.sh                                    # before each commit
+```
+
+The image may be anywhere; `orig/` is git-ignored. Dev builds are fast enough: what runs for each instruction is
+optimised in them too.
+
+## The program
+
+| Option | What |
+|---|---|
+| `--language en\|de\|fr\|es\|it` | the console's language |
+| `--headless <seconds>` | no window: so many seconds of the console's time, as fast as it goes, then what was counted |
+| `--log` | what the devices are asked for |
+| `--interpret` | nothing translated: slow, to tell the lifter's mistakes from others |
+| `--dump <file>` | the console's memory at the end of such a run |
+| `--generated <folder>` | where translated code is kept |
+
+Translated code is made again by itself when the lifter's sources change.
+
+A run without a window is the same each time, so two of them can be compared by their dumps.
+
+## `recomp`
+
+```sh
+cargo run -p rc-cli -- info orig/GPAP01.gcz       # the disc, the executable, whether it is known
+cargo run -p rc-cli -- files orig/GPAP01.gcz
+cargo run -p rc-cli -- extract orig/GPAP01.gcz target/files pch/scripts
+cargo run -p rc-cli -- code orig/GPAP01.gcz       # functions, and how often each instruction is there
+cargo run -p rc-cli -- lift orig/GPAP01.gcz arm64 # for another machine
+```
+
+## Tests
+
+None needs the game. `runtime/tests/lifted.rs` compares translated code with the interpreter: programs made at random
+(`RC_PROGRAMS=10000` for more of them), and every integer instruction at the edges of its operands.

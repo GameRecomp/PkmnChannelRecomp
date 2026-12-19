@@ -1,6 +1,8 @@
 # Plan
 
-**Where it stands (2026-12-19):** the beginning.
+**Where it stands (2026-12-19):** M1 to M3 are done. The game's own code, all of it translated, starts, loads its models and
+sounds, streams its videos from the disc and draws some 5,000 times a second, for minutes and without a fault. None of the
+drawing is done yet, and there is no sound. Next: the window (M4), then the graphics (M5), the largest part.
 
 ## Goals
 
@@ -20,7 +22,7 @@
 - [ ] **M0 Repository**: rules, audit, hooks, plan, CI
 - [x] **M1 The disc**: read images, list and extract files, the DOL
 - [x] **M2 Code**: decoder, discovery, interpreter, lifter, the two compared
-- [ ] **M3 Start**: runtime and the devices the SDK asks for until the game's main loop runs, without a window
+- [x] **M3 Start**: runtime and the devices the SDK asks for until the game's main loop runs, without a window
 - [ ] **M4 Window**: SDL3 and wgpu, input to the controller, the picture in the external frame buffer
 - [ ] **M5 Graphics**: the command stream decoded; vertices, transformation, textures, the TEV as WGSL, copies
 - [ ] **M6 Sound**: what the sound library asks of the DSP, the videos' sound
@@ -53,3 +55,4 @@
 | 2026-12-19 | **Time is counted in instructions**, one cycle each, so that runs can be repeated exactly. |
 | 2026-12-19 | **The interpreter is kept for good**: for code the SDK copies to the exception vectors, for rare instructions, and to check the lifter. |
 | 2026-12-19 | **No leaked material, and nothing that may be made from it** (the maintainer's rule; [SOURCES.md](SOURCES.md)). libogc and decompilations are left out too, as their origin is disputed or cannot be checked. |
+| 2026-12-19 | **The DSP's programs are not translated.** The sound library's is known by the orders it gets; each is answered when its time is over. Loops that wait for memory to change end the time slice, those that ask a device do not: the SDK measures the sound's clock in one. |

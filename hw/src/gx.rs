@@ -75,8 +75,29 @@ const READ: usize = 0x38;
 const BREAK: usize = 0x3c;
 
 impl Gx {
+    /// Where it stands, in a line for the developer.
+    pub fn state(&self) -> String {
+        format!(
+            "control {:#06x}{}, {} bytes to read from {:#x}, written to {:#x}, ring {:#x} to {:#x}; {} bytes of a command: {:02x?}",
+            self.control,
+            if self.stopped { " (stopped)" } else { "" },
+            self.pair(DISTANCE),
+            self.pair(READ),
+            self.pair(WRITTEN),
+            self.pair(BASE),
+            self.pair(END),
+            self.begun.len(),
+            &self.begun[..self.begun.len().min(16)],
+        )
+    }
+
     fn pair(&self, at: usize) -> u32 {
         u32::from(self.regs[at / 2]) | u32::from(self.regs[at / 2 + 1]) << 16
+    }
+
+    /// A place in the ring: the block of 32 bytes it is in. (The game gives the end as the last word's address.)
+    fn place(&self, at: usize) -> u32 {
+        self.pair(at) & 0x3fff_ffe0
     }
 
     fn set_pair(&mut self, at: usize, v: u32) {
@@ -144,7 +165,7 @@ impl Gx {
     /// The processor's pipe put a block of 32 bytes into memory, into the ring from `ring.0` to `ring.1`.
     pub fn written(&mut self, ram: &Ram, at: u32, ring: (u32, u32)) {
         // It is ours if the two are told to share the ring.
-        if self.control & LINKED == 0 || self.pair(BASE) != ring.0 {
+        if self.control & LINKED == 0 || self.place(BASE) != ring.0 {
             return;
         }
         let next = if at == ring.1 { ring.0 } else { at + 32 };
@@ -156,15 +177,15 @@ impl Gx {
     /// Read and do what is in the ring.
     fn consume(&mut self, ram: &Ram) {
         while self.control & READING != 0 && self.pair(DISTANCE) >= 32 && !self.stopped {
-            let at = self.pair(READ);
-            if self.control & BREAKPOINT != 0 && at == self.pair(BREAK) {
+            let at = self.place(READ);
+            if self.control & BREAKPOINT != 0 && at == self.place(BREAK) {
                 self.stopped = true;
                 return;
             }
             let mut block = [0; 32];
             ram.read(at, &mut block);
-            let next = if at == self.pair(END) {
-                self.pair(BASE)
+            let next = if at == self.place(END) {
+                self.place(BASE)
             } else {
                 at + 32
             };
@@ -342,7 +363,7 @@ mod tests {
         let (mut g, ram) = (Gx::default(), Ram::default());
         for (at, v) in [
             (BASE, 0x1000),
-            (END, 0x1020),
+            (END, 0x103c),
             (WRITTEN, 0x1000),
             (READ, 0x1000),
         ] {
