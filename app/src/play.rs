@@ -5,9 +5,10 @@
 use crate::game::{self, Options};
 use crate::pad::Input;
 use crate::present::Present;
+use crate::sound;
 use rc_gfx::{Renderer, Screens};
 use rc_hw::Pad;
-use rc_platform::{wgpu, Event, Frame, Gpu, Next, Stage, Window, WindowOptions};
+use rc_platform::{wgpu, Audio, Event, Frame, Gpu, Next, Stage, Window, WindowOptions};
 use rc_runtime::CLOCK;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -42,6 +43,7 @@ pub fn run(options: &Options, fullscreen: bool, scale: u32) -> Result<(), String
         shared: shared.clone(),
         input: Input::default(),
         present: None,
+        audio: None,
         game: None,
     };
     let shown = rc_platform::run(&window, &mut stage);
@@ -78,6 +80,8 @@ fn game(
             machine.devices().set_pads([Some(s.pad), None, None, None]);
         }
         machine.run(PART).map_err(|e| e.to_string())?;
+        let (samples, rate) = machine.devices().take_sound();
+        sound::put(&samples, rate);
         if machine.devices().fields() != fields {
             fields = machine.devices().fields();
             let picture = machine
@@ -107,10 +111,17 @@ struct Player {
     shared: Arc<Mutex<Shared>>,
     input: Input,
     present: Option<Present>,
+    /// The sound plays for as long as this is there.
+    audio: Option<Audio>,
 }
 
 impl Stage for Player {
-    fn enter(&mut self, _: &mut Window, gpu: &Gpu) {
+    fn enter(&mut self, window: &mut Window, gpu: &Gpu) {
+        // (Without a sound device the game runs all the same.)
+        self.audio = window
+            .play(sound::RATE, sound::take)
+            .map_err(|e| eprintln!("[sound] {e}"))
+            .ok();
         self.present = Some(Present::new(gpu));
         let screens = Screens::default();
         let (device, queue) = (gpu.device.clone(), gpu.queue.clone());

@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: MIT
 //! A run without a window, for trials: so many seconds of the console's time, as fast as it goes.
 
+use crate::sound::wav;
 use rc_gfx::{Renderer, Screens};
 use rc_hw::{button, Console, Pad};
 use rc_platform::wgpu;
 use rc_runtime::{Machine, CLOCK};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 /// A button that is held for a while: when, in cycles, and which.
@@ -120,8 +121,10 @@ pub fn run(
     seconds: f64,
     script: &[Press],
     mut camera: Option<Camera>,
+    sound: Option<&Path>,
 ) -> Result<(), String> {
     let began = Instant::now();
+    let (mut heard, mut rate) = (Vec::new(), 0);
     let mut left = (seconds * CLOCK as f64) as u64;
     while left > 0 {
         let part = left.min(CLOCK / 100);
@@ -132,9 +135,18 @@ pub fn run(
             return Err(format!("{fault}{}", registers(machine)));
         }
         left -= part;
+        // (Taken in any case, or it would be kept for nothing.)
+        let (samples, now) = machine.devices().take_sound();
+        if sound.is_some() {
+            heard.extend(samples);
+            rate = now;
+        }
         if let Some(c) = &mut camera {
             c.look(machine)?;
         }
+    }
+    if let Some(path) = sound {
+        std::fs::write(path, wav(&heard, rate)).map_err(|e| format!("{}: {e}", path.display()))?;
     }
     report(machine, began);
     Ok(())

@@ -6,6 +6,7 @@ mod headless;
 mod pad;
 mod play;
 mod present;
+mod sound;
 
 use game::{Options, LANGUAGES};
 use std::path::PathBuf;
@@ -19,6 +20,7 @@ usage: pkmnchannel [options] <disc image>
   --headless <seconds>         run without a window for so many seconds of the console's time
   --input <script>             the player in such a run, as '5:start 7.5:a': seconds and buttons
   --screenshot <list>          pictures of such a run, as '5:a.ppm 7.5:b.ppm'
+  --sound <file>               the sound of such a run as a WAV file
   --scale <n>                  draw n times as many pixels each way (window: 2, else 1)
   --interpret                  do not use translated code (slow, for trials)
   --log                        tell what the devices are asked for
@@ -34,6 +36,7 @@ struct Arguments {
     script: Vec<headless::Press>,
     shots: Vec<(u64, PathBuf)>,
     scale: Option<u32>,
+    sound: Option<PathBuf>,
 }
 
 fn arguments() -> Option<Arguments> {
@@ -51,6 +54,7 @@ fn arguments() -> Option<Arguments> {
         script: Vec::new(),
         shots: Vec::new(),
         scale: None,
+        sound: None,
     };
     let mut args = std::env::args_os().skip(1);
     let mut disc = None;
@@ -64,6 +68,7 @@ fn arguments() -> Option<Arguments> {
             Some("--headless") => a.headless = Some(args.next()?.to_str()?.parse().ok()?),
             Some("--input") => a.script = headless::script(args.next()?.to_str()?)?,
             Some("--screenshot") => a.shots = headless::shots(args.next()?.to_str()?)?,
+            Some("--sound") => a.sound = Some(args.next()?.into()),
             Some("--scale") => {
                 let n = args.next()?.to_str()?.parse().ok();
                 a.scale = Some(n.filter(|n| (1..=8).contains(n))?);
@@ -93,7 +98,7 @@ fn run(a: &Arguments) -> Result<(), Box<dyn std::error::Error>> {
         let (shots, scale) = (a.shots.clone(), a.scale.unwrap_or(1));
         Some(headless::Camera::new(&mut machine, shots, scale)?)
     };
-    let ended = headless::run(&mut machine, seconds, &a.script, camera);
+    let ended = headless::run(&mut machine, seconds, &a.script, camera, a.sound.as_deref());
     if let Some(path) = &a.dump {
         let mut memory = vec![0; rc_runtime::RAM_SIZE as usize];
         machine.ram().read(0, &mut memory);
