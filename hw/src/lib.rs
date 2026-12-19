@@ -11,6 +11,7 @@ mod di;
 mod dsp;
 mod exi;
 pub mod gx;
+mod mixer;
 mod pi;
 mod si;
 mod vi;
@@ -148,7 +149,7 @@ impl Console {
             0 => self.gx.write_commands(ram, reg, v),
             1 => self.gx.write_pixels(reg, v),
             2 => self.vi.write(reg, v, now),
-            5 => self.dsp.write(ram, &self.ai, &self.log, reg, v, now),
+            5 => self.dsp.write(ram, &self.ai, &mut self.log, reg, v, now),
             _ => {}
         }
     }

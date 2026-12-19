@@ -2,10 +2,11 @@
 //! The sound processor's side: its own memory and the copies to and from it, the copies of finished
 //! sound to the speakers, and the mailboxes to the DSP.
 //!
-//! The DSP's programs are not run. What is here of them is the loader every program goes through, and the
-//! first word it sends; what the game's sound library then asks for is in the log (docs/PLAN.md, M6).
+//! The DSP's programs are not run. What is here of them is the loader every program goes through, and how the
+//! sound library's answers; what that does is in `mixer.rs`.
 
 use crate::ai::Ai;
+use crate::mixer::Mixer;
 use crate::{Log, NEVER};
 use rc_runtime::{Ram, CLOCK};
 use std::collections::VecDeque;
@@ -41,6 +42,7 @@ pub struct Dsp {
     to_dsp: u16,
     from_dsp: VecDeque<u32>,
     program: Program,
+    mixer: Mixer,
     /// When the list is done that the program works on.
     worked: u64,
     /// When the copy that runs is done.
@@ -75,6 +77,7 @@ impl Default for Dsp {
             to_dsp: 0,
             from_dsp: VecDeque::new(),
             program: Program::Halted,
+            mixer: Mixer::default(),
             worked: NEVER,
             copied: NEVER,
             played: NEVER,
@@ -110,12 +113,12 @@ impl Dsp {
         }
     }
 
-    pub fn write(&mut self, ram: &Ram, ai: &Ai, log: &Log, reg: u32, v: u16, now: u64) {
+    pub fn write(&mut self, ram: &Ram, ai: &Ai, log: &mut Log, reg: u32, v: u16, now: u64) {
         match reg {
             0x00 => self.to_dsp = v,
             0x02 => {
                 let mail = u32::from(self.to_dsp) << 16 | u32::from(v);
-                self.mail(mail, log, now);
+                self.mail(ram, mail, log, now);
             }
             CONTROL => {
                 let flags = self.control & FLAGS & !v;
@@ -192,7 +195,7 @@ impl Dsp {
         self.control |= PLAYED;
     }
 
-    fn mail(&mut self, mail: u32, log: &Log, now: u64) {
+    fn mail(&mut self, ram: &Ram, mail: u32, log: &mut Log, now: u64) {
         match self.program {
             Program::Halted => log.say(|| format!("[dsp] mail to nobody: {mail:#010x}")),
             Program::Loader { command: 0, from } => {
@@ -221,9 +224,9 @@ impl Dsp {
             Program::Runs { list: 0 } => {
                 log.say(|| format!("[dsp] mail to the program: {mail:#010x}"));
             }
-            // The list itself is not done yet: there is no sound (docs/PLAN.md, M6).
             Program::Runs { .. } => {
                 self.program = Program::Runs { list: 0 };
+                self.mixer.run(ram, &self.memory, mail, log);
                 self.worked = now + WORK;
             }
         }
@@ -263,7 +266,7 @@ mod tests {
 
     #[test]
     fn copies_there_and_back() {
-        let (mut d, ram, ai, log) = (
+        let (mut d, ram, ai, mut log) = (
             Dsp::default(),
             Ram::default(),
             Ai::default(),
@@ -272,8 +275,8 @@ mod tests {
         ram.write(0x1000, &[7; 64]);
         let mut copy = |memory: u32, sound: u32, count: u32| {
             for (reg, v) in [(0x20, memory), (0x24, sound), (0x28, count)] {
-                d.write(&ram, &ai, &log, reg, (v >> 16) as u16, 0);
-                d.write(&ram, &ai, &log, reg + 2, v as u16, 0);
+                d.write(&ram, &ai, &mut log, reg, (v >> 16) as u16, 0);
+                d.write(&ram, &ai, &mut log, reg + 2, v as u16, 0);
             }
             assert!(d.read(CONTROL, 0) & COPYING != 0);
             d.advance(&ram, &ai, &log, d.due());
@@ -290,24 +293,24 @@ mod tests {
 
     #[test]
     fn a_program_is_loaded() {
-        let (mut d, ram, ai, log) = (
+        let (mut d, ram, ai, mut log) = (
             Dsp::default(),
             Ram::default(),
             Ai::default(),
             Log::default(),
         );
-        d.write(&ram, &ai, &log, CONTROL, MAIL << 1, 0);
+        d.write(&ram, &ai, &mut log, CONTROL, MAIL << 1, 0);
         assert_eq!((d.read(4, 0), d.read(6, 0)), (0x8071, 0xfeed));
         for mail in [0x80f3_a001u32, 0x1234, 0x80f3_d001, 0x10] {
-            d.write(&ram, &ai, &log, 0, (mail >> 16) as u16, 0);
-            d.write(&ram, &ai, &log, 2, mail as u16, 0);
+            d.write(&ram, &ai, &mut log, 0, (mail >> 16) as u16, 0);
+            d.write(&ram, &ai, &mut log, 2, mail as u16, 0);
         }
         assert!(d.interrupt());
         assert_eq!((d.read(4, 0), d.read(6, 0)), (0xdcd1, 0));
         assert_eq!(d.program, Program::Runs { list: 0 });
         for mail in [0xbabe_0030u32, 0x8000_1000] {
-            d.write(&ram, &ai, &log, 0, (mail >> 16) as u16, 0);
-            d.write(&ram, &ai, &log, 2, mail as u16, 0);
+            d.write(&ram, &ai, &mut log, 0, (mail >> 16) as u16, 0);
+            d.write(&ram, &ai, &mut log, 2, mail as u16, 0);
         }
         assert_eq!(d.read(4, 0), 0);
         d.advance(&ram, &ai, &log, d.due());
