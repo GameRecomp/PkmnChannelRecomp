@@ -3,7 +3,7 @@
 # layer and the program itself (app/). Our own code is Rust only (docs/PLAN.md).
 [workspace]
 resolver = "2"
-members = ["recomp/crates/*"]
+members = ["recomp/crates/*", "runtime/abi"]
 
 [workspace.package]
 version = "0.1.0"
@@ -15,6 +15,9 @@ publish = false
 [workspace.dependencies]
 rc-manifest = { path = "recomp/crates/rc-manifest" }
 rc-disc = { path = "recomp/crates/rc-disc" }
+rc-ppc = { path = "recomp/crates/rc-ppc" }
+rc-interp = { path = "recomp/crates/rc-interp" }
+rc-abi = { path = "runtime/abi" }
 flate2 = "1"
 serde = { version = "1", features = ["derive"] }
 sha2 = "0.10"
@@ -24,6 +27,11 @@ toml = "0.8"
 # (guest memory, executable memory, the window's surface), set their own lints.
 [workspace.lints.rust]
 unsafe_code = "forbid"
+
+# Fields of instructions are shifts and masks all over; registers are numbers.
+[workspace.lints.clippy]
+precedence = "allow"
+needless_range_loop = "allow"
 
 [profile.release]
 debug = "line-tables-only"

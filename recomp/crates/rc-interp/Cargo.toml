@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: MIT
+[package]
+name = "rc-interp"
+description = "Runs Gekko instructions one by one: the reference for the translated code"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+rc-abi.workspace = true
+rc-ppc.workspace = true
+
+[lints]
+workspace = true

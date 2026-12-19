@@ -145,6 +145,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "rc-abi"
+version = "0.1.0"
+
+[[package]]
 name = "rc-cli"
 version = "0.1.0"
 dependencies = [
@@ -161,12 +165,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "rc-interp"
+version = "0.1.0"
+dependencies = [
+ "rc-abi",
+ "rc-ppc",
+]
+
+[[package]]
 name = "rc-manifest"
 version = "0.1.0"
 dependencies = [
  "serde",
  "toml",
 ]
+
+[[package]]
+name = "rc-ppc"
+version = "0.1.0"
 
 [[package]]
 name = "serde"
