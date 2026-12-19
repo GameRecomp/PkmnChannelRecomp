@@ -1,0 +1,45 @@
+# The original game: supplied by each user, never committed.
+/orig/
+# Machine code made from the game. Derived from copyrighted code: never commit.
+/generated/
+# Build output
+/target/
+/build/
+/out/
+# Editors / OS
+# The shared VS Code setup is tracked; personal files are not.
+.vscode/*
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
+!.vscode/extensions.json
+.idea/
+*.swp
+.DS_Store
+.cache/
+# Game files that must never end up in the tree, wherever they are copied to
+*.iso
+*.gcm
+*.gcz
+*.rvz
+*.wia
+*.ciso
+*.wbfs
+*.dol
+*.rel
+*.elf
+*.bin
+*.h4m
+*.g4m
+*.samp
+*.sdir
+*.pool
+*.proj
+*.pkc
+*.bmg
+*.tpl
+*.tzm
+*.rgb
+*.bnr
+*.gci
+*.raw
