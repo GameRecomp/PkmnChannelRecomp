@@ -8,11 +8,17 @@ license.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[features]
+default = []
+# SDL3 built from its source into the program instead of the system's.
+bundled-sdl = ["rc-platform/bundled-sdl"]
+
 [dependencies]
 rc-disc.workspace = true
 rc-hw.workspace = true
 rc-lift.workspace = true
 rc-manifest.workspace = true
+rc-platform.workspace = true
 rc-runtime.workspace = true
 sha2.workspace = true
 

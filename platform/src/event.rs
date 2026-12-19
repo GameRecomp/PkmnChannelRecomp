@@ -1,0 +1,100 @@
+// SPDX-License-Identifier: MIT
+//! Input as the program sees it.
+
+/// A key by its place on the keyboard (SDL's scancode, which is the USB usage id): what matters is
+/// where it is, not what is printed on it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Key(pub u16);
+
+impl Key {
+    pub const A: Key = Key(4);
+    pub const C: Key = Key(6);
+    pub const D: Key = Key(7);
+    pub const F: Key = Key(9);
+    pub const G: Key = Key(10);
+    pub const H: Key = Key(11);
+    pub const I: Key = Key(12);
+    pub const J: Key = Key(13);
+    pub const K: Key = Key(14);
+    pub const L: Key = Key(15);
+    pub const Q: Key = Key(20);
+    pub const S: Key = Key(22);
+    pub const T: Key = Key(23);
+    pub const W: Key = Key(26);
+    pub const X: Key = Key(27);
+    pub const Z: Key = Key(29);
+    pub const ENTER: Key = Key(40);
+    pub const ESCAPE: Key = Key(41);
+    pub const F11: Key = Key(68);
+    pub const RIGHT: Key = Key(79);
+    pub const LEFT: Key = Key(80);
+    pub const DOWN: Key = Key(81);
+    pub const UP: Key = Key(82);
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Modifiers {
+    pub shift: bool,
+    pub ctrl: bool,
+    pub alt: bool,
+    /// Command on a Mac, the Windows key elsewhere.
+    pub gui: bool,
+}
+
+/// A gamepad's buttons by their place, not by what is printed on them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum GamepadButton {
+    South,
+    East,
+    West,
+    North,
+    Back,
+    Start,
+    LeftStick,
+    RightStick,
+    LeftShoulder,
+    RightShoulder,
+    Up,
+    Down,
+    Left,
+    Right,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum GamepadAxis {
+    LeftX,
+    LeftY,
+    RightX,
+    RightY,
+    LeftTrigger,
+    RightTrigger,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Event {
+    /// The surface's new size in pixels.
+    Resized {
+        width: u32,
+        height: u32,
+    },
+    Focus(bool),
+    Key {
+        key: Key,
+        down: bool,
+        repeat: bool,
+        modifiers: Modifiers,
+    },
+    GamepadButton {
+        pad: u32,
+        button: GamepadButton,
+        down: bool,
+    },
+    /// -1 to 1 (a trigger 0 to 1), y down.
+    GamepadAxis {
+        pad: u32,
+        axis: GamepadAxis,
+        value: f32,
+    },
+    GamepadAdded(u32),
+    GamepadRemoved(u32),
+}

@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: MIT
+[package]
+name = "rc-platform"
+description = "The host below everything else: one window, its input and sound (SDL3), and its surface (wgpu)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[features]
+default = []
+# Build SDL3 from its source into the program (needs CMake and a C compiler) instead of using the system's.
+bundled-sdl = ["sdl3/build-from-source-static"]
+
+[dependencies]
+pollster.workspace = true
+sdl3.workspace = true
+wgpu.workspace = true
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "warn"

@@ -1,0 +1,164 @@
+// SPDX-License-Identifier: MIT
+//! The window and the loop that shows the stage in it.
+
+use super::event;
+use super::Audio;
+use crate::{Event, Frame, Gpu, Key, Next, Stage, WindowOptions};
+use sdl3::event::Event as Sdl;
+use std::time::Duration;
+use wgpu::rwh::{DisplayHandle, HandleError, HasDisplayHandle, RawDisplayHandle};
+use wgpu::wgt::WgpuHasDisplayHandle;
+
+/// What a stage may change about the window it is shown in.
+pub struct Window {
+    inner: sdl3::video::Window,
+    sdl: sdl3::Sdl,
+}
+
+impl Window {
+    pub fn set_title(&mut self, title: &str) {
+        // Only a title with a zero byte is refused.
+        let _ = self.inner.set_title(title);
+    }
+
+    pub fn fullscreen(&self) -> bool {
+        self.inner.fullscreen_state() != sdl3::video::FullscreenType::Off
+    }
+
+    pub fn set_fullscreen(&mut self, on: bool) {
+        if let Err(e) = self.inner.set_fullscreen(on) {
+            eprintln!("[window] full screen: {e}");
+        }
+    }
+
+    /// Whether the system's pointer is shown over the window.
+    pub fn show_pointer(&self, on: bool) {
+        self.sdl.mouse().show_cursor(on);
+    }
+
+    /// Play what `source` gives, at `rate` pairs of samples a second, until the result is dropped.
+    pub fn play(&self, rate: u32, source: fn(&mut [f32])) -> Result<Audio, String> {
+        let audio = self.sdl.audio().map_err(|e| format!("SDL3's sound: {e}"))?;
+        Audio::new(&audio, rate, source)
+    }
+}
+
+/// The connection to the system's display: OpenGL draws on a window of Linux only with the one that
+/// made it.
+#[derive(Debug)]
+struct Display(RawDisplayHandle);
+
+// SAFETY: SDL keeps the connection until the program ends its video, after the device, and the libraries of X11
+// (SDL calls XInitThreads) and Wayland let threads share one.
+unsafe impl Send for Display {}
+// SAFETY: as above.
+unsafe impl Sync for Display {}
+
+impl HasDisplayHandle for Display {
+    fn display_handle(&self) -> Result<DisplayHandle<'_>, HandleError> {
+        // SAFETY: as above.
+        Ok(unsafe { DisplayHandle::borrow_raw(self.0) })
+    }
+}
+
+fn display(window: &Window) -> Option<Box<dyn WgpuHasDisplayHandle>> {
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
+    let display = window.inner.display_handle().ok()?.as_raw();
+    Some(Box::new(Display(display)))
+}
+
+/// The device for a window; WGPU_BACKEND chooses the way to it (vulkan, gl, metal, dx12).
+fn graphics(window: &Window) -> Result<Gpu, String> {
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+        backends: wgpu::Backends::from_env().unwrap_or(wgpu::Backends::all()),
+        display: display(window),
+        ..wgpu::InstanceDescriptor::new_without_display_handle()
+    });
+    // SAFETY: the window is there for as long as the program shows anything: `run` drops it after the device.
+    unsafe {
+        wgpu::SurfaceTargetUnsafe::from_display_and_window(&window.inner, &window.inner)
+            .map_err(|e| format!("the window's handle: {e}"))
+            .and_then(|t| Gpu::new(&instance, t, window.inner.size_in_pixels()))
+    }
+}
+
+/// Open the window and show `stage` until it ends or the player closes the window.
+pub fn run(options: &WindowOptions, stage: &mut dyn Stage) -> Result<(), String> {
+    let sdl = sdl3::init().map_err(|e| format!("SDL3: {e}"))?;
+    let video = sdl.video().map_err(|e| format!("SDL3's video: {e}"))?;
+    // Kept for as long as the window is there: without it no gamepad is reported.
+    let pads = sdl
+        .gamepad()
+        .map_err(|e| eprintln!("[input] no gamepads: {e}"))
+        .ok();
+    let mut opened = Vec::new();
+    let mut builder = video.window(&options.title, options.width, options.height);
+    builder.position_centered().resizable().high_pixel_density();
+    if options.fullscreen {
+        builder.fullscreen();
+    }
+    let inner = builder.build().map_err(|e| format!("the window: {e}"))?;
+    let mut window = Window {
+        inner,
+        sdl: sdl.clone(),
+    };
+    let mut gpu = graphics(&window)?;
+    let mut pump = sdl
+        .event_pump()
+        .map_err(|e| format!("SDL3's events: {e}"))?;
+    stage.enter(&mut window, &gpu);
+    let resized = |gpu: &Gpu| {
+        let (width, height) = gpu.size();
+        Event::Resized { width, height }
+    };
+    stage.event(&resized(&gpu));
+    loop {
+        for e in pump.poll_iter() {
+            if let (Sdl::GamepadAdded { which, .. }, Some(pads)) = (&e, &pads) {
+                opened.extend(pads.open(*which).ok());
+            }
+            if matches!(e, Sdl::Quit { .. }) {
+                return Ok(());
+            }
+            let Some(e) = event::translate(&e) else {
+                continue;
+            };
+            if let Event::Key {
+                key,
+                down: true,
+                repeat: false,
+                modifiers,
+            } = e
+            {
+                if key == Key::F11 || (key == Key::ENTER && modifiers.alt) {
+                    let on = !window.fullscreen();
+                    window.set_fullscreen(on);
+                    continue;
+                }
+            }
+            stage.event(&e);
+        }
+        let size = window.inner.size_in_pixels();
+        if size != gpu.size() {
+            gpu.resize(size);
+            stage.event(&resized(&gpu));
+        }
+        let Some(picture) = gpu.acquire()? else {
+            // Hidden: nothing paces the loop.
+            std::thread::sleep(Duration::from_millis(10));
+            continue;
+        };
+        let mut frame = Frame {
+            gpu: &gpu,
+            view: picture.texture.create_view(&Default::default()),
+            size: gpu.size(),
+        };
+        let next = stage.frame(&mut window, &mut frame);
+        gpu.queue.present(picture);
+        if next == Next::Quit {
+            return Ok(());
+        }
+    }
+}

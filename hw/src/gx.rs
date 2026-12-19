@@ -262,7 +262,7 @@ impl Gx {
             }
             0x61 => {
                 let v = word(1)?;
-                self.pixel_register((v >> 24) as usize, v & 0x00ff_ffff);
+                self.pixel_register(ram, (v >> 24) as usize, v & 0x00ff_ffff);
                 5
             }
             0x80..=0xbf => {
@@ -282,7 +282,7 @@ impl Gx {
         })
     }
 
-    fn pixel_register(&mut self, n: usize, v: u32) {
+    fn pixel_register(&mut self, ram: &Ram, n: usize, v: u32) {
         // (0xfe says which bits of the next one are meant.)
         let mask = std::mem::replace(&mut self.bp[0xfe], 0x00ff_ffff);
         self.bp[n] = if n == 0xfe {
@@ -297,9 +297,31 @@ impl Gx {
                 self.token = v as u16;
                 self.pixel[5] |= TOKEN;
             }
-            0x52 if v & 1 << 14 != 0 => self.counts.shown += 1,
+            0x52 if v & 1 << 14 != 0 => {
+                self.counts.shown += 1;
+                self.show(ram);
+            }
             0x52 => self.counts.copied += 1,
             _ => {}
+        }
+    }
+
+    /// The picture goes to where the screen shows it from. As nothing is drawn yet, all of it has the colour
+    /// that pictures are cleared with.
+    fn show(&mut self, ram: &Ram) {
+        let (red, green_blue) = (self.bp[0x4f] & 0xff, self.bp[0x50]);
+        let [r, g, b] = [red, green_blue >> 8 & 0xff, green_blue & 0xff].map(|c| c as f32);
+        // (BT.601, as the screen has it.)
+        let y = 16.0 + 0.257 * r + 0.504 * g + 0.098 * b;
+        let u = 128.0 - 0.148 * r - 0.291 * g + 0.439 * b;
+        let v = 128.0 + 0.439 * r - 0.368 * g - 0.071 * b;
+        let to = physical(self.bp[0x4b] << 5);
+        let stride = (self.bp[0x4d] & 0x3ff) << 5;
+        let size = self.bp[0x4a];
+        let (width, height) = ((size & 0x3ff) + 1, (size >> 10 & 0x3ff) + 1);
+        let line = [y as u8, u as u8, y as u8, v as u8].repeat(width as usize / 2);
+        for i in 0..height {
+            ram.write(to + i * stride, &line);
         }
     }
 

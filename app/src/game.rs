@@ -14,6 +14,7 @@ type Error = Box<dyn std::error::Error>;
 /// The languages in the order of the console's settings.
 pub const LANGUAGES: [&str; 5] = ["en", "de", "fr", "es", "it"];
 
+#[derive(Clone)]
 pub struct Options {
     pub disc: PathBuf,
     /// Where translated code is kept.

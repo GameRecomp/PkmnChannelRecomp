@@ -3,7 +3,7 @@
 # layer and the program itself (app/). Our own code is Rust only (docs/PLAN.md).
 [workspace]
 resolver = "2"
-members = ["recomp/crates/*", "runtime", "runtime/abi", "hw", "app"]
+members = ["recomp/crates/*", "runtime", "runtime/abi", "hw", "platform", "app"]
 
 [workspace.package]
 version = "0.1.0"
@@ -18,6 +18,7 @@ rc-disc = { path = "recomp/crates/rc-disc" }
 rc-ppc = { path = "recomp/crates/rc-ppc" }
 rc-discover = { path = "recomp/crates/rc-discover" }
 rc-interp = { path = "recomp/crates/rc-interp" }
+rc-platform = { path = "platform" }
 rc-hw = { path = "hw" }
 rc-runtime = { path = "runtime" }
 rc-abi = { path = "runtime/abi" }
@@ -26,6 +27,10 @@ cranelift-codegen = { version = "0.137", default-features = false, features = ["
 cranelift-frontend = { version = "0.137", default-features = false, features = ["std"] }
 flate2 = "1"
 memmap2 = "0.9"
+# The window, the input and the sound device. SDL itself is C: the one library here that is not Rust (docs/PLAN.md).
+sdl3 = { version = "0.23", default-features = false, features = ["raw-window-handle"] }
+wgpu = "30"
+pollster = "0.4"
 serde = { version = "1", features = ["derive"] }
 sha2 = "0.10"
 toml = "0.8"

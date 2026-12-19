@@ -3,6 +3,9 @@
 
 mod game;
 mod headless;
+mod pad;
+mod play;
+mod present;
 
 use game::{Options, LANGUAGES};
 use std::path::PathBuf;
@@ -12,6 +15,7 @@ const USAGE: &str = "\
 usage: pkmnchannel [options] <disc image>
 
   --language <en|de|fr|es|it>  the console's language (en)
+  --fullscreen                 (F11 and Alt+Enter switch it)
   --headless <seconds>         run without a window for so many seconds of the console's time
   --interpret                  do not use translated code (slow, for trials)
   --log                        tell what the devices are asked for
@@ -23,6 +27,7 @@ struct Arguments {
     options: Options,
     headless: Option<f64>,
     dump: Option<PathBuf>,
+    fullscreen: bool,
 }
 
 fn arguments() -> Option<Arguments> {
@@ -36,6 +41,7 @@ fn arguments() -> Option<Arguments> {
         },
         headless: None,
         dump: None,
+        fullscreen: false,
     };
     let mut args = std::env::args_os().skip(1);
     let mut disc = None;
@@ -48,6 +54,7 @@ fn arguments() -> Option<Arguments> {
             }
             Some("--headless") => a.headless = Some(args.next()?.to_str()?.parse().ok()?),
             Some("--interpret") => a.options.interpret = true,
+            Some("--fullscreen") => a.fullscreen = true,
             Some("--dump") => a.dump = Some(args.next()?.into()),
             Some("--log") => a.options.log = true,
             Some("--generated") => a.options.generated = args.next()?.into(),
@@ -61,8 +68,11 @@ fn arguments() -> Option<Arguments> {
 }
 
 fn run(a: &Arguments) -> Result<(), Box<dyn std::error::Error>> {
+    let Some(seconds) = a.headless else {
+        return Ok(play::run(&a.options, a.fullscreen)?);
+    };
     let mut machine = game::start(&a.options)?;
-    let ended = headless::run(&mut machine, a.headless.unwrap_or(1.0));
+    let ended = headless::run(&mut machine, seconds);
     if let Some(path) = &a.dump {
         let mut memory = vec![0; rc_runtime::RAM_SIZE as usize];
         machine.ram().read(0, &mut memory);
