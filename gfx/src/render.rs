@@ -18,14 +18,8 @@ use rc_runtime::Ram;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
-
-/// A picture for the screen.
-#[derive(Clone)]
-pub struct Screen {
-    pub texture: wgpu::Texture,
-}
 
 /// A picture's pixels.
 pub struct Pixels {
@@ -34,9 +28,19 @@ pub struct Pixels {
     pub rgba: Vec<u8>,
 }
 
-/// The screen's pictures by where the console has them in memory.
+/// What is on the screen, for who shows it. The painter puts a picture here when it is painted and its field has come,
+/// in this order: whoever asked by the address alone got the picture that was there before.
 #[derive(Clone, Default)]
-pub struct Screens(Arc<Mutex<HashMap<u32, Screen>>>, Arc<AtomicBool>);
+pub struct Screens(Arc<Mutex<Showing>>, Arc<AtomicBool>);
+
+#[derive(Default)]
+struct Showing {
+    /// What the console's screen shows, and whether it is another since somebody took it.
+    now: Option<wgpu::Texture>,
+    new: bool,
+    /// What was taken last: it must not be drawn over.
+    taken: Option<wgpu::Texture>,
+}
 
 impl Screens {
     /// Nobody looks for now: nothing needs to be drawn. (The game draws every picture anew.)
@@ -44,23 +48,37 @@ impl Screens {
         self.1.store(on, Ordering::Relaxed);
     }
 
-    pub(crate) fn ignored(&self) -> bool {
+    fn ignored(&self) -> bool {
         self.1.load(Ordering::Relaxed)
     }
 
-    /// The picture at this physical address.
-    pub fn get(&self, address: u32) -> Option<Screen> {
-        let all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        all.get(&address).cloned()
+    fn showing(&self) -> MutexGuard<'_, Showing> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    pub(crate) fn put(&self, address: u32, screen: Screen) {
-        let mut all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        // (A game has two or three.)
-        if all.len() > 8 {
-            all.clear();
-        }
-        all.insert(address, screen);
+    /// Whether there is a picture nobody has taken.
+    pub fn is_new(&self) -> bool {
+        self.showing().new
+    }
+
+    /// What is on the screen now. It stays as it is until the next one is taken.
+    pub fn take(&self) -> Option<wgpu::Texture> {
+        let mut s = self.showing();
+        s.new = false;
+        s.taken = s.now.clone();
+        s.taken.clone()
+    }
+
+    pub(crate) fn put(&self, picture: wgpu::Texture) {
+        let mut s = self.showing();
+        s.now = Some(picture);
+        s.new = true;
+    }
+
+    /// Whether a picture may be drawn over.
+    pub(crate) fn is_free(&self, picture: &wgpu::Texture) -> bool {
+        let s = self.showing();
+        s.now.as_ref() != Some(picture) && s.taken.as_ref() != Some(picture)
     }
 }
 
@@ -104,6 +122,10 @@ pub struct Renderer {
     copies: HashMap<u32, Copied>,
     /// Counted up whenever textures in memory may have changed.
     epoch: u64,
+    /// The addresses the screen's pictures were copied to since they were shown last.
+    fresh: Vec<u32>,
+    /// What the screen shows.
+    shown: u32,
     /// To the painter; none once this is dropped.
     orders: Option<Sender<Order>>,
     /// From it: batches that are painted, whose memory is used again.
@@ -160,6 +182,8 @@ impl Renderer {
             textures: HashMap::new(),
             copies: HashMap::new(),
             epoch: 0,
+            fresh: Vec::new(),
+            shown: 0,
             orders: Some(orders),
             done,
             ahead: 0,
@@ -562,6 +586,9 @@ impl Drawer for Renderer {
         };
         if shown {
             self.order(Order::Show { part, address });
+            if !self.fresh.contains(&address) {
+                self.fresh.push(address);
+            }
             self.epoch += 1;
             self.tidy();
         } else {
@@ -599,6 +626,17 @@ impl Drawer for Renderer {
 
     fn changed(&mut self) {
         self.epoch += 1;
+    }
+
+    fn field(&mut self, address: u32) {
+        let fresh = self.fresh.iter().position(|&a| a == address);
+        if let Some(i) = fresh {
+            self.fresh.remove(i);
+        }
+        if fresh.is_some() || address != self.shown {
+            self.shown = address;
+            self.order(Order::Field(address));
+        }
     }
 
     fn finish(&mut self) {

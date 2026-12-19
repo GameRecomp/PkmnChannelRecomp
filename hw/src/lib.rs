@@ -240,6 +240,9 @@ impl Devices for Console {
     fn advance(&mut self, ram: &Ram, now: u64) {
         if self.vi.advance(now) {
             self.si.poll();
+            if let (Some(p), Some(d)) = (self.vi.picture(), &mut self.gx.drawer) {
+                d.field(p.address);
+            }
         }
         self.si.advance(now);
         self.exi.advance(now);

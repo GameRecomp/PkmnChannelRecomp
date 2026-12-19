@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! The painter: it has the GPU for itself, on a thread of its own, and does what the renderer orders.
 
-use crate::render::{Screen, Screens};
+use crate::render::Screens;
 use crate::tev::Key;
 use crate::texture::Reading;
 use crate::transform::{Out, HEIGHT, WIDTH};
@@ -75,6 +75,8 @@ pub enum Order {
         part: Part,
         address: u32,
     },
+    /// The screen shows the picture at this address from now on.
+    Field(u32),
 }
 
 /// A buffer that is used again for each batch, and made anew when it is too small.
@@ -112,9 +114,6 @@ impl Kept {
     }
 }
 
-/// So many of the screen's pictures are kept to be drawn over: the window may still show one or two.
-const SHOWN: usize = 4;
-
 pub struct Painter {
     device: wgpu::Device,
     queue: wgpu::Queue,
@@ -136,8 +135,9 @@ pub struct Painter {
     uniform_group: Option<wgpu::BindGroup>,
     /// The sizes of the copies among the textures.
     copies: HashMap<u64, (u32, u32)>,
-    /// The screen's pictures, the oldest first.
-    shown: Vec<wgpu::Texture>,
+    /// The screen's pictures by their addresses, and those that are out of use.
+    shown: HashMap<u32, wgpu::Texture>,
+    spare: Vec<wgpu::Texture>,
     copier: Copier,
 }
 
@@ -219,7 +219,8 @@ impl Painter {
             uniforms: Kept::new(wgpu::BufferUsages::UNIFORM),
             uniform_group: None,
             copies: HashMap::new(),
-            shown: Vec::new(),
+            shown: HashMap::new(),
+            spare: Vec::new(),
             copier,
         };
         p.texture(0, (1, 1), &[vec![255; 4]]);
@@ -264,17 +265,26 @@ impl Painter {
             }
             Order::Show { part, address } => {
                 let size = extent(part.size.0, part.size.1);
-                let old = if self.shown.len() >= SHOWN {
-                    Some(self.shown.remove(0)).filter(|t| t.size() == size)
-                } else {
-                    None
+                self.spare.retain(|t| t.size() == size);
+                // (The one the window still shows stays as it is.)
+                let free = self.spare.iter().position(|t| self.screens.is_free(t));
+                let texture = match free {
+                    Some(i) => self.spare.remove(i),
+                    None => self.picture(part.size),
                 };
-                let texture = old.unwrap_or_else(|| self.picture(part.size));
                 let view = texture.create_view(&Default::default());
                 self.copier
                     .copy(&self.device, &self.queue, &self.target, &view, &part);
-                self.shown.push(texture.clone());
-                self.screens.put(address, Screen { texture });
+                // (A game has two or three places.)
+                if self.shown.len() > 8 {
+                    self.shown.clear();
+                }
+                self.spare.extend(self.shown.insert(address, texture));
+            }
+            Order::Field(address) => {
+                if let Some(t) = self.shown.get(&address) {
+                    self.screens.put(t.clone());
+                }
             }
         }
         None

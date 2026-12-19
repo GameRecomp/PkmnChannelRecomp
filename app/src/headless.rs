@@ -72,6 +72,31 @@ pub struct Camera {
     shots: Vec<(u64, PathBuf)>,
     /// Draw every picture, not only what is looked at: to measure.
     all: bool,
+    film: Option<Film>,
+}
+
+/// Every field from a time on, as files with numbers: to look for what flickers.
+#[derive(Clone)]
+pub struct Film {
+    from: u64,
+    left: u32,
+    folder: PathBuf,
+    /// The field that was written last, and how many were.
+    last: u64,
+    count: u32,
+}
+
+/// `12.5:60:folder`: from when, how many, where to.
+pub fn film(text: &str) -> Option<Film> {
+    let mut parts = text.splitn(3, ':');
+    let from = parts.next()?.parse::<f64>().ok().filter(|t| *t >= 0.0)?;
+    Some(Film {
+        from: (from * CLOCK as f64) as u64,
+        left: parts.next()?.parse().ok()?,
+        folder: parts.next()?.into(),
+        last: 0,
+        count: 0,
+    })
 }
 
 impl Camera {
@@ -79,6 +104,7 @@ impl Camera {
         machine: &mut Machine<Console>,
         shots: Vec<(u64, PathBuf)>,
         all: bool,
+        film: Option<Film>,
         scale: u32,
     ) -> Result<Camera, String> {
         let (device, queue) = rc_platform::offscreen()?;
@@ -91,6 +117,7 @@ impl Camera {
             screens,
             shots,
             all,
+            film,
         })
     }
 
@@ -98,22 +125,32 @@ impl Camera {
     fn look(&mut self, machine: &mut Machine<Console>) -> Result<(), String> {
         let now = machine.now();
         // Drawing takes longer than all the rest: only what is looked at, and a little before.
-        let soon = self.shots.iter().any(|s| s.0 < now + CLOCK / 4);
+        let filmed = self
+            .film
+            .as_ref()
+            .is_some_and(|f| f.left > 0 && f.from < now + CLOCK / 4);
+        let soon = filmed || self.shots.iter().any(|s| s.0 < now + CLOCK / 4);
         self.screens.ignore(!soon && !self.all);
+        let field = machine.devices().fields();
+        if let Some(f) = self
+            .film
+            .as_mut()
+            .filter(|f| f.left > 0 && f.from <= now && f.last != field)
+        {
+            (f.last, f.left, f.count) = (field, f.left - 1, f.count + 1);
+            let path = f.folder.join(format!("{:04}.ppm", f.count));
+            self.shots.push((0, path));
+        }
         while let Some(i) = self.shots.iter().position(|s| s.0 <= now) {
             let (_, path) = self.shots.remove(i);
             if let Some(d) = &mut machine.devices().gx.drawer {
                 d.finish();
             }
-            let shown = machine
-                .devices()
-                .picture()
-                .and_then(|p| self.screens.get(p.address));
-            let Some(shown) = shown else {
+            let Some(shown) = self.screens.take() else {
                 eprintln!("{}: nothing is on the screen", path.display());
                 continue;
             };
-            let p = Renderer::pixels(&self.device, &self.queue, &shown.texture)?;
+            let p = Renderer::pixels(&self.device, &self.queue, &shown)?;
             let mut file = format!("P6\n{} {}\n255\n", p.width, p.height).into_bytes();
             file.extend(
                 p.rgba
@@ -150,7 +187,8 @@ pub fn run(
     let (mut heard, mut rate) = (Vec::new(), 0);
     let mut left = (seconds * CLOCK as f64) as u64;
     while left > 0 {
-        let part = left.min(CLOCK / 100);
+        // (Four times in a field: none is missed.)
+        let part = left.min(CLOCK / 240);
         let pad = pad(script, machine.now());
         machine.devices().set_pads([Some(pad), None, None, None]);
         if let Err(fault) = machine.run(part) {

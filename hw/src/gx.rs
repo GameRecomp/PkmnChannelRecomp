@@ -92,6 +92,8 @@ pub trait Drawer {
     fn copy(&mut self, ram: &Ram, state: &State, control: u32);
     /// Textures in memory may be others now.
     fn changed(&mut self);
+    /// A field begins, and the screen shows the picture at this address.
+    fn field(&mut self, address: u32);
     /// Come back when everything is drawn.
     fn finish(&mut self);
 }

@@ -108,9 +108,10 @@ impl Bench {
 
     fn show(&mut self, s: &State) -> Pixels {
         self.renderer.copy(&self.ram, s, 1 << 14 | 1 << 11);
+        self.renderer.field(SHOWN);
         self.renderer.finish();
-        let shown = self.screens.get(SHOWN).expect("it was just copied there");
-        Renderer::pixels(&self.device, &self.queue, &shown.texture).unwrap()
+        let shown = self.screens.take().expect("it was just copied there");
+        Renderer::pixels(&self.device, &self.queue, &shown).unwrap()
     }
 }
 
@@ -243,4 +244,39 @@ fn a_copy_is_a_texture() {
     b.renderer.changed();
     b.quad(&mut s, &quad([-1.0, 1.0, 1.0, -1.0], -0.5, RED, true));
     assert_eq!(at(&b.show(&s), 1, 1), [255; 3]);
+}
+
+/// Two places take turns, as games do it, and nobody waits for the painter: what is seen is never older than what was seen
+/// before, and stays as it is while it is looked at.
+#[test]
+fn pictures_come_in_their_order() {
+    let Some(mut b) = Bench::new() else { return };
+    let mut s = plain();
+    let mut last = 0;
+    for n in 1..=60u32 {
+        // Each picture has its number as its colour.
+        b.quad(
+            &mut s,
+            &quad([-1.0, 1.0, 1.0, -1.0], -0.5, n << 26 | 0xff, false),
+        );
+        let place = SHOWN + (n & 1) * 0x10_0000;
+        s.bp[0x4b] = place >> 5;
+        b.renderer.copy(&b.ram, &s, 1 << 14 | 1 << 11);
+        b.renderer.field(place);
+        if n % 3 == 0 && b.screens.is_new() {
+            let seen = b.screens.take().unwrap();
+            let look =
+                |b: &Bench| at(&Renderer::pixels(&b.device, &b.queue, &seen).unwrap(), 5, 5)[0];
+            let first = look(&b);
+            assert!(first >= last, "{first} after {last}");
+            last = first;
+            assert_eq!(look(&b), first);
+        }
+    }
+    b.renderer.finish();
+    let seen = b.screens.take().unwrap();
+    assert_eq!(
+        at(&Renderer::pixels(&b.device, &b.queue, &seen).unwrap(), 5, 5)[0],
+        60 << 2
+    );
 }

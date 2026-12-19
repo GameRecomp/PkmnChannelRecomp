@@ -8,7 +8,7 @@ use crate::present::Present;
 use crate::sound;
 use rc_gfx::{Renderer, Screens};
 use rc_hw::Pad;
-use rc_platform::{wgpu, Audio, Event, Frame, Gpu, Next, Stage, Window, WindowOptions};
+use rc_platform::{Audio, Event, Frame, Gpu, Next, Stage, Window, WindowOptions};
 use rc_runtime::CLOCK;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -16,8 +16,6 @@ use std::time::{Duration, Instant};
 /// What the two threads share.
 #[derive(Default)]
 struct Shared {
-    /// The last picture the window has not taken yet.
-    picture: Option<wgpu::Texture>,
     pad: Pad,
     quit: bool,
     /// The game has ended, and why.
@@ -41,6 +39,7 @@ pub fn run(options: &Options, fullscreen: bool, scale: Option<u32>) -> Result<()
         options: options.clone(),
         scale,
         shared: shared.clone(),
+        screens: Screens::default(),
         input: Input::default(),
         present: None,
         audio: None,
@@ -59,17 +58,11 @@ pub fn run(options: &Options, fullscreen: bool, scale: Option<u32>) -> Result<()
 }
 
 /// The game's thread.
-fn game(
-    options: &Options,
-    shared: &Mutex<Shared>,
-    renderer: Renderer,
-    screens: &Screens,
-) -> Result<(), String> {
+fn game(options: &Options, shared: &Mutex<Shared>, renderer: Renderer) -> Result<(), String> {
     let mut machine = game::start(options).map_err(|e| e.to_string())?;
     machine.devices().gx.drawer = Some(Box::new(renderer));
     // A quarter of a field: so often the player is asked.
     const PART: u64 = CLOCK / 240;
-    let mut fields = 0;
     let mut began = Instant::now();
     let mut keep_at = CLOCK;
     let mut speed = options.speed.then(Speed::default);
@@ -85,16 +78,6 @@ fn game(
         machine.run(PART).map_err(|e| e.to_string())?;
         let (samples, rate) = machine.devices().take_sound();
         sound::put(&samples, rate);
-        if machine.devices().fields() != fields {
-            fields = machine.devices().fields();
-            let picture = machine
-                .devices()
-                .picture()
-                .and_then(|p| screens.get(p.address));
-            if let Some(p) = picture {
-                lock(shared).picture = Some(p.texture);
-            }
-        }
         // (Once a second, for a save is many pages.)
         if machine.now() >= keep_at {
             keep_at = machine.now() + CLOCK;
@@ -163,6 +146,7 @@ struct Player {
     scale: Option<u32>,
     game: Option<std::thread::JoinHandle<()>>,
     shared: Arc<Mutex<Shared>>,
+    screens: Screens,
     input: Input,
     present: Option<Present>,
     /// The sound plays for as long as this is there.
@@ -177,13 +161,12 @@ impl Stage for Player {
             .map_err(|e| eprintln!("[sound] {e}"))
             .ok();
         self.present = Some(Present::new(gpu));
-        let screens = Screens::default();
         let (device, queue) = (gpu.device.clone(), gpu.queue.clone());
         let scale = self.scale.unwrap_or(if gpu.slow { 1 } else { 2 });
-        let renderer = Renderer::new(device, queue, scale, screens.clone());
+        let renderer = Renderer::new(device, queue, scale, self.screens.clone());
         let (options, shared) = (self.options.clone(), self.shared.clone());
         self.game = Some(std::thread::spawn(move || {
-            let ended = game(&options, &shared, renderer, &screens).err();
+            let ended = game(&options, &shared, renderer).err();
             lock(&shared).ended = Some(ended.unwrap_or_default());
         }));
     }
@@ -196,19 +179,15 @@ impl Stage for Player {
         let mut s = lock(&self.shared);
         // (Here, as this is asked all the time.)
         s.pad = self.input.pad();
-        s.picture.is_some() || s.ended.is_some()
+        self.screens.is_new() || s.ended.is_some()
     }
 
     fn frame(&mut self, _: &mut Window, frame: &mut Frame<'_>) -> Next {
-        let picture = {
-            let mut s = lock(&self.shared);
-            if s.ended.is_some() {
-                return Next::Quit;
-            }
-            s.picture.take()
-        };
+        if lock(&self.shared).ended.is_some() {
+            return Next::Quit;
+        }
         let present = self.present.as_mut().expect("made in `enter`");
-        if let Some(p) = picture {
+        if let Some(p) = self.screens.take() {
             present.take(frame.gpu, &p);
         }
         present.draw(frame.gpu, &frame.view, frame.size);
