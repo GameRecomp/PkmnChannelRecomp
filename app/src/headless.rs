@@ -1,15 +1,60 @@
 // SPDX-License-Identifier: MIT
 //! A run without a window, for trials: so many seconds of the console's time, as fast as it goes.
 
-use rc_hw::Console;
+use rc_hw::{button, Console, Pad};
 use rc_runtime::{Machine, CLOCK};
 use std::time::Instant;
 
-pub fn run(machine: &mut Machine<Console>, seconds: f64) -> Result<(), String> {
+/// A button that is held for a while: when, in cycles, and which.
+pub struct Press {
+    at: u64,
+    buttons: u16,
+}
+
+/// How long a button is held.
+const HELD: u64 = CLOCK / 5;
+
+/// What the player does: `5:start 7.5:a`, each a time in seconds and a button.
+pub fn script(text: &str) -> Option<Vec<Press>> {
+    let press = |word: &str| {
+        let (at, name) = word.split_once(':')?;
+        let buttons = match name {
+            "a" => button::A,
+            "b" => button::B,
+            "x" => button::X,
+            "y" => button::Y,
+            "z" => button::Z,
+            "l" => button::L,
+            "r" => button::R,
+            "start" => button::START,
+            "up" => button::UP,
+            "down" => button::DOWN,
+            "left" => button::LEFT,
+            "right" => button::RIGHT,
+            _ => return None,
+        };
+        let at = at.parse::<f64>().ok().filter(|t| *t >= 0.0)?;
+        let at = (at * CLOCK as f64) as u64;
+        Some(Press { at, buttons })
+    };
+    text.split_whitespace().map(press).collect()
+}
+
+fn pad(script: &[Press], now: u64) -> Pad {
+    let held = script.iter().filter(|p| (p.at..p.at + HELD).contains(&now));
+    Pad {
+        buttons: held.fold(0, |b, p| b | p.buttons),
+        ..Pad::default()
+    }
+}
+
+pub fn run(machine: &mut Machine<Console>, seconds: f64, script: &[Press]) -> Result<(), String> {
     let began = Instant::now();
     let mut left = (seconds * CLOCK as f64) as u64;
     while left > 0 {
-        let part = left.min(CLOCK / 10);
+        let part = left.min(CLOCK / 100);
+        let pad = pad(script, machine.now());
+        machine.devices().set_pads([Some(pad), None, None, None]);
         if let Err(fault) = machine.run(part) {
             report(machine, began);
             return Err(format!("{fault}{}", registers(machine)));
@@ -65,4 +110,22 @@ fn registers(machine: &mut Machine<Console>) -> String {
         );
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_script_is_read() {
+        let s = script("1:a 1.1:start").unwrap();
+        assert_eq!(pad(&s, 0).buttons, 0);
+        assert_eq!(pad(&s, CLOCK + CLOCK / 20).buttons, button::A);
+        assert_eq!(
+            pad(&s, CLOCK + CLOCK / 8).buttons,
+            button::A | button::START
+        );
+        assert!(script("1:nothing").is_none());
+        assert!(script("-1:a").is_none());
+    }
 }

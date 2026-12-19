@@ -17,6 +17,7 @@ usage: pkmnchannel [options] <disc image>
   --language <en|de|fr|es|it>  the console's language (en)
   --fullscreen                 (F11 and Alt+Enter switch it)
   --headless <seconds>         run without a window for so many seconds of the console's time
+  --input <script>             the player in such a run, as '5:start 7.5:a': seconds and buttons
   --interpret                  do not use translated code (slow, for trials)
   --log                        tell what the devices are asked for
   --dump <file>                write the console's memory there when a run without a window ends
@@ -28,6 +29,7 @@ struct Arguments {
     headless: Option<f64>,
     dump: Option<PathBuf>,
     fullscreen: bool,
+    script: Vec<headless::Press>,
 }
 
 fn arguments() -> Option<Arguments> {
@@ -42,6 +44,7 @@ fn arguments() -> Option<Arguments> {
         headless: None,
         dump: None,
         fullscreen: false,
+        script: Vec::new(),
     };
     let mut args = std::env::args_os().skip(1);
     let mut disc = None;
@@ -53,6 +56,7 @@ fn arguments() -> Option<Arguments> {
                 a.options.language = n as u8;
             }
             Some("--headless") => a.headless = Some(args.next()?.to_str()?.parse().ok()?),
+            Some("--input") => a.script = headless::script(args.next()?.to_str()?)?,
             Some("--interpret") => a.options.interpret = true,
             Some("--fullscreen") => a.fullscreen = true,
             Some("--dump") => a.dump = Some(args.next()?.into()),
@@ -72,7 +76,7 @@ fn run(a: &Arguments) -> Result<(), Box<dyn std::error::Error>> {
         return Ok(play::run(&a.options, a.fullscreen)?);
     };
     let mut machine = game::start(&a.options)?;
-    let ended = headless::run(&mut machine, seconds);
+    let ended = headless::run(&mut machine, seconds, &a.script);
     if let Some(path) = &a.dump {
         let mut memory = vec![0; rc_runtime::RAM_SIZE as usize];
         machine.ram().read(0, &mut memory);

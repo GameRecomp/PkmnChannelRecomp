@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: MIT
+// Debugging with the C/C++ extension (gdb on Linux, the Visual Studio debugger on Windows). Each
+// configuration builds first. The disc's image is expected at orig/GPAP01.gcz (docs/DEVELOPMENT.md).
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "The game",
+      "type": "cppdbg",
+      "request": "launch",
+      "preLaunchTask": "build game",
+      "program": "${workspaceFolder}/target/debug/pkmnchannel",
+      "args": [
+        "${workspaceFolder}/orig/GPAP01.gcz"
+      ],
+      "cwd": "${workspaceFolder}",
+      "environment": [
+        {
+          "name": "RUST_BACKTRACE",
+          "value": "1"
+        }
+      ],
+      "MIMode": "gdb",
+      "miDebuggerPath": "${userHome}/.cargo/bin/rust-gdb",
+      "windows": {
+        "type": "cppvsdbg",
+        "program": "${workspaceFolder}/target/debug/pkmnchannel.exe",
+        "console": "integratedTerminal"
+      }
+    },
+    {
+      "name": "The game, 20 seconds without a window",
+      "type": "cppdbg",
+      "request": "launch",
+      "preLaunchTask": "build game",
+      "program": "${workspaceFolder}/target/debug/pkmnchannel",
+      "args": [
+        "--headless",
+        "20",
+        "--log",
+        "${workspaceFolder}/orig/GPAP01.gcz"
+      ],
+      "cwd": "${workspaceFolder}",
+      "environment": [
+        {
+          "name": "RUST_BACKTRACE",
+          "value": "1"
+        }
+      ],
+      "MIMode": "gdb",
+      "miDebuggerPath": "${userHome}/.cargo/bin/rust-gdb",
+      "windows": {
+        "type": "cppvsdbg",
+        "program": "${workspaceFolder}/target/debug/pkmnchannel.exe",
+        "console": "integratedTerminal"
+      }
+    },
+    {
+      "name": "recomp lift",
+      "type": "cppdbg",
+      "request": "launch",
+      "preLaunchTask": "build recomp",
+      "program": "${workspaceFolder}/target/debug/recomp",
+      "args": [
+        "lift",
+        "${workspaceFolder}/orig/GPAP01.gcz"
+      ],
+      "cwd": "${workspaceFolder}",
+      "environment": [
+        {
+          "name": "RUST_BACKTRACE",
+          "value": "1"
+        }
+      ],
+      "MIMode": "gdb",
+      "miDebuggerPath": "${userHome}/.cargo/bin/rust-gdb",
+      "windows": {
+        "type": "cppvsdbg",
+        "program": "${workspaceFolder}/target/debug/recomp.exe",
+        "console": "integratedTerminal"
+      }
+    }
+  ]
+}

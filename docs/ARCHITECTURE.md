@@ -63,3 +63,12 @@ The game contains its SDK, so what we replace is what the SDK talks to: the regi
 | Graphics: command processor, pixel engine | `gx.rs` |
 
 The DSP's programs are not translated but known by what they do, as the sound library expects.
+
+## The program (`app/`)
+
+The window is the main thread's, as SDL demands. The game runs on a thread of its own, no faster than the console: after each
+quarter of a field it takes what the player does and sleeps until that time has come. After each field it hands over the
+picture the video interface shows, as it is in the console's memory (Y U Y V); `present.wgsl` makes colours of it and puts
+it on the window, 4 to 3.
+
+`headless.rs` is the same without a window and without waiting; the player is a script.

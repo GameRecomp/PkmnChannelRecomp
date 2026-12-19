@@ -1,6 +1,7 @@
 # Development
 
-Needed: Rust (stable). From M4 on also SDL3 (`libsdl3-dev`, or built in: `--features bundled-sdl`, with CMake and a C compiler).
+Needed: Rust (stable) and SDL3 (`libsdl3-dev`; or `--features pkmnchannel/bundled-sdl`, which builds it in and needs CMake and a C
+compiler).
 
 ```sh
 git config core.hooksPath tools/hooks             # once
@@ -18,10 +19,22 @@ optimised in them too.
 |---|---|
 | `--language en\|de\|fr\|es\|it` | the console's language |
 | `--headless <seconds>` | no window: so many seconds of the console's time, as fast as it goes, then what was counted |
+| `--input '5:start 7.5:a'` | what the player does in such a run: seconds and buttons, each held for 0.2 s |
+| `--fullscreen` | F11 and Alt+Enter switch it |
 | `--log` | what the devices are asked for |
 | `--interpret` | nothing translated: slow, to tell the lifter's mistakes from others |
 | `--dump <file>` | the console's memory at the end of such a run |
 | `--generated <folder>` | where translated code is kept |
+
+In the window, with a gamepad by its buttons' places (A is the lowest), or the keyboard:
+
+| Controller | Keys |
+|---|---|
+| stick, C stick, cross | arrows; I J K L; T F G H |
+| A, B, X, Y, Z | X, Z, S, A, D |
+| L, R, start | Q, W, Enter |
+
+`WGPU_BACKEND` (`vulkan`, `gl`, `dx12`, `metal`) chooses how wgpu draws.
 
 Translated code is made again by itself when the lifter's sources change.
 

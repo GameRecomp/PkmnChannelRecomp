@@ -1,8 +1,9 @@
 # Plan
 
-**Where it stands (2026-12-19):** M1 to M3 are done. The game's own code, all of it translated, starts, loads its models and
-sounds, streams its videos from the disc and draws some 5,000 times a second, for minutes and without a fault. None of the
-drawing is done yet, and there is no sound. Next: the window (M4), then the graphics (M5), the largest part.
+**Where it stands (2026-12-19):** M0 to M4 are done. The game's own code, all of it translated, starts, loads its models and
+sounds, streams its videos from the disc and draws some 5,000 times a second, for minutes and without a fault; in a dev build
+about eight times as fast as the console. The window shows the console's picture, and the controller reaches the game. **The
+picture is black**: the drawing itself is not done yet, and there is no sound. Next: the graphics (M5), the largest part.
 
 ## Goals
 
@@ -19,12 +20,19 @@ drawing is done yet, and there is no sound. Next: the window (M4), then the grap
 
 ## Milestones
 
-- [ ] **M0 Repository**: rules, audit, hooks, plan, CI
+- [x] **M0 Repository**: rules, audit, hooks, plan, CI
 - [x] **M1 The disc**: read images, list and extract files, the DOL
 - [x] **M2 Code**: decoder, discovery, interpreter, lifter, the two compared
 - [x] **M3 Start**: runtime and the devices the SDK asks for until the game's main loop runs, without a window
-- [ ] **M4 Window**: SDL3 and wgpu, input to the controller, the picture in the external frame buffer
-- [ ] **M5 Graphics**: the command stream decoded; vertices, transformation, textures, the TEV as WGSL, copies
+- [x] **M4 Window**: SDL3 and wgpu, input to the controller, the picture in the external frame buffer
+- [ ] **M5 Graphics**: wgpu draws what the commands say
+  - [x] the command stream divided into commands, the vertices' sizes, tokens and "all is drawn"
+  - [ ] vertices read out of the stream and the arrays, transformed, drawn in one colour into a picture of 640 by 528
+  - [ ] depth, blending, culling, scissors, the viewport
+  - [ ] textures: the formats the game uses, palettes, mipmaps
+  - [ ] the TEV and the transform unit's lights and texture coordinates as WGSL, a pipeline for each setting
+  - [ ] copies to textures; the picture shown straight from the GPU, not through the console's memory
+  - [ ] scripted pictures (`--screenshot`) to compare
 - [ ] **M6 Sound**: what the sound library asks of the DSP, the videos' sound
 - [ ] **M7 Saving**: memory cards as files, clock and settings
 - [ ] **M8 Played through**: by hand, in every language; speed

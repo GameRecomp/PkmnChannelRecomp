@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: MIT
+// cargo, by its path as in launch.json. Ctrl+Shift+B builds the program.
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "build game",
+      "type": "process",
+      "command": "${userHome}/.cargo/bin/cargo",
+      "args": [
+        "build",
+        "-p",
+        "pkmnchannel"
+      ],
+      "problemMatcher": [
+        "$rustc"
+      ],
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      }
+    },
+    {
+      "label": "build recomp",
+      "type": "process",
+      "command": "${userHome}/.cargo/bin/cargo",
+      "args": [
+        "build",
+        "-p",
+        "rc-cli"
+      ],
+      "problemMatcher": [
+        "$rustc"
+      ]
+    },
+    {
+      "label": "run game (release)",
+      "type": "process",
+      "command": "${userHome}/.cargo/bin/cargo",
+      "args": [
+        "run",
+        "--release",
+        "-p",
+        "pkmnchannel",
+        "--",
+        "orig/GPAP01.gcz"
+      ],
+      "problemMatcher": [
+        "$rustc"
+      ]
+    },
+    {
+      "label": "clippy",
+      "type": "process",
+      "command": "${userHome}/.cargo/bin/cargo",
+      "args": [
+        "clippy",
+        "--workspace",
+        "--all-targets",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "problemMatcher": [
+        "$rustc"
+      ]
+    },
+    {
+      "label": "test",
+      "type": "process",
+      "command": "${userHome}/.cargo/bin/cargo",
+      "args": [
+        "test",
+        "--workspace"
+      ],
+      "problemMatcher": [
+        "$rustc"
+      ],
+      "group": {
+        "kind": "test",
+        "isDefault": true
+      }
+    }
+  ]
+}

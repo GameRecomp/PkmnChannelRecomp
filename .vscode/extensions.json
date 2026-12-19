@@ -1,0 +1,7 @@
+// SPDX-License-Identifier: MIT
+{
+  "recommendations": [
+    "ms-vscode.cpptools",
+    "rust-lang.rust-analyzer"
+  ]
+}
