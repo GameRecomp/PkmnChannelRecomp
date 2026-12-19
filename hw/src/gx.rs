@@ -48,8 +48,11 @@ pub struct State {
 
 impl Default for State {
     fn default() -> Self {
+        let mut bp = [0; 256];
+        // All bits of the next register are meant.
+        bp[0xfe] = 0x00ff_ffff;
         State {
-            bp: [0; 256],
+            bp,
             colours: [[0; 4]; 4],
             constants: [[0; 4]; 4],
             cp: [0; 256],
