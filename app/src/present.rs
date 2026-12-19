@@ -1,20 +1,14 @@
 // SPDX-License-Identifier: MIT
 //! Puts the console's picture on the window, as large as it fits, 4 to 3 as on a television.
 
-use rc_hw::Picture;
 use rc_platform::{wgpu, Gpu};
 
 pub struct Present {
     pipeline: wgpu::RenderPipeline,
     place: wgpu::Buffer,
-    shown: Option<Shown>,
-}
-
-/// A picture on the GPU.
-struct Shown {
-    size: (u32, u32),
-    texture: wgpu::Texture,
-    group: wgpu::BindGroup,
+    sampler: wgpu::Sampler,
+    /// The picture that is shown.
+    group: Option<wgpu::BindGroup>,
 }
 
 const ASPECT: f32 = 4.0 / 3.0;
@@ -66,68 +60,32 @@ impl Present {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let sampler = gpu.device.create_sampler(&wgpu::SamplerDescriptor {
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
         Present {
             pipeline,
             place,
-            shown: None,
+            sampler,
+            group: None,
         }
     }
 
     /// Show this picture from now on.
-    pub fn take(&mut self, gpu: &Gpu, about: Picture, bytes: &[u8]) {
-        let size = (about.width, about.height);
-        let extent = wgpu::Extent3d {
-            width: about.width / 2,
-            height: about.height,
-            depth_or_array_layers: 1,
-        };
-        if self.shown.as_ref().is_none_or(|s| s.size != size) {
-            self.shown = Some(self.texture(gpu, size, extent));
-        }
-        let shown = self.shown.as_ref().expect("just made");
-        gpu.queue.write_texture(
-            shown.texture.as_image_copy(),
-            bytes,
-            wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(about.stride),
-                rows_per_image: None,
-            },
-            extent,
-        );
-    }
-
-    fn texture(&self, gpu: &Gpu, size: (u32, u32), extent: wgpu::Extent3d) -> Shown {
-        let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("picture"),
-            size: extent,
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8Unorm,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-        });
-        let view = texture.create_view(&Default::default());
-        let group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+    pub fn take(&mut self, gpu: &Gpu, picture: &wgpu::Texture) {
+        let view = picture.create_view(&Default::default());
+        let entry = |binding, resource| wgpu::BindGroupEntry { binding, resource };
+        self.group = Some(gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: None,
             layout: &self.pipeline.get_bind_group_layout(0),
             entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: self.place.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(&view),
-                },
+                entry(0, self.place.as_entire_binding()),
+                entry(1, wgpu::BindingResource::TextureView(&view)),
+                entry(2, wgpu::BindingResource::Sampler(&self.sampler)),
             ],
-        });
-        Shown {
-            size,
-            texture,
-            group,
-        }
+        }));
     }
 
     pub fn draw(&self, gpu: &Gpu, view: &wgpu::TextureView, window: (u32, u32)) {
@@ -146,13 +104,13 @@ impl Present {
                 })],
                 ..Default::default()
             });
-            if let Some(shown) = &self.shown {
+            if let Some(group) = &self.group {
                 let [w, h] = part(window);
-                let place = [w, h, shown.size.0 as f32, shown.size.1 as f32];
+                let place = [w, h, 0.0, 0.0];
                 let bytes: Vec<u8> = place.iter().flat_map(|v| v.to_le_bytes()).collect();
                 gpu.queue.write_buffer(&self.place, 0, &bytes);
                 pass.set_pipeline(&self.pipeline);
-                pass.set_bind_group(0, &shown.group, &[]);
+                pass.set_bind_group(0, group, &[]);
                 pass.draw(0..4, 0..1);
             }
         }

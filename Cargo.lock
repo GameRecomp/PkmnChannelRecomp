@@ -855,6 +855,7 @@ name = "pkmnchannel"
 version = "0.1.0"
 dependencies = [
  "rc-disc",
+ "rc-gfx",
  "rc-hw",
  "rc-lift",
  "rc-manifest",
@@ -967,6 +968,16 @@ version = "0.1.0"
 dependencies = [
  "rc-disc",
  "rc-ppc",
+]
+
+[[package]]
+name = "rc-gfx"
+version = "0.1.0"
+dependencies = [
+ "pollster",
+ "rc-hw",
+ "rc-runtime",
+ "wgpu",
 ]
 
 [[package]]

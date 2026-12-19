@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! The graphics chip's command processor: it takes the commands out of memory and divides them into
-//! what they are. Nothing is drawn yet (docs/PLAN.md, M5); registers are kept, draws are counted, and what
+//! what they are. Registers are kept in [`State`]; what is to be drawn goes to a [`Drawer`], if there is one. What
 //! the game waits for (tokens, "all is drawn") is answered as soon as it is read.
 
 use rc_runtime::{physical, Ram};
@@ -30,13 +30,57 @@ pub struct Counts {
     pub copied: u32,
 }
 
-pub struct Gx {
-    /// The pixel engine's registers.
+/// The registers everything is drawn by.
+pub struct State {
+    /// The rasteriser's, the TEV's and the pixel engine's.
     pub bp: [u32; 256],
+    /// The TEV's colours (the last one's result, then three to keep things in) and constants: red, green,
+    /// blue, alpha.
+    pub colours: [[i32; 4]; 4],
+    pub constants: [[i32; 4]; 4],
     /// The command processor's own: matrix indices, vertex formats, arrays.
     pub cp: [u32; 256],
     /// The transform unit's memory and registers.
     pub xf: Vec<u32>,
+    /// The upper half of the texture memory, where the palettes are.
+    pub palettes: Vec<u8>,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        State {
+            bp: [0; 256],
+            colours: [[0; 4]; 4],
+            constants: [[0; 4]; 4],
+            cp: [0; 256],
+            xf: vec![0; 0x1058],
+            palettes: vec![0; 512 << 10],
+        }
+    }
+}
+
+/// Vertices as they are in the commands.
+pub struct Draw<'a> {
+    /// Quads, triangles, a strip, a fan, lines, a strip of them, points: 0x80, 0x90, 0x98, 0xa0, 0xa8, 0xb0, 0xb8.
+    pub primitive: u8,
+    /// Which of the eight vertex formats.
+    pub format: usize,
+    pub count: usize,
+    pub bytes: &'a [u8],
+}
+
+/// Who makes pictures of it.
+pub trait Drawer {
+    fn draw(&mut self, ram: &Ram, state: &State, what: Draw<'_>);
+    /// What is drawn goes to a texture or to the screen's picture, as the command's value says.
+    fn copy(&mut self, ram: &Ram, state: &State, control: u32);
+    /// Textures in memory may be others now.
+    fn changed(&mut self);
+}
+
+pub struct Gx {
+    pub state: State,
+    pub drawer: Option<Box<dyn Drawer>>,
     pub counts: Counts,
     control: u16,
     stopped: bool,
@@ -51,9 +95,8 @@ pub struct Gx {
 impl Default for Gx {
     fn default() -> Self {
         Gx {
-            bp: [0; 256],
-            cp: [0; 256],
-            xf: vec![0; 0x1058],
+            state: State::default(),
+            drawer: None,
             counts: Counts::default(),
             control: 0,
             stopped: false,
@@ -220,7 +263,7 @@ impl Gx {
             0x00 | 0x48 => 1,
             0x08 => {
                 let v = word(2)?;
-                self.cp[usize::from(b[1])] = v;
+                self.state.cp[usize::from(b[1])] = v;
                 6
             }
             0x10 => {
@@ -230,7 +273,7 @@ impl Gx {
                 }
                 for i in 0..count {
                     let v = word(5 + 4 * i)?;
-                    if let Some(x) = self.xf.get_mut(to + i) {
+                    if let Some(x) = self.state.xf.get_mut(to + i) {
                         *x = v;
                     }
                 }
@@ -241,9 +284,9 @@ impl Gx {
                 let v = word(1)?;
                 let array = 12 + usize::from(b[0] >> 3 & 3);
                 let (index, count, to) = (v >> 16, (v >> 12 & 15) + 1, v & 0xfff);
-                let from = self.cp[0xa0 + array] + index * self.cp[0xb0 + array];
+                let from = self.state.cp[0xa0 + array] + index * self.state.cp[0xb0 + array];
                 for i in 0..count {
-                    if let Some(x) = self.xf.get_mut((to + i) as usize) {
+                    if let Some(x) = self.state.xf.get_mut((to + i) as usize) {
                         *x = ram.word(physical(from + 4 * i));
                     }
                 }
@@ -267,12 +310,22 @@ impl Gx {
             }
             0x80..=0xbf => {
                 let count = half(1)?;
-                let size = 3 + (count * self.vertex_size(usize::from(b[0] & 7))) as usize;
+                let size =
+                    3 + (count * vertex_size(&self.state.cp, usize::from(b[0] & 7))) as usize;
                 if b.len() < size {
                     return None;
                 }
                 self.counts.draws += 1;
                 self.counts.vertices += count;
+                if let Some(d) = self.drawer.as_mut().filter(|_| count > 0) {
+                    let what = Draw {
+                        primitive: b[0] & 0xf8,
+                        format: usize::from(b[0] & 7),
+                        count: count as usize,
+                        bytes: &b[3..size],
+                    };
+                    d.draw(ram, &self.state, what);
+                }
                 size
             }
             n => {
@@ -284,13 +337,39 @@ impl Gx {
 
     fn pixel_register(&mut self, ram: &Ram, n: usize, v: u32) {
         // (0xfe says which bits of the next one are meant.)
-        let mask = std::mem::replace(&mut self.bp[0xfe], 0x00ff_ffff);
-        self.bp[n] = if n == 0xfe {
+        let mask = std::mem::replace(&mut self.state.bp[0xfe], 0x00ff_ffff);
+        self.state.bp[n] = if n == 0xfe {
             v
         } else {
-            self.bp[n] & !mask | v & mask
+            self.state.bp[n] & !mask | v & mask
         };
+        let v = self.state.bp[n];
         match n {
+            // (The colours and the constants have the same numbers: a bit tells them apart.)
+            0xe0..=0xe7 => {
+                let i = (n - 0xe0) / 2;
+                let to = if v >> 23 != 0 {
+                    &mut self.state.constants[i]
+                } else {
+                    &mut self.state.colours[i]
+                };
+                let signed = |v: u32| (v << 21) as i32 >> 21;
+                let places = if n & 1 == 0 { [0, 3] } else { [2, 1] };
+                to[places[0]] = signed(v);
+                to[places[1]] = signed(v >> 12);
+            }
+            0x65 => {
+                let from = physical(self.state.bp[0x64] << 5);
+                let to = (v as usize & 0x3ff) << 9;
+                let size = ((v >> 10 & 0x7ff) as usize) << 5;
+                let end = (to + size).min(self.state.palettes.len());
+                ram.read(from, &mut self.state.palettes[to..end]);
+            }
+            0x66 => {
+                if let Some(d) = &mut self.drawer {
+                    d.changed();
+                }
+            }
             0x45 if v & 2 != 0 => self.pixel[5] |= FINISH,
             0x47 => self.token = v as u16,
             0x48 => {
@@ -299,72 +378,79 @@ impl Gx {
             }
             0x52 if v & 1 << 14 != 0 => {
                 self.counts.shown += 1;
-                self.show(ram);
+                match &mut self.drawer {
+                    Some(d) => d.copy(ram, &self.state, v),
+                    None => self.show(ram),
+                }
             }
-            0x52 => self.counts.copied += 1,
+            0x52 => {
+                self.counts.copied += 1;
+                if let Some(d) = &mut self.drawer {
+                    d.copy(ram, &self.state, v);
+                }
+            }
             _ => {}
         }
     }
 
-    /// The picture goes to where the screen shows it from. As nothing is drawn yet, all of it has the colour
-    /// that pictures are cleared with.
+    /// Without a drawer: all of the screen's picture has the colour that pictures are cleared with.
     fn show(&mut self, ram: &Ram) {
-        let (red, green_blue) = (self.bp[0x4f] & 0xff, self.bp[0x50]);
+        let (red, green_blue) = (self.state.bp[0x4f] & 0xff, self.state.bp[0x50]);
         let [r, g, b] = [red, green_blue >> 8 & 0xff, green_blue & 0xff].map(|c| c as f32);
         // (BT.601, as the screen has it.)
         let y = 16.0 + 0.257 * r + 0.504 * g + 0.098 * b;
         let u = 128.0 - 0.148 * r - 0.291 * g + 0.439 * b;
         let v = 128.0 + 0.439 * r - 0.368 * g - 0.071 * b;
-        let to = physical(self.bp[0x4b] << 5);
-        let stride = (self.bp[0x4d] & 0x3ff) << 5;
-        let size = self.bp[0x4a];
+        let to = physical(self.state.bp[0x4b] << 5);
+        let stride = (self.state.bp[0x4d] & 0x3ff) << 5;
+        let size = self.state.bp[0x4a];
         let (width, height) = ((size & 0x3ff) + 1, (size >> 10 & 0x3ff) + 1);
         let line = [y as u8, u as u8, y as u8, v as u8].repeat(width as usize / 2);
         for i in 0..height {
             ram.write(to + i * stride, &line);
         }
     }
+}
 
-    /// How many bytes a vertex of format `n` has in the commands.
-    fn vertex_size(&self, n: usize) -> u32 {
-        let (low, high) = (self.cp[0x50], self.cp[0x60]);
-        let [a, b, c] = [self.cp[0x70 + n], self.cp[0x80 + n], self.cp[0x90 + n]];
-        // How an attribute is there: not at all, itself, or the number (one byte or two) of one in an array.
-        let part = |how: u32, size: u32| match how & 3 {
-            0 => 0,
-            1 => size,
-            n => n - 1,
-        };
-        let number = |kind: u32| [1, 1, 2, 2, 4, 4, 4, 4][(kind & 7) as usize];
-        // A byte for each matrix' number.
-        let mut size = (low & 0x1ff).count_ones();
-        size += part(low >> 9, (2 + (a & 1)) * number(a >> 1));
-        let normal = low >> 11 & 3;
-        let one = 3 * number(a >> 10);
-        size += match (a >> 9 & 1, a >> 31) {
-            (0, _) => part(normal, one),
-            // Three of them, in an array with one number or with three.
-            (_, 1) if normal > 1 => 3 * part(normal, one),
-            _ => part(normal, 3 * one),
-        };
-        let colour = |kind: u32| [2, 3, 4, 2, 3, 4, 4, 4][(kind & 7) as usize];
-        size += part(low >> 13, colour(a >> 14));
-        size += part(low >> 15, colour(a >> 18));
-        let texture = [
-            (a >> 21 & 1, a >> 22),
-            (b & 1, b >> 1),
-            (b >> 9 & 1, b >> 10),
-            (b >> 18 & 1, b >> 19),
-            (b >> 27 & 1, b >> 28),
-            (c >> 5 & 1, c >> 6),
-            (c >> 14 & 1, c >> 15),
-            (c >> 23 & 1, c >> 24),
-        ];
-        for (i, (two, kind)) in texture.into_iter().enumerate() {
-            size += part(high >> (2 * i), (1 + two) * number(kind));
-        }
-        size
+/// How many bytes a vertex of format `n` has in the commands.
+pub fn vertex_size(cp: &[u32; 256], n: usize) -> u32 {
+    let (low, high) = (cp[0x50], cp[0x60]);
+    let [a, b, c] = [cp[0x70 + n], cp[0x80 + n], cp[0x90 + n]];
+    // How an attribute is there: not at all, itself, or the number (one byte or two) of one in an array.
+    let part = |how: u32, size: u32| match how & 3 {
+        0 => 0,
+        1 => size,
+        n => n - 1,
+    };
+    let number = |kind: u32| [1, 1, 2, 2, 4, 4, 4, 4][(kind & 7) as usize];
+    // A byte for each matrix' number.
+    let mut size = (low & 0x1ff).count_ones();
+    size += part(low >> 9, (2 + (a & 1)) * number(a >> 1));
+    let normal = low >> 11 & 3;
+    let one = 3 * number(a >> 10);
+    size += match (a >> 9 & 1, a >> 31) {
+        (0, _) => part(normal, one),
+        // Three of them, in an array with one number or with three.
+        (_, 1) if normal > 1 => 3 * part(normal, one),
+        _ => part(normal, 3 * one),
+    };
+    let colour = |kind: u32| [2, 3, 4, 2, 3, 4, 4, 4][(kind & 7) as usize];
+    size += part(low >> 13, colour(a >> 14));
+    size += part(low >> 15, colour(a >> 18));
+    let texture = [
+        (a >> 21 & 1, a >> 22),
+        (b & 1, b >> 1),
+        (b >> 9 & 1, b >> 10),
+        (b >> 18 & 1, b >> 19),
+        (b >> 27 & 1, b >> 28),
+        (c >> 5 & 1, c >> 6),
+        (c >> 14 & 1, c >> 15),
+        (c >> 23 & 1, c >> 24),
+    ];
+    for (i, (two, kind)) in texture.into_iter().enumerate() {
+        size += part(high >> (2 * i), (1 + two) * number(kind));
     }
+    size
 }
 
 #[cfg(test)]
@@ -429,7 +515,7 @@ mod tests {
             ],
         );
         send(&mut g, &ram, vec![0x40, 0x80, 0, 0x20, 0, 0, 0, 0, 32]);
-        assert_eq!((g.bp[0x10], g.bp[0x11]), (0xa0, 0xcd));
+        assert_eq!((g.state.bp[0x10], g.state.bp[0x11]), (0xa0, 0xcd));
     }
 
     #[test]

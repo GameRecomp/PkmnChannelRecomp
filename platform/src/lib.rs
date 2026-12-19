@@ -9,7 +9,7 @@ mod gpu;
 mod sdl;
 
 pub use event::{Event, GamepadAxis, GamepadButton, Key, Modifiers};
-pub use gpu::{Frame, Gpu};
+pub use gpu::{offscreen, Frame, Gpu};
 pub use sdl::{run, Audio, Window};
 /// wgpu as this crate uses it, so that the stages draw with the same version.
 pub use wgpu;

@@ -1,0 +1,234 @@
+// SPDX-License-Identifier: MIT
+//! Draws with the GPU and looks at the pixels. Where there is no GPU (nor a program that does as if), there
+//! is nothing to test.
+
+use rc_gfx::{Pixels, Renderer, Screens};
+use rc_hw::gx::{Draw, Drawer, State};
+use rc_runtime::Ram;
+
+const SHOWN: u32 = 0x10_0000;
+const TEXTURE: u32 = 0x20_0000;
+
+/// No matrix does anything, positions are -1 to 1 over 640 by 480, one stage shows the vertices' colour.
+fn plain() -> State {
+    let mut s = State::default();
+    let mut set = |at: usize, v: f32| s.xf[at] = v.to_bits();
+    for i in 0..3 {
+        set(4 * i + i, 1.0);
+    }
+    let viewport = [320.0, -240.0, 16_777_215.0, 662.0, 582.0, 16_777_215.0];
+    for (i, v) in viewport
+        .into_iter()
+        .chain([1.0, 0.0, 1.0, 0.0, 1.0, 0.0])
+        .enumerate()
+    {
+        set(0x101a + i, v);
+    }
+    s.xf[0x1026] = 1;
+    s.xf[0x1009] = 1;
+    // The colours are the vertices'.
+    s.xf[0x100e] = 1;
+    s.xf[0x1010] = 1;
+    s.bp[0x59] = 171 | 171 << 10;
+    s.bp[0x20] = 342 | 342 << 12;
+    s.bp[0x21] = (342 + 479) | (342 + 639) << 12;
+    // Nothing but the light, for colour and alpha; always seen; colour and alpha are written.
+    s.bp[0xc0] = 15 << 12 | 15 << 8 | 15 << 4 | 10 | 1 << 19;
+    s.bp[0xc1] = 7 << 13 | 7 << 10 | 7 << 7 | 5 << 4 | 1 << 19;
+    (s.bp[0xf6], s.bp[0xf7]) = (4, 14);
+    s.bp[0xf3] = 7 << 16 | 7 << 19;
+    s.bp[0x41] = 8 | 16;
+    // A vertex: three singles and four bytes.
+    s.cp[0x50] = 1 << 9 | 1 << 13;
+    s.cp[0x70] = 1 | 4 << 1 | 5 << 14;
+    // The whole picture is copied.
+    s.bp[0x4a] = 639 | 479 << 10;
+    s.bp[0x4b] = SHOWN >> 5;
+    s.bp[0x4e] = 256;
+    s.bp[0x51] = 0xff_ffff;
+    s
+}
+
+/// A rectangle's corners as the chip takes a quad, clockwise.
+fn quad([l, t, r, b]: [f32; 4], z: f32, colour: u32, coordinates: bool) -> Vec<u8> {
+    let mut out = Vec::new();
+    for (x, y, u, v) in [
+        (l, t, 0f32, 0f32),
+        (r, t, 1.0, 0.0),
+        (r, b, 1.0, 1.0),
+        (l, b, 0.0, 1.0),
+    ] {
+        for n in [x, y, z] {
+            out.extend(n.to_be_bytes());
+        }
+        out.extend(colour.to_be_bytes());
+        if coordinates {
+            out.extend(u.to_be_bytes());
+            out.extend(v.to_be_bytes());
+        }
+    }
+    out
+}
+
+struct Bench {
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    screens: Screens,
+    renderer: Renderer,
+    ram: Ram,
+}
+
+impl Bench {
+    fn new() -> Option<Bench> {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let adapter = pollster::block_on(instance.request_adapter(&Default::default())).ok()?;
+        let (device, queue) =
+            pollster::block_on(adapter.request_device(&Default::default())).ok()?;
+        let screens = Screens::default();
+        Some(Bench {
+            renderer: Renderer::new(device.clone(), queue.clone(), 1, screens.clone()),
+            device,
+            queue,
+            screens,
+            ram: Ram::default(),
+        })
+    }
+
+    fn quad(&mut self, s: &State, bytes: &[u8]) {
+        let what = Draw {
+            primitive: 0x80,
+            format: 0,
+            count: 4,
+            bytes,
+        };
+        self.renderer.draw(&self.ram, s, what);
+    }
+
+    fn show(&mut self, s: &State) -> Pixels {
+        self.renderer.copy(&self.ram, s, 1 << 14 | 1 << 11);
+        let shown = self.screens.get(SHOWN).expect("it was just copied there");
+        Renderer::pixels(&self.device, &self.queue, &shown.texture).unwrap()
+    }
+}
+
+fn at(p: &Pixels, x: u32, y: u32) -> [u8; 3] {
+    let i = ((y * p.width + x) * 4) as usize;
+    p.rgba[i..i + 3].try_into().unwrap()
+}
+
+const RED: u32 = 0xff00_00ff;
+const GREEN: u32 = 0x00ff_00ff;
+
+#[test]
+fn places_depth_and_clearing() {
+    let Some(mut b) = Bench::new() else { return };
+    let mut s = plain();
+    // Cleared to blue.
+    s.bp[0x50] = 0x0000_00ff;
+    s.bp[0x40] = 1 | 3 << 1 | 16;
+    b.show(&s);
+    // The near one first: the far one is behind it.
+    b.quad(&s, &quad([-1.0, 1.0, 0.0, 0.0], -0.9, RED, false));
+    b.quad(&s, &quad([-1.0, 1.0, 1.0, 0.0], -0.1, GREEN, false));
+    let p = b.show(&s);
+    assert_eq!((p.width, p.height), (640, 480));
+    assert_eq!(
+        (at(&p, 10, 10), at(&p, 319, 239)),
+        ([255, 0, 0], [255, 0, 0])
+    );
+    assert_eq!(
+        (at(&p, 320, 10), at(&p, 639, 239)),
+        ([0, 255, 0], [0, 255, 0])
+    );
+    assert_eq!(at(&p, 10, 240), [0, 0, 255]);
+    // All of it was cleared behind the copy.
+    assert_eq!(at(&b.show(&s), 10, 10), [0, 0, 255]);
+}
+
+#[test]
+fn the_back_is_not_seen_and_scissors_cut() {
+    let Some(mut b) = Bench::new() else { return };
+    let mut s = plain();
+    b.show(&s);
+    // The same corners the other way around.
+    s.bp[0] = 1 << 14;
+    b.quad(&s, &quad([1.0, 1.0, -1.0, -1.0], -0.5, GREEN, false));
+    assert_eq!(at(&b.show(&s), 320, 240), [0, 0, 0]);
+    s.bp[0x21] = (342 + 99) | (342 + 49) << 12;
+    b.quad(&s, &quad([-1.0, 1.0, 1.0, -1.0], -0.5, GREEN, false));
+    let p = b.show(&s);
+    assert_eq!(
+        (at(&p, 49, 99), at(&p, 50, 99), at(&p, 49, 100)),
+        ([0, 255, 0], [0; 3], [0; 3])
+    );
+}
+
+/// A texture of 8 by 8: left red, right white; times the light; then blended half.
+#[test]
+fn textures_light_and_blending() {
+    let Some(mut b) = Bench::new() else { return };
+    let mut s = plain();
+    for block in 0..4 {
+        let colour: u16 = if block % 2 == 0 { 0xf800 } else { 0xffff };
+        for i in 0..16 {
+            let to = TEXTURE + block * 32 + i * 2;
+            b.ram.set_number(to, 2, colour.into());
+        }
+    }
+    s.cp[0x60] = 1;
+    s.cp[0x70] |= 1 << 21 | 4 << 22;
+    s.xf[0x103f] = 1;
+    s.xf[0x1040] = 5 << 7;
+    s.bp[0] = 1;
+    s.bp[0x28] = 0x40;
+    s.bp[0x88] = 7 | 7 << 10 | 4 << 20;
+    s.bp[0x94] = TEXTURE >> 5;
+    (s.bp[0x30], s.bp[0x31]) = (7, 7);
+    s.bp[0xc0] = 15 << 12 | 8 << 8 | 10 << 4 | 15 | 1 << 19;
+    b.show(&s);
+    b.quad(&s, &quad([-1.0, 1.0, 1.0, -1.0], -0.5, 0x8080_ffff, true));
+    let p = b.show(&s);
+    assert_eq!(
+        (at(&p, 100, 100), at(&p, 500, 400)),
+        ([128, 0, 0], [128, 128, 255])
+    );
+    // Source alpha and the rest of it.
+    s.bp[0x41] |= 1 | 4 << 8 | 5 << 5;
+    b.quad(&s, &quad([-1.0, 1.0, 1.0, -1.0], -0.5, 0xffff_ff80, true));
+    let [r, g, _] = at(&b.show(&s), 100, 100);
+    assert!((127..=129).contains(&r) && g == 0, "{r} {g}");
+    // Other texels at the same place are seen once the game says so.
+    b.ram.write(TEXTURE, &[0; 128]);
+    b.renderer.changed();
+    s.bp[0x41] = 8;
+    b.quad(&s, &quad([-1.0, 1.0, 1.0, -1.0], -0.5, 0xffff_ffff, true));
+    assert_eq!(at(&b.show(&s), 500, 400), [0; 3]);
+}
+
+/// What was drawn is a texture then, until the game writes over it.
+#[test]
+fn a_copy_is_a_texture() {
+    let Some(mut b) = Bench::new() else { return };
+    let mut s = plain();
+    b.show(&s);
+    b.quad(&s, &quad([-1.0, 1.0, 1.0, -1.0], -0.5, GREEN, false));
+    s.bp[0x4b] = TEXTURE >> 5;
+    b.renderer.copy(&b.ram, &s, 4 << 4 | 1 << 11);
+    s.bp[0x4b] = SHOWN >> 5;
+    s.cp[0x60] = 1;
+    s.cp[0x70] |= 1 << 21 | 4 << 22;
+    s.xf[0x103f] = 1;
+    s.xf[0x1040] = 5 << 7;
+    s.bp[0] = 1;
+    s.bp[0x28] = 0x40;
+    s.bp[0x88] = 639 | 479 << 10 | 4 << 20;
+    s.bp[0x94] = TEXTURE >> 5;
+    (s.bp[0x30], s.bp[0x31]) = (639, 479);
+    s.bp[0xc0] = 15 << 12 | 15 << 8 | 15 << 4 | 8 | 1 << 19;
+    b.quad(&s, &quad([-1.0, 1.0, 1.0, -1.0], -0.5, RED, true));
+    assert_eq!(at(&b.show(&s), 320, 240), [0, 255, 0]);
+    b.ram.write(TEXTURE, &[0xff; 64]);
+    b.renderer.changed();
+    b.quad(&s, &quad([-1.0, 1.0, 1.0, -1.0], -0.5, RED, true));
+    assert_eq!(at(&b.show(&s), 1, 1), [255; 3]);
+}

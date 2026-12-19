@@ -98,3 +98,20 @@ impl Gpu {
         (self.config.width, self.config.height)
     }
 }
+
+/// A device without a window, for pictures nobody looks at while they are made.
+pub fn offscreen() -> Result<(wgpu::Device, wgpu::Queue), String> {
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+        backends: wgpu::Backends::from_env().unwrap_or(wgpu::Backends::all()),
+        ..wgpu::InstanceDescriptor::new_without_display_handle()
+    });
+    let adapter = pollster::block_on(instance.request_adapter(&Default::default()))
+        .map_err(|e| format!("no graphics adapter: {e}"))?;
+    let device = wgpu::DeviceDescriptor {
+        label: Some("pkmnchannel"),
+        required_limits: wgpu::Limits::downlevel_defaults().using_resolution(adapter.limits()),
+        ..Default::default()
+    };
+    pollster::block_on(adapter.request_device(&device))
+        .map_err(|e| format!("no graphics device: {e}"))
+}

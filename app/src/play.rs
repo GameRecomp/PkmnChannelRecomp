@@ -5,9 +5,10 @@
 use crate::game::{self, Options};
 use crate::pad::Input;
 use crate::present::Present;
-use rc_hw::{Pad, Picture};
-use rc_platform::{Event, Frame, Gpu, Next, Stage, Window, WindowOptions};
-use rc_runtime::{physical, CLOCK};
+use rc_gfx::{Renderer, Screens};
+use rc_hw::Pad;
+use rc_platform::{wgpu, Event, Frame, Gpu, Next, Stage, Window, WindowOptions};
+use rc_runtime::CLOCK;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -15,7 +16,7 @@ use std::time::{Duration, Instant};
 #[derive(Default)]
 struct Shared {
     /// The last picture the window has not taken yet.
-    picture: Option<(Picture, Vec<u8>)>,
+    picture: Option<wgpu::Texture>,
     pad: Pad,
     quit: bool,
     /// The game has ended, and why.
@@ -27,15 +28,8 @@ fn lock(s: &Mutex<Shared>) -> MutexGuard<'_, Shared> {
     s.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-pub fn run(options: &Options, fullscreen: bool) -> Result<(), String> {
+pub fn run(options: &Options, fullscreen: bool, scale: u32) -> Result<(), String> {
     let shared = Arc::new(Mutex::new(Shared::default()));
-    let game = {
-        let (options, shared) = (options.clone(), shared.clone());
-        std::thread::spawn(move || {
-            let ended = game(&options, &shared).err();
-            lock(&shared).ended = Some(ended.unwrap_or_default());
-        })
-    };
     let window = WindowOptions {
         title: "Pkmn Channel".into(),
         width: 960,
@@ -43,13 +37,16 @@ pub fn run(options: &Options, fullscreen: bool) -> Result<(), String> {
         fullscreen,
     };
     let mut stage = Player {
+        options: options.clone(),
+        scale,
         shared: shared.clone(),
         input: Input::default(),
         present: None,
+        game: None,
     };
     let shown = rc_platform::run(&window, &mut stage);
     lock(&shared).quit = true;
-    let whole = game.join().is_ok();
+    let whole = stage.game.is_none_or(|g| g.join().is_ok());
     let ended = lock(&shared).ended.take();
     shown?;
     match ended {
@@ -60,8 +57,14 @@ pub fn run(options: &Options, fullscreen: bool) -> Result<(), String> {
 }
 
 /// The game's thread.
-fn game(options: &Options, shared: &Mutex<Shared>) -> Result<(), String> {
+fn game(
+    options: &Options,
+    shared: &Mutex<Shared>,
+    renderer: Renderer,
+    screens: &Screens,
+) -> Result<(), String> {
     let mut machine = game::start(options).map_err(|e| e.to_string())?;
+    machine.devices().gx.drawer = Some(Box::new(renderer));
     // A quarter of a field: so often the player is asked.
     const PART: u64 = CLOCK / 240;
     let mut fields = 0;
@@ -77,10 +80,12 @@ fn game(options: &Options, shared: &Mutex<Shared>) -> Result<(), String> {
         machine.run(PART).map_err(|e| e.to_string())?;
         if machine.devices().fields() != fields {
             fields = machine.devices().fields();
-            if let Some(p) = machine.devices().picture() {
-                let mut bytes = vec![0; (p.stride * p.height) as usize];
-                machine.ram().read(physical(p.address), &mut bytes);
-                lock(shared).picture = Some((p, bytes));
+            let picture = machine
+                .devices()
+                .picture()
+                .and_then(|p| screens.get(p.address));
+            if let Some(p) = picture {
+                lock(shared).picture = Some(p.texture);
             }
         }
         // Not faster than the console; what is lost is not made up for.
@@ -95,6 +100,10 @@ fn game(options: &Options, shared: &Mutex<Shared>) -> Result<(), String> {
 }
 
 struct Player {
+    options: Options,
+    /// Pixels drawn for one of the console's, each way.
+    scale: u32,
+    game: Option<std::thread::JoinHandle<()>>,
     shared: Arc<Mutex<Shared>>,
     input: Input,
     present: Option<Present>,
@@ -103,6 +112,14 @@ struct Player {
 impl Stage for Player {
     fn enter(&mut self, _: &mut Window, gpu: &Gpu) {
         self.present = Some(Present::new(gpu));
+        let screens = Screens::default();
+        let (device, queue) = (gpu.device.clone(), gpu.queue.clone());
+        let renderer = Renderer::new(device, queue, self.scale, screens.clone());
+        let (options, shared) = (self.options.clone(), self.shared.clone());
+        self.game = Some(std::thread::spawn(move || {
+            let ended = game(&options, &shared, renderer, &screens).err();
+            lock(&shared).ended = Some(ended.unwrap_or_default());
+        }));
     }
 
     fn event(&mut self, event: &Event) {
@@ -119,8 +136,8 @@ impl Stage for Player {
             s.picture.take()
         };
         let present = self.present.as_mut().expect("made in `enter`");
-        if let Some((about, bytes)) = picture {
-            present.take(frame.gpu, about, &bytes);
+        if let Some(p) = picture {
+            present.take(frame.gpu, &p);
         }
         present.draw(frame.gpu, &frame.view, frame.size);
         Next::Stay

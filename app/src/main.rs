@@ -18,6 +18,8 @@ usage: pkmnchannel [options] <disc image>
   --fullscreen                 (F11 and Alt+Enter switch it)
   --headless <seconds>         run without a window for so many seconds of the console's time
   --input <script>             the player in such a run, as '5:start 7.5:a': seconds and buttons
+  --screenshot <list>          pictures of such a run, as '5:a.ppm 7.5:b.ppm'
+  --scale <n>                  draw n times as many pixels each way (window: 2, else 1)
   --interpret                  do not use translated code (slow, for trials)
   --log                        tell what the devices are asked for
   --dump <file>                write the console's memory there when a run without a window ends
@@ -30,6 +32,8 @@ struct Arguments {
     dump: Option<PathBuf>,
     fullscreen: bool,
     script: Vec<headless::Press>,
+    shots: Vec<(u64, PathBuf)>,
+    scale: Option<u32>,
 }
 
 fn arguments() -> Option<Arguments> {
@@ -45,6 +49,8 @@ fn arguments() -> Option<Arguments> {
         dump: None,
         fullscreen: false,
         script: Vec::new(),
+        shots: Vec::new(),
+        scale: None,
     };
     let mut args = std::env::args_os().skip(1);
     let mut disc = None;
@@ -57,6 +63,11 @@ fn arguments() -> Option<Arguments> {
             }
             Some("--headless") => a.headless = Some(args.next()?.to_str()?.parse().ok()?),
             Some("--input") => a.script = headless::script(args.next()?.to_str()?)?,
+            Some("--screenshot") => a.shots = headless::shots(args.next()?.to_str()?)?,
+            Some("--scale") => {
+                let n = args.next()?.to_str()?.parse().ok();
+                a.scale = Some(n.filter(|n| (1..=8).contains(n))?);
+            }
             Some("--interpret") => a.options.interpret = true,
             Some("--fullscreen") => a.fullscreen = true,
             Some("--dump") => a.dump = Some(args.next()?.into()),
@@ -73,10 +84,16 @@ fn arguments() -> Option<Arguments> {
 
 fn run(a: &Arguments) -> Result<(), Box<dyn std::error::Error>> {
     let Some(seconds) = a.headless else {
-        return Ok(play::run(&a.options, a.fullscreen)?);
+        return Ok(play::run(&a.options, a.fullscreen, a.scale.unwrap_or(2))?);
     };
     let mut machine = game::start(&a.options)?;
-    let ended = headless::run(&mut machine, seconds, &a.script);
+    let camera = if a.shots.is_empty() {
+        None
+    } else {
+        let (shots, scale) = (a.shots.clone(), a.scale.unwrap_or(1));
+        Some(headless::Camera::new(&mut machine, shots, scale)?)
+    };
+    let ended = headless::run(&mut machine, seconds, &a.script, camera);
     if let Some(path) = &a.dump {
         let mut memory = vec![0; rc_runtime::RAM_SIZE as usize];
         machine.ram().read(0, &mut memory);

@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: MIT
 //! A run without a window, for trials: so many seconds of the console's time, as fast as it goes.
 
+use rc_gfx::{Renderer, Screens};
 use rc_hw::{button, Console, Pad};
+use rc_platform::wgpu;
 use rc_runtime::{Machine, CLOCK};
+use std::path::PathBuf;
 use std::time::Instant;
 
 /// A button that is held for a while: when, in cycles, and which.
@@ -40,6 +43,70 @@ pub fn script(text: &str) -> Option<Vec<Press>> {
     text.split_whitespace().map(press).collect()
 }
 
+/// Pictures to write: when, in cycles, and where to.
+pub fn shots(text: &str) -> Option<Vec<(u64, PathBuf)>> {
+    let shot = |word: &str| {
+        let (at, path) = word.split_once(':')?;
+        let at = at.parse::<f64>().ok().filter(|t| *t >= 0.0)?;
+        Some(((at * CLOCK as f64) as u64, path.into()))
+    };
+    text.split_whitespace().map(shot).collect()
+}
+
+/// What draws in such a run, if pictures are wanted.
+pub struct Camera {
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    screens: Screens,
+    shots: Vec<(u64, PathBuf)>,
+}
+
+impl Camera {
+    pub fn new(
+        machine: &mut Machine<Console>,
+        shots: Vec<(u64, PathBuf)>,
+        scale: u32,
+    ) -> Result<Camera, String> {
+        let (device, queue) = rc_platform::offscreen()?;
+        let screens = Screens::default();
+        let renderer = Renderer::new(device.clone(), queue.clone(), scale, screens.clone());
+        machine.devices().gx.drawer = Some(Box::new(renderer));
+        Ok(Camera {
+            device,
+            queue,
+            screens,
+            shots,
+        })
+    }
+
+    /// Write the pictures whose time has come, as PPM.
+    fn look(&mut self, machine: &mut Machine<Console>) -> Result<(), String> {
+        let now = machine.now();
+        while let Some(i) = self.shots.iter().position(|s| s.0 <= now) {
+            let (_, path) = self.shots.remove(i);
+            let shown = machine
+                .devices()
+                .picture()
+                .and_then(|p| self.screens.get(p.address));
+            let Some(shown) = shown else {
+                eprintln!("{}: nothing is on the screen", path.display());
+                continue;
+            };
+            let p = Renderer::pixels(&self.device, &self.queue, &shown.texture)?;
+            let mut file = format!("P6\n{} {}\n255\n", p.width, p.height).into_bytes();
+            file.extend(
+                p.rgba
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .flat_map(|c| [c[0], c[1], c[2]]),
+            );
+            std::fs::write(&path, file).map_err(|e| format!("{}: {e}", path.display()))?;
+        }
+        Ok(())
+    }
+}
+
 fn pad(script: &[Press], now: u64) -> Pad {
     let held = script.iter().filter(|p| (p.at..p.at + HELD).contains(&now));
     Pad {
@@ -48,7 +115,12 @@ fn pad(script: &[Press], now: u64) -> Pad {
     }
 }
 
-pub fn run(machine: &mut Machine<Console>, seconds: f64, script: &[Press]) -> Result<(), String> {
+pub fn run(
+    machine: &mut Machine<Console>,
+    seconds: f64,
+    script: &[Press],
+    mut camera: Option<Camera>,
+) -> Result<(), String> {
     let began = Instant::now();
     let mut left = (seconds * CLOCK as f64) as u64;
     while left > 0 {
@@ -60,6 +132,9 @@ pub fn run(machine: &mut Machine<Console>, seconds: f64, script: &[Press]) -> Re
             return Err(format!("{fault}{}", registers(machine)));
         }
         left -= part;
+        if let Some(c) = &mut camera {
+            c.look(machine)?;
+        }
     }
     report(machine, began);
     Ok(())

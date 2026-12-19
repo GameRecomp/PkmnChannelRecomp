@@ -15,6 +15,7 @@ bundled-sdl = ["rc-platform/bundled-sdl"]
 
 [dependencies]
 rc-disc.workspace = true
+rc-gfx.workspace = true
 rc-hw.workspace = true
 rc-lift.workspace = true
 rc-manifest.workspace = true
