@@ -155,7 +155,7 @@ for ever. Once it is set the script halts the video and fades to what comes next
 **(open)** In the title's demo the partner jumps at 34.7 s and stands upright in the next picture, with nothing in between. The same in each run; whether
 the console shows it so is not known.
 
-Title, NEW GAME, the card (it offers to format one that is not; ours is), the date and time to confirm, the opening, a name for the player,
+Title, NEW GAME, the card (it offers to format one that is not; ours is), the date and time to confirm (left out by us), the opening, a name for the player,
 then the first part of a film (`Apart.h4m`, from 2 to 8 minutes after the start).
 
 ## The scripts
@@ -181,6 +181,10 @@ whose it is (-1 everybody's, 0 the script's, 1 the function's) and 24 bits of nu
 | `0x20`, `0x21` | back; a function's head |
 
 Their debug menus say what many variables are for.
+
+The title's script asks whether the console's date and time are right in a function at `0x305c7` of its code (`opening_demo.pkc`, byte `0x305fb`):
+it answers 1 if they are, else it says how to set the clock. We make it begin with `19 07 1f` ("1, back"), as the disc is read
+(`mend` in the manifest, `Console::mend`): nobody is asked.
 
 ## Saved games
 

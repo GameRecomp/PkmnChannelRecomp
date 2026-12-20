@@ -31,6 +31,8 @@ pub struct Di {
     due: u64,
     /// Files on the disc: where they come to is noted.
     pub watched: Vec<(Range<u64>, Flat)>,
+    /// Bytes on the disc that are others in memory, if they are what was there: where, before, after.
+    pub mended: Vec<(u64, Vec<u8>, Vec<u8>)>,
 }
 
 impl Di {
@@ -40,6 +42,7 @@ impl Di {
             regs: [0; 10],
             due: NEVER,
             watched: Vec::new(),
+            mended: Vec::new(),
         }
     }
 
@@ -140,6 +143,7 @@ impl Di {
                     at += n as u32;
                 }
                 self.regs[TO as usize / 4] = to + length;
+                self.mend(ram, from, to, length);
                 self.note(from, physical(to), length, loaded);
             }
             // No error, no stream.
@@ -149,6 +153,22 @@ impl Di {
         self.regs[CONTROL as usize / 4] &= !1;
         self.regs[STATUS as usize / 4] |= DONE;
         Ok(())
+    }
+
+    /// What is to be other of what was read, where all of it is read at once and is as expected.
+    fn mend(&self, ram: &Ram, from: u64, to: u32, length: u32) {
+        for (at, was, becomes) in &self.mended {
+            let begin = *at;
+            if begin < from || begin + was.len() as u64 > from + u64::from(length) {
+                continue;
+            }
+            let place = to + (begin - from) as u32;
+            let mut there = vec![0; was.len()];
+            ram.read(place, &mut there);
+            if there == *was {
+                ram.write(place, becomes);
+            }
+        }
     }
 
     /// So much of the disc is in memory now, instead of what was there.

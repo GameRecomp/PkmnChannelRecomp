@@ -33,6 +33,15 @@ rolls = "pch/t_wipe_ball"
 # docs/RESEARCH.md, "How it starts".
 started = [0x800cc39c, 0x80036054]
 # docs/RESEARCH.md, "Settings".
+# The title's script: the question whether the console's date and time are right is answered with yes (docs/RESEARCH.md,
+# "The scripts").
+[[variant.patches.mend]]
+file = "pch/scripts/opening_demo.pkc"
+at = 0x305fb
+was = "1a0501"
+becomes = "19071f"
+why = "the date and time are not asked for"
+
 [variant.patches.settings]
 panel = 0x800a7674
 pressed = [0x8007bad0, 0x800a8010]

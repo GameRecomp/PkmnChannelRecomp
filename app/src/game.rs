@@ -298,6 +298,21 @@ pub fn begin(
         eprintln!("[settings] {SETTINGS} is broken: they begin anew");
     }
     console.set_language(o.language);
+    for m in &at.mend {
+        let hex = |t: &str| -> Option<Vec<u8>> {
+            let byte = |i| u8::from_str_radix(t.get(i..i + 2)?, 16).ok();
+            (0..t.len()).step_by(2).map(byte).collect()
+        };
+        let mended = match (hex(&m.was), hex(&m.becomes)) {
+            (Some(was), Some(becomes)) if was.len() == becomes.len() => {
+                console.mend(&m.file, m.at, was, becomes)
+            }
+            _ => false,
+        };
+        if !mended {
+            eprintln!("[patch] {} at {:#x} is left as it is", m.file, m.at);
+        }
+    }
     console.set_pads([Some(Pad::default()), None, None, None]);
     let card = saves::card(o.user.as_deref(), &console.slot())?;
     console.insert(Card::new(Some(card))?);

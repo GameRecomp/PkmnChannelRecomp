@@ -116,6 +116,17 @@ impl Console {
         self.di.watched.extend(files);
     }
 
+    /// Bytes of a file that are others in memory whenever it is read, if they are `was` there. False: there is no such file.
+    pub fn mend(&mut self, path: &str, at: u32, was: Vec<u8>, becomes: Vec<u8>) -> bool {
+        let file = self.di.disc().files.iter().find(|f| f.path == path);
+        let Some(file) = file.filter(|f| at as usize + was.len() <= f.size as usize) else {
+            return false;
+        };
+        let place = u64::from(file.offset) + u64::from(at);
+        self.di.mended.push((place, was, becomes));
+        true
+    }
+
     /// The settings the console keeps: its language, by the order en, de, fr, es, it, nl.
     pub fn set_language(&mut self, language: u8) {
         self.exi.set_language(language);

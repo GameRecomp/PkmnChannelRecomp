@@ -66,6 +66,23 @@ pub struct Patches {
     pub settings: Option<Settings>,
     /// The one that says how the console was started, and where it is asked whether that was by a restart.
     pub started: Option<[u32; 2]>,
+    /// Bytes of files that are others when the file comes from the disc.
+    #[serde(default)]
+    pub mend: Vec<Mend>,
+}
+
+/// Bytes of a file on the disc that are others in memory, if they are as `was` says.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Mend {
+    pub file: String,
+    /// Where in the file.
+    pub at: u32,
+    /// As hexadecimal digits.
+    pub was: String,
+    pub becomes: String,
+    /// What it is for.
+    pub why: String,
 }
 
 impl Patches {
