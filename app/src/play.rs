@@ -409,6 +409,7 @@ fn player(options: &Options, settings: Kept, script: Vec<Press>) -> (WindowOptio
         language: options.language,
         fingers: 0,
         touched: cfg!(any(target_os = "android", target_os = "ios")),
+        tap: None,
         hand: Hand::default(),
         pointer: Look::Usual,
         usual: None,
@@ -862,6 +863,16 @@ impl Limit {
     }
 }
 
+/// A finger that may become a press when it is lifted, and where it began, in pixels.
+struct Tap {
+    from: [f32; 2],
+    /// It has moved, or another finger came.
+    gone: bool,
+}
+
+/// So far, of the window's height, a finger may move and still press.
+const TAP: f32 = 0.03;
+
 struct Player {
     options: Options,
     settings: Kept,
@@ -918,6 +929,7 @@ struct Player {
     fingers: u32,
     /// The player plays with fingers.
     touched: bool,
+    tap: Option<Tap>,
     present: Option<Present>,
     /// The sound plays for as long as this is there.
     audio: Option<Audio>,
@@ -1010,9 +1022,10 @@ impl Stage for Player {
             self.mouse = [x, y];
         }
         // Where the picture is in the window: in its middle, with bars beside or above it.
+        let (size, ratio) = (self.size, self.ratio());
         let place = |x: f32, y: f32| {
-            let [w, h] = part(self.size, self.ratio());
-            let (x, y) = (x / self.size.0.max(1) as f32, y / self.size.1.max(1) as f32);
+            let [w, h] = part(size, ratio);
+            let (x, y) = (x / size.0.max(1) as f32, y / size.1.max(1) as f32);
             Pointed::Moved([(x - 0.5) / w + 0.5, (y - 0.5) / h + 0.5])
         };
         let mut s = lock(&self.shared);
@@ -1020,6 +1033,10 @@ impl Stage for Player {
             Event::PointerMoved { .. } | Event::PointerButton { .. }
                 if !self.settings.now.mouse => {}
             Event::PointerMoved { x, y } => {
+                if let Some(t) = &mut self.tap {
+                    let far = (x - t.from[0]).hypot(y - t.from[1]);
+                    t.gone |= far > TAP * self.size.1 as f32;
+                }
                 s.finger = self.fingers > 0;
                 let place = place(x, y);
                 // (A fast mouse tells a thousand times a second.)
@@ -1027,6 +1044,34 @@ impl Stage for Player {
                     Some(last @ Pointed::Moved(_)) => *last = place,
                     _ => s.pointer.push(place),
                 }
+            }
+            // A finger on the hand presses when it is lifted: not if it moved, nor if a second one came.
+            Event::PointerButton {
+                x,
+                y,
+                button: Button::Left,
+                down: true,
+            } if self.fingers > 0 && s.hand != Where::Nowhere => {
+                s.pointer.push(place(x, y));
+                self.tap = Some(Tap {
+                    from: [x, y],
+                    gone: false,
+                });
+            }
+            Event::PointerButton {
+                x,
+                y,
+                button: Button::Left,
+                down: false,
+            } if self.tap.is_some() => {
+                if !self.tap.take().is_some_and(|t| t.gone) {
+                    s.pointer.extend([
+                        place(x, y),
+                        Pointed::Button(Button::Left, true),
+                        Pointed::Button(Button::Left, false),
+                    ]);
+                }
+                s.pointer.push(Pointed::Left);
             }
             Event::PointerButton { x, y, button, down } => {
                 s.pointer
@@ -1040,6 +1085,9 @@ impl Stage for Player {
             // With one finger down a second one is the right button, a third the middle one.
             Event::Finger { down } => {
                 let before = self.fingers;
+                if let (Some(t), true) = (&mut self.tap, down) {
+                    t.gone = true;
+                }
                 s.finger = true;
                 self.fingers = if down {
                     before + 1
@@ -1409,6 +1457,61 @@ mod tests {
         window.hear(game.told());
         assert_eq!((window.chosen, window.skips), (true, Some(0.5)));
         assert!(!game.told().chosen);
+    }
+
+    #[test]
+    fn a_finger_presses_when_it_is_lifted() {
+        let options = Options {
+            disc: PathBuf::new(),
+            generated: PathBuf::new(),
+            language: 0,
+            interpret: false,
+            log: false,
+            original: false,
+            wide: false,
+            speed: false,
+            user: None,
+            clock: 0,
+        };
+        let (_, mut p) = player(&options, Kept::open(None).unwrap(), Vec::new());
+        p.size = (800, 600);
+        lock(&p.shared).hand = Where::AtTheMouse;
+        let presses = |p: &mut Player| {
+            let all = std::mem::take(&mut lock(&p.shared).pointer);
+            all.iter()
+                .filter(|e| matches!(e, Pointed::Button(Button::Left, true)))
+                .count()
+        };
+        let button = |x, down| Event::PointerButton {
+            x,
+            y: 300.0,
+            button: Button::Left,
+            down,
+        };
+        let moved = |x| Event::PointerMoved { x, y: 300.0 };
+        // Down: nothing yet; up: the press.
+        p.event(&Event::Finger { down: true });
+        p.event(&button(400.0, true));
+        assert_eq!(presses(&mut p), 0);
+        p.event(&moved(405.0));
+        p.event(&button(405.0, false));
+        p.event(&Event::Finger { down: false });
+        assert_eq!(presses(&mut p), 1);
+        // Moved far: none.
+        p.event(&Event::Finger { down: true });
+        p.event(&button(400.0, true));
+        p.event(&moved(500.0));
+        p.event(&button(500.0, false));
+        p.event(&Event::Finger { down: false });
+        assert_eq!(presses(&mut p), 0);
+        // A second finger: none.
+        p.event(&Event::Finger { down: true });
+        p.event(&button(400.0, true));
+        p.event(&Event::Finger { down: true });
+        p.event(&Event::Finger { down: false });
+        p.event(&button(400.0, false));
+        p.event(&Event::Finger { down: false });
+        assert_eq!(presses(&mut p), 0);
     }
 
     #[test]

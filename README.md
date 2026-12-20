@@ -60,7 +60,8 @@ On the [converter page](https://gamerecomp.github.io/PkmnChannelRecomp/) there a
 
 ### Controls
 
-The mouse is the hand in the game; at the picture's edge it turns the view. A finger does the same. A gamepad works too, and every key and button
+The mouse is the hand in the game; at the picture's edge it turns the view. A finger does the same, and presses where the hand is
+when it is lifted: not if it moved, nor if a second finger came. A gamepad works too, and every key and button
 can be changed in the settings.
 
 | In the game | Mouse | Touch | Keyboard |
