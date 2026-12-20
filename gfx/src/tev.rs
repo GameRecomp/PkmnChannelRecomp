@@ -14,13 +14,29 @@ pub struct Key {
     alpha: [u8; 3],
     /// How a texture changes the depth (0: not, 1: added, 2: instead), and its kind.
     depth: [u8; 2],
+    /// The textures that move other textures' coordinates, if a stage uses one.
+    indirect: Vec<Indirect>,
+    /// How the fog gets thicker (0: there is none), and whether the depth is not in perspective.
+    fog: (u8, bool),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct Indirect {
+    unit: u8,
+    coordinate: u8,
+    /// The coordinate is divided by two so many times, each way.
+    smaller: [u8; 2],
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 struct Stage {
     /// (the texture unit, the coordinate).
     texture: Option<(u8, u8)>,
+    /// The coordinate, also where no texture is read: it can be moved for the next stage.
+    coordinate: Option<u8>,
     channel: u8,
+    /// The register that says how the coordinate is moved; 0: not at all.
+    moved: u32,
     /// The settings for colour and alpha, as in the registers.
     colour: u32,
     alpha: u32,
@@ -33,6 +49,7 @@ impl Key {
         let bp = &state.bp;
         let count = (bp[0] >> 10 & 15) as usize + 1;
         let coordinates = bp[0] & 15;
+        let movers = (bp[0] >> 16 & 7).min(4) as usize;
         let stage = |i: usize| {
             let order = bp[0x28 + i / 2] >> (12 * (i & 1));
             let constants = bp[0xf6 + i / 2] >> (4 + 10 * (i & 1));
@@ -40,6 +57,13 @@ impl Key {
             let on = order & 0x40 != 0 && u32::from(coordinate) < coordinates;
             Stage {
                 texture: on.then_some((unit, coordinate)),
+                coordinate: (movers > 0 && u32::from(coordinate) < coordinates)
+                    .then_some(coordinate),
+                moved: if movers > 0 {
+                    bp[0x10 + i] & 0x1f_ffff
+                } else {
+                    0
+                },
                 channel: (order >> 7 & 7) as u8,
                 colour: bp[0xc0 + 2 * i] & 0xff_ffff,
                 alpha: bp[0xc1 + 2 * i] & 0xff_ffff,
@@ -52,8 +76,25 @@ impl Key {
         };
         let compare = bp[0xf3];
         let depth = bp[0xf5];
+        let stages: Vec<Stage> = (0..count).map(stage).collect();
+        let mover = |i: usize| {
+            let order = bp[0x27] >> (6 * i);
+            let smaller = bp[0x25 + i / 2] >> (8 * (i & 1));
+            Indirect {
+                unit: (order & 7) as u8,
+                coordinate: (order >> 3 & 7) as u8,
+                smaller: [(smaller & 15) as u8, (smaller >> 4 & 15) as u8],
+            }
+        };
+        let moves = stages.iter().any(|s| s.moved != 0);
+        let fog = bp[0xf1];
         Key {
-            stages: (0..count).map(stage).collect(),
+            indirect: (0..if moves { movers } else { 0 }).map(mover).collect(),
+            fog: match fog >> 21 & 7 {
+                0 => (0, false),
+                kind => (kind as u8, fog >> 20 & 1 != 0),
+            },
+            stages,
             swaps: std::array::from_fn(swap),
             alpha: [compare >> 16 & 7, compare >> 19 & 7, compare >> 22 & 3].map(|v| v as u8),
             depth: [(depth >> 2 & 3) as u8, (depth & 3) as u8],
@@ -64,6 +105,12 @@ impl Key {
     pub fn textures(&self) -> impl Iterator<Item = (usize, usize, usize)> + '_ {
         let stages = self.stages.iter().enumerate();
         stages.filter_map(|(i, s)| s.texture.map(|(u, c)| (i, u.into(), c.into())))
+    }
+
+    /// Of each texture that moves coordinates: its unit, its coordinate, and how much smaller that is made.
+    pub fn movers(&self) -> impl Iterator<Item = (usize, usize, [u8; 2])> + '_ {
+        let of = |i: &Indirect| (i.unit.into(), i.coordinate.into(), i.smaller);
+        self.indirect.iter().map(of)
     }
 
     /// Whether the shader says the depth: it must not be compared before.
@@ -80,6 +127,17 @@ impl Key {
         s.push_str("}\n\n@fragment\nfn fragment(in: Vertex) -> Pixel {\n");
         s.push_str("  var r0 = u.colours[0]; var r1 = u.colours[1]; var r2 = u.colours[2]; var r3 = u.colours[3];\n");
         s.push_str("  let lit0 = whole(in.colour0); let lit1 = whole(in.colour1);\n  var t = vec4<i32>(0);\n");
+        for (i, m) in self.indirect.iter().enumerate() {
+            // (Alpha, blue and green are the three numbers.)
+            let _ = writeln!(
+                s,
+                "  let mover{i} = whole(textureSample(texture{0}, sampler{0}, in.coordinate{1}.xy / in.coordinate{1}.z * u.movers[{i}].xy)).abg;",
+                m.unit, m.coordinate
+            );
+        }
+        if !self.indirect.is_empty() {
+            s.push_str("  var moved = vec2<i32>(0); var bump = 0;\n");
+        }
         for (i, stage) in self.stages.iter().enumerate() {
             self.stage(&mut s, i, stage);
         }
@@ -88,7 +146,7 @@ impl Key {
         let (colour, alpha) = (last.colour >> 22 & 3, last.alpha >> 22 & 3);
         let _ = writeln!(
             s,
-            "  let out = vec4<i32>(r{colour}.rgb, r{alpha}.a) & vec4<i32>(255);"
+            "  var out = vec4<i32>(r{colour}.rgb, r{alpha}.a) & vec4<i32>(255);"
         );
         let test = |how: u8, n: &str| match how {
             0 => "false".into(),
@@ -103,24 +161,29 @@ impl Key {
         if !(self.alpha[0] == 7 && (self.alpha[1] == 7 || self.alpha[2] == 1)) {
             let _ = writeln!(s, "  if !(({x}) {how} ({y})) {{ discard; }}");
         }
-        s.push_str("  var p: Pixel;\n  p.colour = vec4<f32>(out) / 255.0;\n");
+        s.push_str("  var p: Pixel;\n");
+        let mut depth = "i32(in.position.z * 16777215.0)";
         if self.says_depth() {
             let value = match self.depth[1] {
                 0 => "t.r",
                 1 => "(t.a << 8u) + t.r",
                 _ => "(t.r << 16u) + (t.g << 8u) + t.b",
             };
-            let own = if self.depth[0] == 1 {
-                " + i32(in.position.z * 16777215.0)"
-            } else {
-                ""
-            };
+            let own = if self.depth[0] == 1 { depth } else { "0" };
             let _ = writeln!(
                 s,
-                "  p.depth = f32(({value} + u.references.z{own}) & 0xffffff) / 16777215.0;"
+                "  let z = ({value} + u.references.z + {own}) & 0xffffff;\n  p.depth = f32(z) / 16777215.0;"
+            );
+            depth = "z";
+        }
+        if self.fog.0 != 0 {
+            let _ = writeln!(
+                s,
+                "  out = vec4<i32>(fog(out.rgb, {depth}, {}u, {}), out.a);",
+                self.fog.0, self.fog.1
             );
         }
-        s.push_str("  return p;\n}\n");
+        s.push_str("  p.colour = vec4<f32>(out) / 255.0;\n  return p;\n}\n");
         s
     }
 
@@ -132,16 +195,26 @@ impl Key {
     fn stage(&self, s: &mut String, i: usize, stage: &Stage) {
         let (c, a) = (stage.colour, stage.alpha);
         let _ = writeln!(s, "  {{ // {i}");
+        if stage.moved != 0 {
+            self.moved(s, stage);
+        }
         if let Some((unit, coordinate)) = stage.texture {
+            let place = if stage.moved != 0 {
+                format!("vec2<f32>(moved) / 128.0 / u.sizes[{coordinate}].xy")
+            } else {
+                format!("in.coordinate{coordinate}.xy / in.coordinate{coordinate}.z")
+            };
             let _ = writeln!(
                 s,
-                "    t = whole(textureSampleBias(texture{unit}, sampler{unit}, in.coordinate{coordinate}.xy / in.coordinate{coordinate}.z * u.scales[{i}].xy, u.scales[{i}].z)).{};",
+                "    t = whole(textureSampleBias(texture{unit}, sampler{unit}, {place} * u.scales[{i}].xy, u.scales[{i}].z)).{};",
                 self.swap(a >> 2 & 3)
             );
         }
         let lit = match stage.channel {
             0 => "lit0",
             1 => "lit1",
+            5 if !self.indirect.is_empty() => "vec4<i32>(bump)",
+            6 if !self.indirect.is_empty() => "vec4<i32>(bump | (bump >> 5u))",
             _ => "vec4<i32>(0)",
         };
         let _ = writeln!(s, "    let l = {lit}.{};", self.swap(a & 3));
@@ -195,6 +268,73 @@ impl Key {
         );
         let _ = writeln!(s, "    r{} = vec4<i32>(x, r{}.a);", to(c), to(c));
         let _ = writeln!(s, "    r{}.a = y;\n  }}", to(a));
+    }
+}
+
+impl Key {
+    /// A stage's coordinate, moved by what an indirect texture says, in parts of 128 of a texel.
+    fn moved(&self, s: &mut String, stage: &Stage) {
+        let w = stage.moved;
+        let own = match stage.coordinate {
+            Some(c) => format!(
+                "vec2<i32>(in.coordinate{c}.xy / in.coordinate{c}.z * u.sizes[{c}].xy * 128.0)"
+            ),
+            None => "vec2<i32>(0)".into(),
+        };
+        let by = match (w & 3) as usize {
+            n if n < self.indirect.len() => format!("mover{n}"),
+            _ => "vec3<i32>(0)".into(),
+        };
+        let _ = writeln!(s, "    let own = {own};\n    let by = {by};");
+        // So many bits of each number move, the upper ones can be a light.
+        let format = (w >> 2 & 3) as usize;
+        let (moving, light) = ([255, 31, 15, 7][format], [248, 224, 240, 248][format]);
+        if let n @ 1..=3 = (w >> 7 & 3) as usize {
+            let part = ["", "x", "y", "z"][n];
+            let _ = writeln!(s, "    bump = by.{part} & {light};");
+        }
+        let bias = |bit: u32| match (w >> 4 >> bit & 1, format) {
+            (0, _) => 0,
+            (_, 0) => -128,
+            _ => 1,
+        };
+        let _ = writeln!(
+            s,
+            "    let n = (by & vec3<i32>({moving})) + vec3<i32>({}, {}, {});",
+            bias(0),
+            bias(1),
+            bias(2)
+        );
+        let (matrix, how) = (w >> 9 & 3, w >> 11 & 3);
+        let way = match (matrix, how) {
+            (0, _) | (_, 3) => "vec2<i32>(0)".into(),
+            (m, how) => {
+                let m = 2 * (m - 1);
+                let sum = match how {
+                    0 => format!(
+                        "vec2<i32>(dot(u.matrices[{m}].xyz, n), dot(u.matrices[{}].xyz, n)) >> vec2<u32>(3u)",
+                        m + 1
+                    ),
+                    // Times the coordinate itself.
+                    1 => "(own * n.x) >> vec2<u32>(8u)".into(),
+                    _ => "(own * n.y) >> vec2<u32>(8u)".into(),
+                };
+                format!("shifted({sum}, u.matrices[{m}].w)")
+            }
+        };
+        // The coordinate itself may begin anew after so many texels, or be left out.
+        let begin = |axis: &str, how: u32| match how & 7 {
+            0 => format!("own.{axis}"),
+            n @ 1..=5 => format!("(own.{axis} & {})", (256 << 7 >> (n - 1)) - 1),
+            _ => "0".into(),
+        };
+        let before = if w >> 20 & 1 != 0 { " + moved" } else { "" };
+        let _ = writeln!(
+            s,
+            "    moved = vec2<i32>({}, {}) + {way}{before};",
+            begin("x", w >> 13),
+            begin("y", w >> 16)
+        );
     }
 }
 

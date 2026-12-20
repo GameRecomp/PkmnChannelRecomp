@@ -13,6 +13,7 @@ struct Copy {
 @group(0) @binding(0) var<uniform> copy: Copy;
 @group(0) @binding(1) var picture: texture_2d<f32>;
 @group(0) @binding(2) var smooth_sampler: sampler;
+@group(0) @binding(3) var depths: texture_2d<f32>;
 
 struct Corner {
   @builtin(position) at: vec4<f32>,
@@ -51,5 +52,21 @@ fn colour(in: Corner) -> @location(0) vec4<f32> {
     case 9u: { return vec4<f32>(vec3<f32>(c.r), c.g); }
     case 10u: { return vec4<f32>(vec3<f32>(c.g), c.b); }
     default: { return c; }
+  }
+}
+
+// Depth as bytes, the highest one red.
+@fragment
+fn depth(in: Corner) -> @location(0) vec4<f32> {
+  let size = vec2<f32>(textureDimensions(depths));
+  let z = u32(round(textureLoad(depths, vec2<i32>(in.uv * size), 0).r * 16777215.0));
+  let b = vec3<f32>(f32(z >> 16u), f32((z >> 8u) & 255u), f32(z & 255u)) / 255.0;
+  switch copy.how.x {
+    case 1u: { return vec4<f32>(b.x); }
+    case 2u: { return vec4<f32>(b.y); }
+    case 3u: { return vec4<f32>(b.z); }
+    case 4u: { return vec4<f32>(b.yyy, b.x); }
+    case 5u: { return vec4<f32>(b.zzz, b.y); }
+    default: { return vec4<f32>(b, 1.0); }
   }
 }

@@ -350,12 +350,27 @@ impl Renderer {
             }
             // A coordinate is in parts of the size that is set for it, which is the texture's as a rule.
             let about = About::of(state, unit);
-            let size = |register: usize| ((state.bp[register] & 0xffff) + 1) as f32;
-            scales[stage][0] = size(0x30 + 2 * coordinate) / about.width as f32;
-            scales[stage][1] = size(0x31 + 2 * coordinate) / about.height as f32;
+            let [width, height] = coordinate_size(state, coordinate);
+            scales[stage][0] = width / about.width as f32;
+            scales[stage][1] = height / about.height as f32;
             // (Ours a little later than usual: sharp is nearer to the original.)
             scales[stage][2] = if bound[unit].1.ours { -0.5 } else { 0.0 };
         }
+        let mut movers = [[0f32; 4]; 4];
+        for (i, (unit, coordinate, smaller)) in key.movers().enumerate() {
+            if bound[unit].0 == 0 {
+                bound[unit] = self.unit(ram, state, unit);
+            }
+            let about = About::of(state, unit);
+            let size = coordinate_size(state, coordinate);
+            for (k, texels) in [about.width, about.height].into_iter().enumerate() {
+                movers[i][k] = size[k] / texels as f32 / (1u32 << smaller[k]) as f32;
+            }
+        }
+        let sizes: [[f32; 4]; 8] = std::array::from_fn(|c| {
+            let [w, h] = coordinate_size(state, c);
+            [w, h, 0.0, 0.0]
+        });
         let (compare, bias) = (state.bp[0xf3], state.bp[0xf4]);
         let references = [compare & 0xff, compare >> 8 & 0xff, bias & 0xff_ffff, 0];
         let at = self.batch.uniforms.len();
@@ -364,6 +379,13 @@ impl Renderer {
         uniforms.extend_from_slice(bytemuck::cast_slice(&state.constants));
         uniforms.extend_from_slice(bytemuck::cast_slice(&scales));
         uniforms.extend_from_slice(bytemuck::cast_slice(&references));
+        uniforms.extend_from_slice(bytemuck::cast_slice(&sizes));
+        uniforms.extend_from_slice(bytemuck::cast_slice(&movers));
+        uniforms.extend_from_slice(bytemuck::cast_slice(&matrices(state)));
+        let (whole, parts) = fog(state);
+        uniforms.extend_from_slice(bytemuck::cast_slice(&whole));
+        uniforms.extend_from_slice(bytemuck::cast_slice(&parts));
+        debug_assert!(uniforms.len() <= at + UNIFORMS);
         uniforms.resize(at + UNIFORMS, 0);
         let mode = state.bp[0x41];
         let from = self.batch.indices.len() as u32;
@@ -514,6 +536,37 @@ impl Renderer {
     }
 }
 
+/// The size in texels that is set for a texture coordinate.
+fn coordinate_size(state: &State, n: usize) -> [f32; 2] {
+    [0x30, 0x31].map(|r| ((state.bp[r + 2 * n] & 0xffff) + 1) as f32)
+}
+
+/// The three matrices for moving coordinates: two lines of three numbers with 10 bits behind the point, each in
+/// columns over three registers, and two bits in each for a power of two.
+fn matrices(state: &State) -> [[i32; 4]; 6] {
+    std::array::from_fn(|line| {
+        let r: [u32; 3] = std::array::from_fn(|c| state.bp[6 + 3 * (line / 2) + c]);
+        let power = r.iter().rev().fold(0, |p, r| p << 2 | r >> 22 & 3);
+        let part = |r: u32| (r >> (11 * (line & 1)) << 21) as i32 >> 21;
+        [part(r[0]), part(r[1]), part(r[2]), 17 - power as i32]
+    })
+}
+
+/// The fog's registers: its colour and how depth is changed, what is divided by that and where it begins.
+fn fog(state: &State) -> ([[i32; 4]; 2], [f32; 4]) {
+    let bp = &state.bp;
+    let colour = [16, 8, 0].map(|s| (bp[0xf2] >> s & 0xff) as i32);
+    // (A float of 20 bits: the lower ones of the fraction are left out.)
+    let float = |r: u32| f32::from_bits((r >> 19 & 1) << 31 | (r & 0x7_ffff) << 12);
+    (
+        [
+            [colour[0], colour[1], colour[2], 0],
+            [(bp[0xef] & 0xff_ffff) as i32, (bp[0xf0] & 31) as i32, 0, 0],
+        ],
+        [float(bp[0xee]), float(bp[0xf1]), 0.0, 0.0],
+    )
+}
+
 /// Whether the picture has alpha: else it is 1 everywhere.
 fn has_alpha(state: &State) -> bool {
     state.bp[0x43] & 7 == 1
@@ -631,6 +684,8 @@ impl Drawer for Renderer {
         let (w, h) = ((size & 0x3ff) + 1, (size >> 10 & 0x3ff) + 1);
         let address = gx::address(state.bp[0x4b]);
         let shown = control & 1 << 14 != 0;
+        // (The pixels' format says it: there is none for pictures that is depth alone.)
+        let depth = !shown && state.bp[0x43] & 7 == 3;
         let (width, height, how) = if shown {
             // Lines may be added on the way to the screen.
             let lines = state.bp[0x4e] & 0x1ff;
@@ -641,7 +696,11 @@ impl Drawer for Renderer {
             (
                 (w / half).max(1),
                 (h / half).max(1),
-                becomes(format, control & 1 << 15 != 0),
+                if depth {
+                    depth_becomes(format)
+                } else {
+                    becomes(format, control & 1 << 15 != 0)
+                },
             )
         };
         let part = Part {
@@ -653,6 +712,7 @@ impl Drawer for Renderer {
             ],
             size: (width * self.scale, height * self.scale),
             how,
+            depth,
             lines: lines_of(state),
         };
         if shown {
@@ -769,6 +829,18 @@ fn becomes(format: u32, intensity: bool) -> u32 {
         (10, _) => 8,
         (11, _) => 9,
         (12, _) => 10,
+        _ => 0,
+    }
+}
+
+/// The same for a copy of depth: which of its three bytes, the highest first, become intensity and alpha.
+fn depth_becomes(format: u32) -> u32 {
+    match format {
+        0 | 1 | 8 => 1,
+        9 => 2,
+        10 => 3,
+        3 | 11 => 4,
+        12 => 5,
         _ => 0,
     }
 }

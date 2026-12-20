@@ -10,7 +10,7 @@ use std::collections::HashMap;
 const COLOUR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 /// Bytes from one draw's numbers for the shader to the next one's.
-pub const UNIFORMS: usize = 512;
+pub const UNIFORMS: usize = 768;
 
 /// What a render pipeline is made for.
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -55,6 +55,8 @@ pub struct Part {
     pub size: (u32, u32),
     /// What becomes of the colours, as copy.wgsl numbers it.
     pub how: u32,
+    /// It is the depth that is copied.
+    pub depth: bool,
     /// How much is taken of the line before, the line itself and the one after it: against flickering.
     pub lines: [f32; 3],
 }
@@ -147,6 +149,8 @@ struct Copier {
     /// How many there are in the picture.
     lines: f32,
     pipeline: wgpu::RenderPipeline,
+    /// The same for depth.
+    deep: wgpu::RenderPipeline,
     sampler: wgpu::Sampler,
 }
 
@@ -206,7 +210,7 @@ impl Painter {
         let sampled = wgpu::TextureUsages::TEXTURE_BINDING;
         let mut p = Painter {
             target: target("the console's picture", COLOUR, sampled),
-            depth: target("its depth", DEPTH, wgpu::TextureUsages::empty()),
+            depth: target("its depth", DEPTH, sampled),
             device,
             queue,
             screens,
@@ -259,13 +263,13 @@ impl Painter {
                         .insert(number, texture.create_view(&Default::default()));
                     self.copies.insert(number, part.size);
                 }
-                self.copier.copy(
-                    &self.device,
-                    &self.queue,
-                    &self.target,
-                    &self.views[&number],
-                    &part,
-                );
+                let from = if part.depth {
+                    &self.depth
+                } else {
+                    &self.target
+                };
+                let to = &self.views[&number];
+                self.copier.copy(&self.device, &self.queue, from, to, &part);
             }
             Order::Show { part, address } => {
                 let size = extent(part.size.0, part.size.1);
@@ -635,30 +639,32 @@ fn blend(mode: u32) -> Option<wgpu::BlendState> {
 impl Copier {
     fn new(device: &wgpu::Device, scale: u32) -> Copier {
         let module = device.create_shader_module(wgpu::include_wgsl!("copy.wgsl"));
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("copy"),
-            layout: None,
-            vertex: wgpu::VertexState {
-                module: &module,
-                entry_point: Some("corner"),
-                compilation_options: Default::default(),
-                buffers: &[],
-            },
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::TriangleStrip,
-                ..Default::default()
-            },
-            depth_stencil: None,
-            multisample: Default::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: &module,
-                entry_point: Some("colour"),
-                compilation_options: Default::default(),
-                targets: &[Some(COLOUR.into())],
-            }),
-            multiview_mask: None,
-            cache: None,
-        });
+        let pipeline = |fragment| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("copy"),
+                layout: None,
+                vertex: wgpu::VertexState {
+                    module: &module,
+                    entry_point: Some("corner"),
+                    compilation_options: Default::default(),
+                    buffers: &[],
+                },
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleStrip,
+                    ..Default::default()
+                },
+                depth_stencil: None,
+                multisample: Default::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module: &module,
+                    entry_point: Some(fragment),
+                    compilation_options: Default::default(),
+                    targets: &[Some(COLOUR.into())],
+                }),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
@@ -666,7 +672,8 @@ impl Copier {
         });
         Copier {
             lines: HEIGHT * scale as f32,
-            pipeline,
+            pipeline: pipeline("colour"),
+            deep: pipeline("depth"),
             sampler,
         }
     }
@@ -694,14 +701,20 @@ impl Copier {
         let bytes: Vec<u8> = numbers.flat_map(u32::to_le_bytes).collect();
         queue.write_buffer(&uniforms, 0, &bytes);
         let entry = |binding, resource| wgpu::BindGroupEntry { binding, resource };
+        let from = wgpu::BindingResource::TextureView(from);
+        let mut entries = vec![entry(0, uniforms.as_entire_binding())];
+        let pipeline = if part.depth {
+            entries.push(entry(3, from));
+            &self.deep
+        } else {
+            entries.push(entry(1, from));
+            entries.push(entry(2, wgpu::BindingResource::Sampler(&self.sampler)));
+            &self.pipeline
+        };
         let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: None,
-            layout: &self.pipeline.get_bind_group_layout(0),
-            entries: &[
-                entry(0, uniforms.as_entire_binding()),
-                entry(1, wgpu::BindingResource::TextureView(from)),
-                entry(2, wgpu::BindingResource::Sampler(&self.sampler)),
-            ],
+            layout: &pipeline.get_bind_group_layout(0),
+            entries: &entries,
         });
         let mut encoder = device.create_command_encoder(&Default::default());
         {
@@ -718,7 +731,7 @@ impl Copier {
                 })],
                 ..Default::default()
             });
-            pass.set_pipeline(&self.pipeline);
+            pass.set_pipeline(pipeline);
             pass.set_bind_group(0, &group, &[]);
             pass.draw(0..4, 0..1);
         }

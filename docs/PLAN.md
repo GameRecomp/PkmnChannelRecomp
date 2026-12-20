@@ -32,8 +32,8 @@ loading it, languages but English, a real GPU, a sound device, a gamepad. Next: 
   - [x] the TEV as WGSL, a shader for each setting; depth from a texture
   - [x] copies to textures and to the screen, on the GPU only
   - [x] pictures of scripted runs
-  - [ ] copies the game reads back (the painting programs); copies of depth
-  - [ ] fog, indirect textures: no draw used them so far, and nothing tells if one does
+  - [ ] copies the game reads back (the painting programs)
+  - [x] fog, indirect textures, copies of depth: tested by themselves, as no scene seen so far uses them; a run tells if one does
   - [x] the GPU on a thread of its own; about 1.4 times the console's speed in the opening's meadow, in a virtual machine
   - [ ] compared with the console's pictures by somebody who knows them; speed on a real GPU
   - [ ] vertices on another thread than the game: they are half of its time

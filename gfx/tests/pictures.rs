@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! Draws with the GPU and looks at the pixels. Where there is no GPU (nor a program that does as if), there
-//! is nothing to test.
+//! is nothing to test. `WGPU_BACKEND` chooses the way: what Vulkan takes is not always right for OpenGL.
 
 use rc_gfx::{Hand, Pixels, Renderer, Screens};
 use rc_hw::gx::{Draw, Drawer, State};
@@ -80,7 +80,8 @@ struct Bench {
 
 impl Bench {
     fn new() -> Option<Bench> {
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let instance =
+            wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
         let adapter = pollster::block_on(instance.request_adapter(&Default::default())).ok()?;
         let (device, queue) =
             pollster::block_on(adapter.request_device(&Default::default())).ok()?;
@@ -309,5 +310,112 @@ fn lines_are_mixed() {
         "{} {}",
         line(239),
         line(240)
+    );
+}
+
+/// A coordinate from the vertices, and a stage that reads its texture with it.
+fn with_coordinates(s: &mut State) {
+    s.cp[0x60] = 1;
+    s.cp[0x70] |= 1 << 21 | 4 << 22;
+    s.xf[0x103f] = 1;
+    s.xf[0x1040] = 5 << 7;
+    s.bp[0] = 1;
+    s.bp[0x28] = 0x40;
+}
+
+/// In the middle of the fog a colour is half its own; with the steeper curve nearly nothing is left.
+#[test]
+fn fog_hides_what_is_far() {
+    let Some(mut b) = Bench::new() else { return };
+    let mut s = plain();
+    b.show(&s);
+    // The depth itself, from 0 to 1: the number it is taken times is 1, and it begins at 0.
+    s.bp[0xee] = 127 << 11;
+    s.bp[0xf2] = 0x00_00ff;
+    let mut seen = |how: u32| {
+        s.bp[0xf1] = how << 21 | 1 << 20;
+        // (-1 is near, 0 far.)
+        b.quad(&mut s, &quad([-1.0, 1.0, 1.0, -1.0], -0.5, RED, false));
+        at(&b.show(&s), 320, 240)
+    };
+    assert_eq!(seen(0), [255, 0, 0]);
+    let [r, g, blue] = seen(2);
+    assert!(
+        (126..=128).contains(&r) && g == 0 && (126..=128).contains(&blue),
+        "{r} {blue}"
+    );
+    assert!(seen(4)[0] < 20);
+    assert!(seen(6)[0] > 235);
+}
+
+/// A texture moves another one's coordinate by four texels: what was red is white.
+#[test]
+fn a_texture_moves_another_ones_coordinate() {
+    let Some(mut b) = Bench::new() else { return };
+    let mut s = plain();
+    with_coordinates(&mut s);
+    const MOVER: u32 = TEXTURE + 0x1000;
+    for block in 0..4 {
+        let colour: u16 = if block % 2 == 0 { 0xf800 } else { 0xffff };
+        for i in 0..16 {
+            let to = TEXTURE + block * 32 + i * 2;
+            b.ram.set_number(to, 2, colour.into());
+        }
+    }
+    // Intensity and alpha of 8 bits each, alpha first: the first number is 4.
+    for i in 0..64 {
+        b.ram.set_number(MOVER + 2 * i, 2, 0x0400);
+    }
+    for (unit, place, format) in [(0, TEXTURE, 4), (1, MOVER, 3)] {
+        s.bp[0x80 + unit] = 1 | 1 << 2;
+        s.bp[0x88 + unit] = 7 | 7 << 10 | format << 20;
+        s.bp[0x94 + unit] = place >> 5;
+    }
+    (s.bp[0x30], s.bp[0x31]) = (7, 7);
+    s.bp[0xc0] = 15 << 12 | 15 << 8 | 15 << 4 | 8 | 1 << 19;
+    b.show(&s);
+    let all = quad([-1.0, 1.0, 1.0, -1.0], -0.5, RED, true);
+    b.quad(&mut s, &all);
+    let p = b.show(&s);
+    assert_eq!(
+        (at(&p, 100, 100), at(&p, 500, 100)),
+        ([255, 0, 0], [255; 3])
+    );
+    // One such texture, in unit 1, with the same coordinate. The matrix has a half at its first place, times 2.
+    s.bp[0] |= 1 << 16;
+    s.bp[0x27] = 1;
+    (s.bp[0x06], s.bp[0x07], s.bp[0x08]) = (0x200 | 2 << 22, 0, 1 << 22);
+    s.bp[0x10] = 1 << 9;
+    b.quad(&mut s, &all);
+    let p = b.show(&s);
+    assert_eq!(
+        (at(&p, 100, 100), at(&p, 500, 100)),
+        ([255; 3], [255, 0, 0])
+    );
+}
+
+/// Depth becomes a texture, its upper byte as intensity.
+#[test]
+fn a_copy_of_depth() {
+    let Some(mut b) = Bench::new() else { return };
+    let mut s = plain();
+    s.bp[0x40] = 1 | 7 << 1 | 16;
+    b.show(&s);
+    b.quad(&mut s, &quad([-1.0, 1.0, 1.0, -1.0], -0.5, GREEN, false));
+    s.bp[0x43] = 3;
+    s.bp[0x4b] = TEXTURE >> 5;
+    b.renderer.copy(&b.ram, &s, 1 << 4 | 1 << 11);
+    s.bp[0x43] = 0;
+    s.bp[0x4b] = SHOWN >> 5;
+    with_coordinates(&mut s);
+    s.bp[0x88] = 639 | 479 << 10 | 1 << 20;
+    s.bp[0x94] = TEXTURE >> 5;
+    (s.bp[0x30], s.bp[0x31]) = (639, 479);
+    s.bp[0xc0] = 15 << 12 | 15 << 8 | 15 << 4 | 8 | 1 << 19;
+    b.quad(&mut s, &quad([-1.0, 1.0, 1.0, -1.0], -0.5, RED, true));
+    let [r, g, blue] = at(&b.show(&s), 320, 240);
+    assert!(
+        (127..=128).contains(&r) && r == g && g == blue,
+        "{r} {g} {blue}"
     );
 }
