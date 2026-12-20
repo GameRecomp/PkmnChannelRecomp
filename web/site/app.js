@@ -6,16 +6,21 @@ import { text, translatePage } from './i18n.js';
 import { playHere } from './player.js';
 
 const $ = (id) => document.getElementById(id);
-const FOLDER = 'PkmnChannelRecomp';
+const NAME = 'PkmnChannelRecomp';
 
-/* The processors whose code each program wants (rc_lift::Target). */
-const MACHINES = {
-  windows: ['x86_64-windows'],
-  'windows-arm64': ['arm64'],
-  linux: ['x86_64-sysv'],
-  'linux-arm64': ['arm64'],
-  macos: ['arm64-apple', 'x86_64-sysv'],
+/* What each program is: the processors whose code it wants (rc_lift::Target), where its files go, and how (worker.js).
+   Where no program may make code, the program alone is of no use. */
+const PROGRAMS = {
+  windows: { machines: ['x86_64-windows'] },
+  'windows-arm64': { machines: ['arm64'] },
+  linux: { machines: ['x86_64-sysv'], how: 'appimage', end: 'AppImage' },
+  'linux-arm64': { machines: ['arm64'], how: 'appimage', end: 'AppImage' },
+  macos: { machines: ['arm64-apple', 'x86_64-sysv'], folder: 'PkmnChannel.app/Contents/Resources' },
+  android: { machines: ['arm64', 'x86_64-sysv'], folder: 'assets', how: 'app', end: 'apk' },
+  ios: { machines: ['arm64-apple'], folder: 'Payload/PkmnChannel.app', how: 'room', end: 'ipa', never: true },
+  switch: { machines: ['arm64'], folder: 'switch/pkmnchannelrecomp', how: 'room', never: true },
 };
+const fileOf = (b) => `${NAME}-${b}.${PROGRAMS[b].end || 'zip'}`;
 
 let platforms = {};
 let file = null;
@@ -95,15 +100,18 @@ function update() {
   const b = build();
   const there = b && platforms[b];
   const web = b === 'web';
-  for (const id of ['start', 'alone', 'notes']) $(id).hidden = web;
+  const never = !!PROGRAMS[b]?.never;
+  for (const id of ['start', 'notes']) $(id).hidden = web;
+  for (const id of ['alone', 'note-alone']) $(id).hidden = web || never;
+  $('note-never').hidden = !never;
   for (const id of ['play', 'play-note']) $(id).hidden = !web;
   $('start').disabled = busy || !good || !there;
   $('play').disabled = busy || !good || !there;
   $('choose').disabled = busy;
   $('alone').classList.toggle('off', !there);
   if (there && !web) {
-    $('alone').href = `templates/${FOLDER}-${b}.zip`;
-    $('alone').download = `${FOLDER}-${b}.zip`;
+    $('alone').href = `templates/${fileOf(b)}`;
+    $('alone').download = fileOf(b);
   } else {
     $('alone').removeAttribute('href');
   }
@@ -128,8 +136,8 @@ async function convert() {
   $('progress').hidden = false;
   $('progress').scrollIntoView({ block: 'nearest' });
   update();
-  const machines = MACHINES[b];
-  const list = [...machines.map((m) => text('translated', m)), text('read')];
+  const { machines, folder = NAME, how = 'files' } = PROGRAMS[b];
+  const list = [...machines.map((m) => text('translated', m)), text('read'), text('packed')];
   $('stages').replaceChildren(...list.map((line) => {
     const li = document.createElement('li');
     li.textContent = line;
@@ -144,17 +152,17 @@ async function convert() {
   };
   hear({ stage: 0, part: 0 });
   try {
-    const answer = await fetch(`templates/${FOLDER}-${b}.zip`);
+    const answer = await fetch(`templates/${fileOf(b)}`);
     if (!answer.ok) throw new Error(`${text('no_program')} (${answer.status})`);
     const template = await answer.arrayBuffer();
-    const { pieces, codes, known } = await job({ do: 'convert', template, folder: FOLDER, machines }, hear);
+    const { pieces, codes, known } = await job({ do: 'convert', template, folder, machines, how }, hear);
     const between = [file, ...codes];
     const parts = pieces.flatMap((piece, i) => (i < between.length ? [piece, between[i]] : [piece]));
-    const archive = new Blob(parts, { type: 'application/zip' });
+    const archive = new Blob(parts, { type: how === 'app' ? 'application/vnd.android.package-archive' : 'application/octet-stream' });
     const a = $('download');
     if (a.href) URL.revokeObjectURL(a.href);
     a.href = URL.createObjectURL(archive);
-    a.download = `${FOLDER}-${b}.zip`;
+    a.download = fileOf(b);
     a.textContent = `${text('save')} ${a.download} (${mib(archive.size)})`;
     $('result-image').textContent = known === null ? '' : text(known ? 'image_known' : 'image_unknown');
     $('result-image').className = `state ${known ? 'good' : ''}`;

@@ -2,8 +2,8 @@
 
 <p align="center"><img src="tools/icons/pkmnchannel.svg" width="128" height="128" alt=""></p>
 
-**Play *Pkmn Channel* (GameCube, 2003) natively on Windows, Linux (x86-64 and ARM64) and macOS**, from an image of your own
-disc, in English, German, French, Spanish or Italian.
+**Play *Pkmn Channel* (GameCube, 2003) natively on Windows, Linux (x86-64 and ARM64), macOS, Android, iOS and the Nintendo Switch,
+or right in the browser**, from an image of your own disc, in English, German, French, Spanish or Italian.
 
 **→ [Open the converter in your browser](https://gamerecomp.github.io/PkmnChannelRecomp/)**: choose your system and your disc
 image, and it builds the game for you. Nothing is uploaded.
@@ -28,18 +28,35 @@ made an ISO first. Other versions of the game are not supported yet.
 ## State
 
 **Early.** Everything the game needs of the console is there. It was played step by step through the title, the opening, the first
-day, saving and loading, and into the second day; nobody has played it to its end yet. So far it was tried on Linux only: the
-programs for Windows, macOS and ARM64 are built, but nobody has reported on them yet. What works and what comes next:
+day, saving and loading, and into the second day; nobody has played it to its end yet. What works and what comes next:
 [docs/PLAN.md](docs/PLAN.md).
+
+| System | How far it was tried |
+|---|---|
+| Linux (x86-64) | played |
+| Browser | Firefox, up to the title's menu; on a slow computer pictures are left out |
+| Nintendo Switch (homebrew) | built, not yet tried on a console |
+| Windows, macOS, Linux (ARM64), Android, iOS | not yet: they are built, and nobody has reported on them |
 
 ## Playing
 
 On the [converter page](https://gamerecomp.github.io/PkmnChannelRecomp/) there are two ways:
 
-- **Convert:** choose your image and get one ZIP with the program, the image and the translated code. Unpack it and start
-  `pkmnchannel`.
+- **Convert:** choose your system and your image and get the program, the image and the translated code in one file:
+
+  | System | What you get |
+  |---|---|
+  | Windows | a ZIP: unpack it, start `pkmnchannel` |
+  | Linux | an AppImage, one file with everything in it: allow it to be run, start it |
+  | macOS | a ZIP with an app |
+  | Android | an APK to install |
+  | iOS | an IPA, to be signed and installed with a tool as AltStore or Sideloadly |
+  | Nintendo Switch | a ZIP for the SD card, for a console that runs homebrew |
+  | Browser | nothing: the game starts in the page |
+
 - **Program only:** a small download with nothing of the game in it. It asks for your image when it starts, or finds it beside
-  itself, and translates the code then. That takes a few seconds, once.
+  itself, and translates the code then. That takes a few seconds, once. iOS and the Switch
+  let no program translate code, so there is none for them.
 
 At the start the game asks for 50 or 60 Hz: 60 is right for today's screens. The memory card is new at first, so the game offers to format it.
 
@@ -58,19 +75,20 @@ can be changed in the settings.
 | settings | | a fourth finger | Esc |
 | full screen, 4:3 or 16:9 | | | F11, F10 |
 
-On a gamepad, Back opens the settings. START held for two seconds skips a video.
+On a gamepad, Back opens the settings. Holding START, A, the left mouse button or a finger for two seconds skips a video; a ring shows how long is left.
 
 ## Improvements over the original
 
 The game itself is the original's; around it, the program adds a few things:
 
-- **Widescreen:** 16:9 shows more of the world at the sides, and nothing is stretched. By itself it follows the window's shape.
-- **Resolution:** up to eight times the console's, with smoother small textures.
+- **Widescreen:** the picture is as wide as the window, up to 32:9. It shows more of the world at the sides, and nothing is stretched.
+- **Resolution:** as many pixels as the window has, or up to eight times the console's, with smoother small textures.
 - **Mouse and touch:** they move the game's hand directly, and the system's pointer looks like it, so it follows without delay. In menus
   without a hand, dragging is the stick.
 - **Settings over the game:** picture, sound, controls, rumble, surround sound and language in one place, opened at any time or with "Settings" in the game's
   own options. The game stands still meanwhile.
 - **Videos can be skipped.**
+- **The speed and the pictures a second** can be shown.
 
 ## Your files
 
@@ -81,6 +99,9 @@ The memory card and `settings.json`, which can be edited too, are in
 | Linux | `~/.local/share/pkmnchannelrecomp` |
 | Windows | `%APPDATA%\pkmnchannelrecomp` |
 | macOS | `~/Library/Application Support/pkmnchannelrecomp` |
+| Android, iOS | the app's own: they go when it is removed |
+| Nintendo Switch | `switch/pkmnchannelrecomp` on the SD card |
+| Browser | the browser's storage for the page |
 
 ## For developers
 

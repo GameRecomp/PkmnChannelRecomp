@@ -4,7 +4,7 @@
 #
 #   tools/build-web.sh SITE_DIR [TEMPLATE_DIR]
 #
-# TEMPLATE_DIR holds PkmnChannelRecomp-<system>.zip, the program without the game, for the systems of platforms.json
+# TEMPLATE_DIR holds PkmnChannelRecomp-<system>.zip (linux: .AppImage, android: .apk, ios: .ipa), the program without the game, for the systems of platforms.json
 # (tools/template.sh, .github/workflows/pages.yml). A system without one is off on the site.
 #
 # Needs the target wasm32-unknown-unknown and the wasm-bindgen-cli of the version in Cargo.lock.
@@ -18,7 +18,7 @@ if [[ "$want" != "$have" ]]; then
   echo "build-web: wasm-bindgen $have, Cargo.lock has $want (cargo install wasm-bindgen-cli --version $want --locked)" >&2
   exit 1
 fi
-cargo build --locked --profile web --target wasm32-unknown-unknown -p pkmnchannel-web
+cargo build --locked --profile web --target wasm32-unknown-unknown -p pkmnchannel-web --lib
 rm -rf "$site"
 mkdir -p "$site/templates"
 # (--keep-lld-exports: the page puts the game's code into the table of functions.)
@@ -36,7 +36,8 @@ from pathlib import Path
 site, templates = Path(sys.argv[1]), Path(sys.argv[2] or '/nonexistent')
 on = json.loads(Path('platforms.json').read_text())
 for system in [s for s in on if s != 'web']:
-    template = templates / f'PkmnChannelRecomp-{system}.zip'
+    end = {'android': 'apk', 'ios': 'ipa', 'linux': 'AppImage', 'linux-arm64': 'AppImage'}.get(system, 'zip')
+    template = templates / f'PkmnChannelRecomp-{system}.{end}'
     if on[system] and template.is_file():
         shutil.copy(template, site / 'templates')
     elif on[system]:

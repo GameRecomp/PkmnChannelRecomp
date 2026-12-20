@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
 // The work of the converter page, beside it so that it stays alive: the module (web/src) reads the
 // player's file here, where it may wait for it. Each message is a task and gets one answer.
-import init, { take, executable, translate, checksum, checksum_of, is_known, around } from './pkmnchannel_web.js';
+import init, {
+  take, executable, translate, checksum, checksum_of, is_known, around, around_app, around_appimage, filled,
+} from './pkmnchannel_web.js';
 
 const ready = init({ module_or_path: new URL('pkmnchannel_web_bg.wasm', import.meta.url) });
 const reader = new FileReaderSync();
@@ -16,8 +18,10 @@ const tasks = {
     program = executable(file.size);
     return {};
   },
-  /* What goes around the player's file in the archive, and the translated code. */
-  convert({ template, folder, machines }) {
+  /* What goes around the player's file in the archive, and the translated code. `how`: the code as files beside the image
+     (`files`), the same in an app that is signed (`app`) or in an AppImage (`appimage`), or the code within the program
+     (`room`). */
+  convert({ template, folder, machines, how }) {
     const codes = machines.map((machine, i) => {
       stage = i;
       return translate(program, machine);
@@ -26,10 +30,17 @@ const tasks = {
     const sum = checksum(file.size);
     const head = new Uint8Array(reader.readAsArrayBuffer(file.slice(0, 4)));
     const packed = head[0] === 0x01 && head[1] === 0xc0 && head[2] === 0x0b && head[3] === 0xb1;
-    const names = [`${folder}/game.${packed ? 'gcz' : 'iso'}`, ...machines.map((m) => `${folder}/code-${m}.blob`)];
-    const sizes = [file.size, ...codes.map((c) => c.length)];
-    const sums = [sum, ...codes.map((c) => checksum_of(c))];
-    const pieces = around(new Uint8Array(template), names, new Float64Array(sizes), new Uint32Array(sums));
+    let archive = new Uint8Array(template);
+    if (how === 'room') archive = filled(archive, codes.pop());
+    const names = [`${folder}/game.${packed ? 'gcz' : 'iso'}`, ...codes.map((_, i) => `${folder}/code-${machines[i]}.blob`)];
+    const sizes = new Float64Array([file.size, ...codes.map((c) => c.length)]);
+    const sums = new Uint32Array([sum, ...codes.map((c) => checksum_of(c))]);
+    stage += 1;
+    if (how === 'appimage') {
+      const bare = names.map((n) => n.slice(folder.length + 1));
+      return { pieces: around_appimage(archive, bare, file.size, codes), codes: [], known: packed ? null : is_known(sum) };
+    }
+    const pieces = how === 'app' ? around_app(archive, names, sizes, sums, codes) : around(archive, names, sizes, sums);
     /* (A packed image has another checksum than the disc: nothing is known of it then.) */
     return { pieces, codes, known: packed ? null : is_known(sum) };
   },

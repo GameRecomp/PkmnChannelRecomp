@@ -2,8 +2,11 @@
 //! What the converter page (`web/site`) does with the player's disc image, in a worker of the browser: look whether it is
 //! the game, translate its code, and say how both go into a program's archive. Nothing leaves the player's machine.
 
+mod apk;
+pub mod appimage;
 #[cfg(target_family = "wasm")]
 mod play;
+mod room;
 mod zip;
 
 use js_sys::{Array, Function, Uint8Array};
@@ -180,6 +183,17 @@ pub fn around(
     sizes: &[f64],
     sums: &[u32],
 ) -> Result<Array, String> {
+    let made = parts(archive, names, sizes, sums, 1)?;
+    Ok(array(&made))
+}
+
+fn parts(
+    archive: &[u8],
+    names: Vec<String>,
+    sizes: &[f64],
+    sums: &[u32],
+    whole: usize,
+) -> Result<Vec<Vec<u8>>, String> {
     let entries: Option<Vec<_>> = names
         .into_iter()
         .zip(sizes.iter().zip(sums))
@@ -188,12 +202,90 @@ pub fn around(
             Some(zip::Entry { name, size, crc })
         })
         .collect();
-    let made = entries.and_then(|e| zip::around(archive, &e));
-    let made = made.ok_or("the program's archive cannot be added to")?;
-    Ok(made
+    let made = entries.and_then(|e| zip::around(archive, &e, whole));
+    made.ok_or_else(|| "the program's archive cannot be added to".to_owned())
+}
+
+fn array(parts: &[Vec<u8>]) -> Array {
+    parts
         .iter()
         .map(|p| Uint8Array::from(p.as_slice()))
-        .collect())
+        .collect()
+}
+
+/// The same for an AppImage of ours: two parts, between which the player's file goes. `codes` are the other files.
+#[wasm_bindgen]
+pub fn around_appimage(
+    image: &[u8],
+    names: Vec<String>,
+    size: f64,
+    codes: Vec<Uint8Array>,
+) -> Result<Array, String> {
+    let (runtime, mut files) = appimage::open(image).ok_or("this is no AppImage of ours")?;
+    let all = std::iter::once(appimage::Data::Elsewhere(size as u64));
+    let all = all.chain(codes.iter().map(|c| appimage::Data::Here(c.to_vec())));
+    files.extend(
+        names
+            .into_iter()
+            .zip(all)
+            .map(|(name, data)| appimage::File {
+                name,
+                mode: 0o644,
+                data,
+            }),
+    );
+    let made = appimage::around(runtime, files).ok_or("the AppImage gets too large")?;
+    Ok(array(&made))
+}
+
+/// An archive whose program has the translated code in it.
+#[wasm_bindgen]
+pub fn filled(mut archive: Vec<u8>, code: &[u8]) -> Result<Vec<u8>, String> {
+    room::fill(&mut archive, code)?;
+    Ok(archive)
+}
+
+/// [`around`] for an Android app, signed: the first of the files is the player's, of `sizes[0]` bytes, the others are
+/// `codes`.
+#[wasm_bindgen]
+pub fn around_app(
+    app: &[u8],
+    names: Vec<String>,
+    sizes: &[f64],
+    sums: &[u32],
+    codes: Vec<Uint8Array>,
+) -> Result<Array, String> {
+    let app = apk::unsigned(app).ok_or("this is no app")?;
+    let mut made = parts(&app, names, sizes, sums, 4096)?;
+    let last = made.pop().ok_or("this is no app")?;
+    let mut digests = apk::Digests::default();
+    let mut at = 0;
+    for (i, before) in made.iter().enumerate() {
+        digests.add(before);
+        at += before.len() as u64;
+        if i == 0 {
+            let size = sizes[0] as u64;
+            let mut from = 0;
+            while from < size {
+                let n = (size - from).min(8 * PART as u64) as usize;
+                let given = part(from, n).map_err(|e| e.to_string())?;
+                if given.is_empty() {
+                    return Err("the file is shorter than it was".to_owned());
+                }
+                digests.add(&given);
+                from += given.len() as u64;
+                tell(from as f64, size as f64);
+            }
+            at += size;
+        } else {
+            let code = codes[i - 1].to_vec();
+            digests.add(&code);
+            at += code.len() as u64;
+        }
+    }
+    let at = u32::try_from(at).map_err(|_| "the app is too large")?;
+    made.push(apk::sign(digests, at, &last).ok_or("the app cannot be signed")?);
+    Ok(array(&made))
 }
 
 #[cfg(test)]

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: MIT -->
+<!-- The app's icon: tools/icons/pkmnchannel.svg as a vector drawable. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="100" android:viewportHeight="100">
+    <path android:fillColor="#FF1B2850" android:pathData="M0,0 H100 V100 H0 Z" />
+    <group android:translateX="18" android:translateY="17">
+        <path android:strokeColor="#FFFFCB05" android:strokeWidth="4" android:strokeLineCap="round"
+            android:strokeLineJoin="round" android:pathData="M22,4 L32,16 L42,4" />
+        <path android:fillColor="#FF8FC9EE"
+            android:pathData="M13,15 h38 a9,9 0 0 1 9,9 v25 a9,9 0 0 1 -9,9 h-38 a9,9 0 0 1 -9,-9 v-25 a9,9 0 0 1 9,-9 z" />
+        <path android:fillColor="#FF10152A"
+            android:pathData="M16,21 h32 a6,6 0 0 1 6,6 v15 a6,6 0 0 1 -6,6 h-32 a6,6 0 0 1 -6,-6 v-15 a6,6 0 0 1 6,-6 z" />
+        <path android:fillColor="#FFFFCB05" android:pathData="M27,27 l13,7.5 -13,7.5 z" />
+    </group>
+</vector>

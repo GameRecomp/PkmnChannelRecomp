@@ -26,7 +26,7 @@ optimised in them too.
 | `--steps` | after `--headless <seconds>` the run goes on by lines of the standard input, below |
 | `--sound <file>` | its sound as a WAV file |
 | `--user <folder>` | where the memory card is; without a window nowhere if not given |
-| `--scale <n>` | n times as many pixels each way (in the window 2 with a GPU, else 1) |
+| `--scale <n>` | n times as many pixels each way (in the window as many as it has) |
 | `--original` | textures as the console reads them |
 | `--wide` | a wide picture, 16 to 9: more is seen at the sides, nothing is stretched. F10 switches it. Places in a script stay parts of the picture, so others are there |
 | `--fullscreen` | F11 and Alt+Enter switch it |
@@ -48,7 +48,9 @@ without moving is A.
 The system's own pointer has the hand's look, so it is where the mouse is at once. When the stick or a finger moves the hand, the game draws it as
 always. Whoever was used last has the hand: after a button of the controller the game may put it on an answer, after the mouse it stays there.
 
-**START held for two seconds ends a video.** A shorter press in a video is given to the game when START is let go.
+**START, A, the left mouse button or a finger held for two seconds ends a video**, and a ring in the corner fills meanwhile. A shorter
+press in a video is given to the game when it is let go. While the game shows its hand, A and the pointer are for that, and only START
+ends a video.
 
 **Esc**, a gamepad's Back or a fourth finger opens the options menu (`app/src/menu.rs`), and the game stands still. So does "Settings" in the options of
 the game's title. Its settings are in `settings.json` in
@@ -56,10 +58,11 @@ the player's folder, written when the menu is closed:
 
 | Setting | What |
 |---|---|
-| `fullscreen`, `show_speed` | F11; how fast the game goes, in a corner |
-| `aspect` | `auto`: what fills more of the window; `4:3`; `16:9`. F10 goes from one of the last two to the other |
+| `fullscreen` | F11 |
+| `show_speed`, `show_fps` | in a corner: how fast the game goes, in percent; how many pictures a second it shows |
+| `aspect` | `auto`: as wide as the window, from 4:3 to 32:9; `4:3`; `16:9`. F10 goes from one of the last two to the other |
 | `disc` | the image the player has chosen; one that is beside the program goes before it |
-| `resolution` | as `--scale`; 0: 2 with a GPU, else 1 |
+| `resolution` | as `--scale`; 0: as many pixels as the picture has in the window, rounded up (1 if there is no GPU) |
 | `smooth_textures` | `false` is `--original` |
 | `volume` | 0 to 100 |
 | `surround` | the game mixes for surround sound |
@@ -129,6 +132,17 @@ python3 -m http.server -d target/site
 
 `.github/workflows/pages.yml` makes the programs for all systems of `platforms.json` and publishes the page with each push to `main`. Playing in the
 browser needs no server either: the program, the translator and the page are one set of files.
+
+## Android, iOS, the Switch
+
+```sh
+ANDROID_HOME=~/Android/Sdk tools/build-android.sh target/shell.apk web arm64-v8a x86_64   # needs the NDK and a JDK
+docker run --rm -v "$PWD":/src -w /src devkitpro/devkita64 tools/build-switch.sh target/shell.nro
+tools/template.sh target/shell.apk android target/templates                              # the same with `switch`, and `ios`
+```
+
+iOS can be built on a Mac only: `cargo build --release -p pkmnchannel --target aarch64-apple-ios --features bundled-sdl,code-in-program`
+(`cargo check` works anywhere). The workflow pins the Switch's image by its digest.
 
 ## Releases
 

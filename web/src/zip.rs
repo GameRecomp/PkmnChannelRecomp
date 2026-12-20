@@ -28,7 +28,9 @@ const UTF8: u16 = 1 << 11;
 
 /// What stands before each new file, and last what stands after them all. None: `archive` is no archive we can add to, or
 /// it gets too large.
-pub fn around(archive: &[u8], entries: &[Entry]) -> Option<Vec<Vec<u8>>> {
+///
+/// Each file's data begins at a multiple of `whole`: Android wants that of its apps.
+pub fn around(archive: &[u8], entries: &[Entry], whole: usize) -> Option<Vec<Vec<u8>>> {
     let tail = archive.len().checked_sub(TAIL)?;
     let end = &archive[tail..];
     let word = |at: usize| u32::from_le_bytes(end[at..at + 4].try_into().expect("four"));
@@ -57,18 +59,31 @@ pub fn around(archive: &[u8], entries: &[Entry]) -> Option<Vec<Vec<u8>>> {
             head.extend(v.to_le_bytes());
         }
         head.extend(u16::try_from(e.name.len()).ok()?.to_le_bytes());
-        head.extend(0u16.to_le_bytes());
         let local = before.len();
         before.extend(LOCAL.to_le_bytes());
         before.extend(&head);
+        // (Something is put between the name and the data: at least the four bytes that say what it is.)
+        let data = (at as usize + 30 + e.name.len()) % whole;
+        let fill = match (whole - data) % whole {
+            0 => 0,
+            n if n < 4 => n + whole,
+            n => n,
+        };
+        before.extend(u16::try_from(fill).ok()?.to_le_bytes());
         before.extend(e.name.bytes());
+        if fill > 0 {
+            // (Android's own tool calls it so.)
+            before.extend(0xd935u16.to_le_bytes());
+            before.extend((fill as u16 - 4).to_le_bytes());
+            before.resize(before.len() + fill - 4, 0);
+        }
         at += (before.len() - local) as u64 + u64::from(e.size);
         out.push(std::mem::take(&mut before));
         central.extend(CENTRAL.to_le_bytes());
         central.extend(MADE.to_le_bytes());
         central.extend(&head);
-        // No remark, the first part, nothing about what is in it.
-        central.extend([0; 6]);
+        // Nothing after the name, no remark, the first part, nothing about what is in it.
+        central.extend([0; 8]);
         central.extend(RIGHTS.to_le_bytes());
         central.extend(offset.to_le_bytes());
         central.extend(e.name.bytes());
@@ -128,7 +143,7 @@ mod tests {
                 crc: 0,
             })
             .collect();
-        let around = around(zip, &entries).unwrap();
+        let around = around(zip, &entries, 1).unwrap();
         let data = files.iter().map(|f| f.1).chain([&[][..]]);
         around.iter().zip(data).fold(Vec::new(), |mut all, (a, d)| {
             all.extend(a);
@@ -153,7 +168,7 @@ mod tests {
 
     #[test]
     fn what_cannot_be_added_to() {
-        assert!(around(b"nothing", &[]).is_none());
+        assert!(around(b"nothing", &[], 1).is_none());
         let mut empty = END.to_le_bytes().to_vec();
         empty.resize(TAIL, 0);
         let large = || Entry {
@@ -161,10 +176,10 @@ mod tests {
             size: 3 << 30,
             crc: 0,
         };
-        assert!(around(&empty, &[large()]).is_some());
-        assert!(around(&empty, &[large(), large(), large()]).is_none());
+        assert!(around(&empty, &[large()], 1).is_some());
+        assert!(around(&empty, &[large(), large(), large()], 1).is_none());
         // A list that is not there.
         empty[16] = 1;
-        assert!(around(&empty, &[]).is_none());
+        assert!(around(&empty, &[], 1).is_none());
     }
 }

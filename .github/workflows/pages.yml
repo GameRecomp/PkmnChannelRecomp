@@ -64,9 +64,70 @@ jobs:
           path: build/templates
           if-no-files-found: error
 
+  android:
+    # (The runner has the Android SDK, the NDK and a JDK.)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,x86_64-linux-android
+      - uses: Swatinem/rust-cache@v2
+      - run: ANDROID_NDK_HOME=$ANDROID_NDK_LATEST_HOME tools/build-android.sh build/shell.apk web arm64-v8a x86_64
+      - run: tools/template.sh build/shell.apk android build/templates
+      - uses: actions/upload-artifact@v4
+        with:
+          name: template-android
+          path: build/templates
+          if-no-files-found: error
+
+  ios:
+    runs-on: macos-latest
+    env:
+      # (One for Rust and for SDL's C, which would else be made for the SDK's own: then it cannot be linked.)
+      IPHONEOS_DEPLOYMENT_TARGET: "14.0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+      - uses: Swatinem/rust-cache@v2
+      # (With room for the translated code: a program cannot make any there.)
+      - run: >
+          cargo build --release --locked -p pkmnchannel --target aarch64-apple-ios
+          --features bundled-sdl,code-in-program
+      - name: Template
+        run: |
+          export ICONS=$PWD/build/icons
+          mkdir -p "$ICONS"
+          for icon in 60x60@2x:120 60x60@3x:180 76x76@2x~ipad:152 83.5x83.5@2x~ipad:167; do
+            side=${icon#*:}
+            sips -s format png -z "$side" "$side" tools/icons/pkmnchannel.jpg --out "$ICONS/AppIcon${icon%:*}.png"
+          done
+          tools/template.sh target/aarch64-apple-ios/release/pkmnchannel ios build/templates
+      - uses: actions/upload-artifact@v4
+        with:
+          name: template-ios
+          path: build/templates
+          if-no-files-found: error
+
+  switch:
+    runs-on: ubuntu-latest
+    container:
+      image: devkitpro/devkita64@sha256:1fc388c3a0d34bd2045a6dadcb1020e069d5f876a187fd705de14b4440c00282
+    steps:
+      - uses: actions/checkout@v4
+      - run: tools/build-switch.sh build/shell.nro
+      - run: tools/template.sh build/shell.nro switch build/templates
+      - uses: actions/upload-artifact@v4
+        with:
+          name: template-switch
+          path: build/templates
+          if-no-files-found: error
+
   site:
     # Also if a system failed: the page offers it as off.
-    needs: program
+    needs: [program, android, ios, switch]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:

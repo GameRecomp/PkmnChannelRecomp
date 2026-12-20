@@ -53,7 +53,9 @@ program, the Pkmn mini, the later days; a real GPU, a sound device and a gamepad
   - [x] a converter page: the player's image, the program and the translated code in one archive; tried for Linux in Firefox
   - [x] the browser: WebAssembly of the game's code, wgpu with WebGL2; tried in Firefox up to the title's menu
   - [ ] the browser: how fast it is with a real GPU; other browsers; the sound heard
-  - [ ] Android, iOS, the Switch
+  - [x] Android, iOS and the Switch: built, the converter page fills them
+  - [x] Linux as an AppImage, one file with everything in it
+  - [ ] tried: Android and iOS on any device, the Switch on a console
   - [ ] tried on Windows, macOS and ARM64, which are only built and tested without the game so far
   - [ ] the other versions: each needs its disc, for the hashes and the patches' addresses
 
@@ -97,6 +99,11 @@ program, the Pkmn mini, the later days; a real GPU, a sound device and a gamepad
 | 2026-12-20 | **The mouse and the finger are the hand in the game** (asked for by the maintainer), by a patch that moves the game's own hand, not by making stick movements of the mouse's: it is where the pointer is at once. |
 | 2026-12-20 | **The painter pauses while the window's surface is set up anew** (`Quiet` in `platform/src/gpu.rs`): wgpu waits for the GPU to come to rest for that, and gave up, which ended the program, when the window was pulled larger while the painter went on. While it is pulled, the surface follows at most twenty times a second. |
 | 2026-12-20 | **START held for two seconds ends a video** (asked for by the maintainer), by the note the game itself makes at the last picture (`app/src/skip.rs`), so that its script ends the video as always. START waits in a video until it is let go, so that the game does not take the beginning of a long press for a short one. |
+| 2026-12-20 | **A, the left mouse button and a finger end a video too, and a ring shows it** (asked for by the maintainer). A waits as START does, but only where the game shows no hand: there a press must arrive at once. A finger that strays counts as held, but is no press when it is lifted. |
+| 2026-12-20 | **Auto is the window's own shape and size** (asked for by the maintainer), no longer the better one of 4 to 3 and 16 to 9, and no longer twice the console's pixels. Wider than 32 to 9 it does not get, and higher than 4 to 3 neither: the game's rooms are not made for that. |
+| 2026-12-20 | **A picture that was left out is never shown**: at its address there is an older one, and with every second one left out it was always the same old one. |
+| 2026-12-20 | **Linux gets an AppImage** (asked for by the maintainer, as TechnoMageRecomp): one file. The page writes the file system image itself, not compressed, so that the player's image goes into it as it is. |
+| 2026-12-20 | **On iOS and the Switch the code is part of the program**: neither lets a program make code. The program is built with room for it, and the page fills that. |
 | 2026-12-20 | **The system's pointer has the look of the game's hand** (asked for by the maintainer), instead of the hand in the picture, which comes a picture or two after the mouse. The hand is known by its place and by its texture being in the disc's files for it, not by an address: menus at the same place are never left out. |
 | 2026-12-20 | **Without a hand the pointer is dragged** (the maintainer's idea), in steps, each a push of the stick: those scenes are menus that go on by one for a push. |
 | 2026-12-20 | **The system's pointer is changed only for another look**, not for the hand's slight movement: it was made anew four times a second, which flickered. |

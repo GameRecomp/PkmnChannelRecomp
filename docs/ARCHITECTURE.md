@@ -107,7 +107,7 @@ A copy for the screen goes to `Screens` under its address, where the window find
 
 The window is the main thread's, as SDL demands. The game runs on a thread of its own, no faster than the console: after each
 quarter of a field it takes what the player does and sleeps until that time has come. After each field it hands over the
-picture the video interface shows; `present.wgsl` puts it on the window, 4 to 3, or 16 to 9. `sound.rs` is between the game's thread and
+picture the video interface shows; `present.wgsl` puts it on the window, in its own shape. `sound.rs` is between the game's thread and
 the sound device. The memory card is written to the player's folder once a second, if the game changed it.
 
 `settings.rs` keeps what the player has set, `menu.rs` is the options menu (what is where and what happens, without drawing, so that it can be tested),
@@ -116,6 +116,26 @@ of a second, to show it. The renderer takes another size or other textures when 
 
 `first.rs` has the window before the game: it asks for the disc's image if none is found (in the system's dialog, or dropped on the window), says what is
 wrong with one, and shows how far the code's translation is. The chosen image is kept in `settings.json`.
+
+**Too slow?** Then pictures are left out (`Pace`), up to a few in a row. The game draws every picture anew, so nothing is missing in the next one. Where
+one was left out the painter still has an older one: that must not be shown (`Renderer::stale`).
+
+### The systems
+
+`platform/` is the same for all: a window, its events, sound, the GPU. `sdl/` is for the desktop, Android and iOS, `horizon/` for the Switch (its
+system's libraries, OpenGL ES, no SDL), `web.rs` for the browser (no threads: `Runner::catch_up` runs the game in the page's turns).
+
+| | Where the code is | Where the image is |
+|---|---|---|
+| desktop | a file beside the program, or made by it | beside the program, or where the player says |
+| AppImage | in it, mounted as files | in it, or beside it |
+| macOS | in the app's `Resources` | there, or beside the app |
+| Android | in the APK, as it is | in the APK; or chosen, and copied to the app's folder |
+| iOS, Switch | in the program: `room.rs` keeps room for it, which the converter page fills | in the app's folder |
+| browser | made by the page, kept in its storage | the file the player chose |
+
+`shipped.rs` finds them. The page makes each package without unpacking anything: `web/src/zip.rs`, `apk.rs` (Android's signature), `appimage.rs` (a file system
+image, not compressed), `room.rs`.
 
 `headless.rs` is the same without a window and without waiting; the player is a script.
 
@@ -135,10 +155,11 @@ stays in the picture.
 script, and the menu is opened. What is set there is done by the game's own functions: a hook that sets another address lets the game go on there, and has it
 come back to where it was. Runs without a window leave all that to the game.
 
-`wide.rs`: a camera that is about to be used for the whole picture gets 16 to 9 for its ratio. All that the game makes of it follows: what is drawn at
+`wide.rs`: a camera that is about to be used for the whole picture gets the window's ratio, or 16 to 9. All that the game makes of it follows: what is drawn at
 the sides, where the hand can go and what it points at. What is flat and does not ask the camera is fitted by `gfx/src/wide.rs`: texts and films stay as
 wide as they were, fades and bars reach the new sides, the wipe's balls wait beside them. Such models are known by their files, which the manifest
-names; the disc drive notes where they come to (`gx::State::loaded`). The picture has a third more pixels from side to side then. While the painting program
+names; the disc drive notes where they come to (`gx::State::loaded`). The picture has as many more pixels from side to side. A ratio of
+ours has a mark in its last bits: a camera may still have the one from before the window was changed. While the painting program
 runs it is 4 to 3, since that reads back what it draws.
 
-`skip.rs`: where the game asks whether a video plays, the video is marked as done once START was held for two seconds.
+`skip.rs`: where the game asks whether a video plays, the video is marked as done once START was held for two seconds, or, without the game's hand in the picture, A, the left mouse button or a finger.
