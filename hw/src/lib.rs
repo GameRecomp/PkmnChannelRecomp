@@ -126,6 +126,11 @@ impl Console {
         self.exi.set_settings(kept)
     }
 
+    /// What the console's chip keeps about the first slot's card.
+    pub fn slot(&self) -> [u8; 12] {
+        self.exi.slot()
+    }
+
     /// The settings, if the game has changed them since the last time.
     pub fn settings_changed(&mut self) -> Option<&[u8]> {
         self.exi.settings_changed()

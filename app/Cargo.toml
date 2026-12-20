@@ -28,6 +28,7 @@ rc-lift.workspace = true
 rc-manifest.workspace = true
 rc-platform.workspace = true
 rc-runtime.workspace = true
+rc-save.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

@@ -154,6 +154,11 @@ impl Exi {
         whole
     }
 
+    /// What the chip keeps about the first slot's card: a card's head is made with it.
+    pub fn slot(&self) -> [u8; 12] {
+        std::array::from_fn(|i| self.chip.settings[0x14 + i])
+    }
+
     /// The settings, if the game has changed them since the last time.
     pub fn settings_changed(&mut self) -> Option<&[u8]> {
         std::mem::take(&mut self.chip.changed).then_some(&self.chip.settings)

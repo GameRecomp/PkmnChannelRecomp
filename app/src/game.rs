@@ -4,6 +4,7 @@
 use crate::fields;
 use crate::own::{self, Own};
 use crate::pointer::{self, Pointer};
+use crate::saves;
 #[cfg(not(target_family = "wasm"))]
 use crate::shipped;
 use crate::skip::{self, Skip};
@@ -298,9 +299,8 @@ pub fn begin(
     }
     console.set_language(o.language);
     console.set_pads([Some(Pad::default()), None, None, None]);
-    let kept = o.user.as_deref().map(|u| read(u, CARD));
-    let kept = kept.transpose()?.flatten();
-    console.insert(Card::new(kept)?);
+    let card = saves::card(o.user.as_deref(), &console.slot())?;
+    console.insert(Card::new(Some(card))?);
     let mut machine = Machine::new(console, code);
     boot::boot(&mut machine, file, variant.region == "pal", o.clock)?;
     if let Some(at) = at.started {
@@ -358,8 +358,6 @@ fn made(target: Target, folder: &Path, file: &[u8], told: Told<'_>) -> Result<Co
     Ok(unsafe { Code::new(&blob.entries, &blob.code)? })
 }
 
-/// The memory card in the player's folder, as it is in the console's: other programs can read it.
-const CARD: &str = "memory-card-a.raw";
 /// What the console's own chip keeps: whether the sound has two sides, among others.
 const SETTINGS: &str = "settings.raw";
 
@@ -381,12 +379,12 @@ pub fn read(_: &Path, name: &str) -> Result<Option<Vec<u8>>, String> {
     Ok(rc_platform::store::read(name))
 }
 
-/// Keep the card and the settings if the game has changed them.
+/// Keep the saved game and the settings if the game has changed them.
 pub fn keep(machine: &mut Machine<Console>, user: Option<&Path>) -> Result<(), String> {
     let Some(user) = user else { return Ok(()) };
     let console = machine.devices();
     if let Some(data) = console.card_changed() {
-        write(user, CARD, data)?;
+        saves::keep(user, data)?;
     }
     if let Some(data) = console.settings_changed() {
         write(user, SETTINGS, data)?;

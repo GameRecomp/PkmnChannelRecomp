@@ -3,7 +3,7 @@
 # layer and the program itself (app/). Our own code is Rust only (docs/PLAN.md).
 [workspace]
 resolver = "2"
-members = ["recomp/crates/*", "web", "runtime", "runtime/abi", "hw", "gfx", "platform", "app"]
+members = ["recomp/crates/*", "web", "runtime", "runtime/abi", "hw", "gfx", "platform", "save", "app"]
 
 [workspace.package]
 version = "0.1.0"
@@ -21,6 +21,7 @@ rc-interp = { path = "recomp/crates/rc-interp" }
 rc-gfx = { path = "gfx" }
 rc-platform = { path = "platform" }
 rc-hw = { path = "hw" }
+rc-save = { path = "save" }
 rc-runtime = { path = "runtime" }
 rc-abi = { path = "runtime/abi" }
 rc-lift = { path = "recomp/crates/rc-lift" }

@@ -1,7 +1,7 @@
 # Plan
 
 **Where it stands (2026-12-20):** M0 to M4 are done, and of M5 to M7 everything that is known to be needed. Played step by step, without a window: the
-logos, the title, formatting the card, the opening, the professor's tutorial, the room with the partner, its wishes, the Pkmn pad, reports saved and
+logos, the title, the opening, the professor's tutorial, the room with the partner, its wishes, the Pkmn pad, reports saved and
 loaded, the channels of the first two days, among them shopping and the quiz. No fault so far. Not yet seen: the places outside, the painting
 program, the Pkmn mini, the later days; a real GPU, a sound device and a gamepad. Next: playing on, by hand.
 
@@ -43,7 +43,7 @@ program, the Pkmn mini, the later days; a real GPU, a sound device and a gamepad
   - [x] a filter for pitches, in the DSP's form with numbers of ours (the game does not use the delay between the ears)
   - [ ] heard by a person
 - [ ] **M7 Saving**
-  - [x] a memory card as a file, formatted by the game; the clock, from the system's
+  - [x] a memory card, made of the saved game's file; the clock, from the system's
   - [x] saved and loaded; the settings memory kept; the language is the system's, or an option
 - [ ] **M8 Played through**: by hand, in every language
   - [x] German up to the title's menu, English into the second day
@@ -125,3 +125,4 @@ program, the Pkmn mini, the later days; a real GPU, a sound device and a gamepad
 | 2026-12-20 | **A converter page as TechnoMageRecomp has it** (asked for by the maintainer), with one difference: the game is never downloaded, the player always chooses their own image. Besides the whole archive there is the program alone, which asks for the image itself. The archive is a plain ZIP with the image as it is, so the browser needs no storage for it. JavaScript only in `web/site`; new libraries: `wasm-bindgen`, `js-sys`. |
 | 2026-12-20 | **In a browser the program is the same as elsewhere** (asked for by the maintainer), with wgpu and WebGL2. WebAssembly is made of Cranelift's form of each function, not by a second lifter: one set of rules for what an instruction does, and the same memory after a run. No threads, as they need headers GitHub Pages does not send. |
 | 2026-12-20 | **Pictures are left out where there is no time for all**, rather than a slower game with broken sound. |
+| 2026-12-20 | **Saved games are JSON** with a name for everything (asked for by the maintainer, as in TechnoMageRecomp), instead of the whole card. The game's own functions stay: the card is made of the file. A card is still read. With it nobody is asked to format one. |

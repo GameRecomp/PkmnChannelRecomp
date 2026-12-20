@@ -23,6 +23,7 @@ mod pointer;
 mod present;
 #[cfg(feature = "code-in-program")]
 mod room;
+mod saves;
 mod settings;
 #[cfg(not(target_family = "wasm"))]
 mod shipped;

@@ -25,7 +25,7 @@ optimised in them too.
 | `--film 12.5:60:folder` | every field from then on, so many, as pictures with numbers: to look for what flickers |
 | `--steps` | after `--headless <seconds>` the run goes on by lines of the standard input, below |
 | `--sound <file>` | its sound as a WAV file |
-| `--user <folder>` | where the memory card is; without a window nowhere if not given |
+| `--user <folder>` | where the saved game is; without a window nowhere if not given |
 | `--scale <n>` | n times as many pixels each way (in the window as many as it has) |
 | `--original` | textures as the console reads them |
 | `--wide` | a wide picture, 16 to 9: more is seen at the sides, nothing is stretched. F10 switches it. Places in a script stay parts of the picture, so others are there |
@@ -33,7 +33,7 @@ optimised in them too.
 | `--log` | what the devices are asked for |
 | `--interpret` | nothing translated: slow, to tell the lifter's mistakes from others |
 | `--dump <file>` | the console's memory at the end of such a run |
-| `--generated <folder>` | where translated code is kept: `generated`; in a window beside the memory card if there is no such folder |
+| `--generated <folder>` | where translated code is kept: `generated`; in a window beside the saved game if there is no such folder |
 
 Without an image it looks for one beside itself, where it was started and in the player's folder. Started without a terminal, it shows what went
 wrong in a box.
@@ -90,14 +90,14 @@ the system has; a renderer on the processor (`llvmpipe`) only if there is no oth
 **Too slow?** `--speed` tells every two seconds how fast the game goes and how much of the time its thread works. `--scale 1` draws as
 many pixels as the console. Without a window, `--headless 21 --draw` against `--headless 14 --draw` measures the opening's meadow.
 
-In the window the card is `memory-card-a.raw`, the console's settings `settings.raw` in `~/.local/share/pkmnchannelrecomp` (`%APPDATA%`, `~/Library/Application Support`).
+In the window the saved game is `save.json`, the console's settings `settings.raw` in `~/.local/share/pkmnchannelrecomp` (`%APPDATA%`, `~/Library/Application Support`).
 Use `--user target/try` for trials.
 
 Translated code is made again by itself when the lifter's sources change.
 
 **Played step by step**: with `--steps` each line says what is pressed now, how many seconds then pass, and where a picture of the end
 goes: `click@320,240 a*0.5 2.5 target/a.ppm`. `end`, or the end of the input, ends the run, which then tells the same play as a script for
-`--input`. The card is kept after each line. A pipe (`mkfifo`) as the input lets somebody look at a picture before the next line.
+`--input`. The saved game is kept after each line. A pipe (`mkfifo`) as the input lets somebody look at a picture before the next line.
 
 The title is there after about 13 seconds; nothing is asked before.
 

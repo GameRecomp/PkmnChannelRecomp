@@ -8,6 +8,7 @@
 | Games | `games/` | facts: manifests |
 | Graphics | `gfx` (`rc-gfx`) | what the graphics chip's commands look like, with wgpu |
 | Hardware | `hw` (`rc-hw`) | the GameCube's devices behind their registers |
+| Saved games | `save` (`rc-save`) | the game's file on the memory card, and the same as JSON |
 | Runtime | `runtime` (`rc-runtime`), `runtime/abi` (`rc-abi`) | the CPU's state, memory, the dispatcher, exceptions, time |
 | Platform | `platform` (`rc-platform`) | the window, input, sound (SDL3) and the surface (wgpu) |
 | Recompiler | `recomp/crates/*` | discs, executables, PowerPC to machine code |
@@ -38,7 +39,7 @@ simple hosts do not send. What elsewhere are threads are messages here (`app/src
 
 `platform/src/web.rs` is the window: the page (`player.js`) brings the player's input and does what is asked for.
 
-The browser's storage for the page has two folders. `pkmnchannel` has the memory card and the settings. `pkmnchannel-disc` (`web/site/kept.js`) has what can be
+The browser's storage for the page has two folders. `pkmnchannel` has the saved game and the settings. `pkmnchannel-disc` (`web/site/kept.js`) has what can be
 made again: the player's image, copied by a worker of its own (`keep.js`) while the page goes on, with a note beside it once it is whole; and the translated code for each machine it was
 wanted for, which packages use too. A blob says itself whether it is still right: by the executable, the lifter's sources and, in WebAssembly, the functions that
 are patched, as others call them directly there. A new version of the page alone translates nothing again.
@@ -124,7 +125,12 @@ A copy for the screen goes to `Screens` under its address, where the window find
 The window is the main thread's, as SDL demands. The game runs on a thread of its own, no faster than the console: after each
 quarter of a field it takes what the player does and sleeps until that time has come. After each field it hands over the
 picture the video interface shows; `present.wgsl` puts it on the window, in its own shape. `sound.rs` is between the game's thread and
-the sound device. The memory card is written to the player's folder once a second, if the game changed it.
+the sound device. Once a second, if the game changed its memory card, the saved game on it is kept.
+
+**Saved games** are `save.json` in the player's folder (`app/src/saves.rs`), everything by its name. The game knows nothing of it: at the start a whole card is made of the
+file (`rc_save::card::write`), and what the game writes to the card is read back (`card::read`) and told as JSON (`rc_save::json`). While the game is still writing there is no whole saved
+game on the card; then the file stays as it is. `memory-card-a.raw`, a card from before or from another program, is taken if there is no `save.json`, and gets another name once
+its game is in there. `save/src/fields.rs` says where everything is and what it is called; what has no name is kept under `unnamed`.
 
 `settings.rs` keeps what the player has set, `menu.rs` is the options menu (what is where and what happens, without drawing, so that it can be tested),
 `overlay.rs` draws it over the picture with egui. While it is open the game's thread stands still; after a change to the picture it goes on for a tenth

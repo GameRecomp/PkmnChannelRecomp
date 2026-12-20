@@ -149,5 +149,60 @@ for ever. Once it is set the script halts the video and fades to what comes next
 **(open)** In the title's demo the partner jumps at 34.7 s and stands upright in the next picture, with nothing in between. The same in each run; whether
 the console shows it so is not known.
 
-Title, NEW GAME, the card (it offers to format an empty one), the date and time to confirm, the opening, a name for the player,
+Title, NEW GAME, the card (it offers to format one that is not; ours is), the date and time to confirm, the opening, a name for the player,
 then the first part of a film (`Apart.h4m`, from 2 to 8 minutes after the start).
+
+## The scripts
+
+Most of what happens is told by 129 scripts (`pch/scripts/*.pkc`), which the executable interprets. They are files of big-endian words: `0x504b1a20`,
+the size of this head, 0, 0, the size of the stack, of the code and of the texts, how many texts there are; then one word, the code and the texts.
+
+A value is a type byte (0 and 2 whole, 1 real, 3 a text's number, 4 a text's address, 5 a variable) and four bytes. A variable is a signed byte that says
+whose it is (-1 everybody's, 0 the script's, 1 the function's) and 24 bits of number.
+
+| Bytes | What |
+|---|---|
+| `0x01` | six bytes for the debugger, then the instruction |
+| `0x03`-`0x09` | negative, not, plus, minus, times, by, the rest |
+| `0x0a`, `0x39`-`0x43` | store, also with one of the operations |
+| `0x0b`-`0x13` | `==` `!=` `>` `<` `>=` `<=`, not, and, or |
+| `0x14`-`0x18` | bits: and, exclusive or, or, right, left |
+| `0x19`, `0x1a`, `0x24`-`0x27` | a number (one byte, less 6, or a value), a variable, one that goes up or down by 1 |
+| `0x22`, `0x23`, `0x28`-`0x2b` | the same for one of an array |
+| `0x1b`, `0x38` | call a function |
+| `0x1c`, `0x32` | call one of the 638 system functions, their table at `0x80230cb0`: function, name, how many arguments |
+| `0x1d`, `0x1e`, `0x2c`-`0x2e`, `0x31`, `0x33` | jump; if 0; if not; for and/or; for one value; for some |
+| `0x20`, `0x21` | back; a function's head |
+
+Their debug menus say what many variables are for.
+
+## Saved games
+
+What everybody's variables 1 to 3257 hold is saved, five bytes each: 16,285 at `0x802b1135`. All are whole (type 0) or real. Variable 1 is the version (32), 2 the
+exclusive or of all bytes from variable 9 on, 3 how many there are. What each one means is in `save/src/fields.rs`; the larger parts are:
+
+| Variables | What |
+|---|---|
+| 9-40 | 1024 flags, 32 in each, the lowest bit first |
+| 41-168 | two bits for each thing: the player owns it, it stands in its place |
+| 169-180, 3233 | Eggzamination, which goes on while the console is off |
+| 186-189 | what was bought of what can be bought once |
+| 190-249 | ten deliveries: ordered, thing, price, another thing, when, at once |
+| 252-283, 356-387 | each channel: seconds watched; 1 announced, 3 on the air |
+| 284-295 | statistics for Chum Chum Ranking |
+| 296-317, 334-354, 3189-3230 | names: how many letters, then each in one variable. The player, the partner, the painted picture and the one before it |
+| 318-333 | the partner: how well it sings, how far it trusts the player, what it wishes |
+| 388-419 | the channel, when it was saved, the day, the garden, the snowman, what the news filmed |
+| 420-2467 | 10,240 bytes, over the types as well: the Pkmn mini's memory. A head, six entries of 18 bytes from byte 4 on (four letters first), six saved games of 1280 bytes from byte 130 on |
+| 2469-3044 | 2880 bytes in the same way: a pattern for painting that came from a card reader |
+
+The flags 84, 194, 304 and 414 begin 110 each for the cards: platinum, multi and single ones, and which are new. Times are seconds from the beginning of 2050 on.
+
+On the card it is one file, `PCH4.BIN`, of 22 blocks: the head with the console's pictures; two blocks of variables (part 1); 17 with the painted picture (part 2):
+its size, 28 bytes of nothing and a JPEG stream without tables; the variables' two blocks again. Each block but the head begins with 32 bytes: a sum of 16, the block's number and the part's, then
+for the parts 0, 1 and 2 a word with the number, two bits for how it is kept and the size.
+
+The sum begins as `01 23 45 67 89 ab cd ef fe dc ba 98 76 54 32 10`; each byte of the block is added to the next of them in turn, and one that is the same as the one before it is turned around.
+After it, each byte is mixed with the one before it as it is on the card: exclusive or with that and with one of 13 numbers, then its bits change places in one of seven ways; both are chosen by the byte before.
+
+Not known for sure: what some of the film crew's and Eggzamination's numbers say in detail. What the mini games write into their 1280 bytes is their own.

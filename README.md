@@ -58,8 +58,6 @@ On the [converter page](https://gamerecomp.github.io/PkmnChannelRecomp/) there a
   itself, and translates the code then. That takes a few seconds, once. iOS and the Switch
   let no program translate code, so there is none for them.
 
-The memory card is new at first, so the game offers to format it.
-
 ### Controls
 
 The mouse is the hand in the game; at the picture's edge it turns the view. A finger does the same. A gamepad works too, and every key and button
@@ -93,7 +91,9 @@ The game itself is the original's; around it, the program adds a few things:
 
 ## Your files
 
-The memory card and `settings.json`, which can be edited too, are in
+`save.json` is your saved game: everything the game keeps, by name, from the money to each card, so it can be read and edited. `settings.json` can
+be edited too. A name that is left out means 0 or no. An image of a whole memory card ("raw") is taken too: put it beside them as
+`memory-card-a.raw` while there is no `save.json` yet. They are in
 
 | System | Folder |
 |---|---|
