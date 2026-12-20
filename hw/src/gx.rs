@@ -51,6 +51,20 @@ pub struct State {
     /// Counted up whenever something changes that is not a vertex' business: all but the matrices, the lights and the
     /// vertex formats.
     pub version: u64,
+    /// Counted up when the transform unit's memory changes: its matrices for places and normals; all the rest of it.
+    pub moved: [u64; 2],
+}
+
+/// The words of the matrices for places and normals end here.
+const MATRICES: usize = 0x460;
+
+impl State {
+    fn set_xf(&mut self, at: usize, v: u32) {
+        if let Some(x) = self.xf.get_mut(at).filter(|x| **x != v) {
+            *x = v;
+            self.moved[usize::from(at >= MATRICES)] += 1;
+        }
+    }
 }
 
 impl Default for State {
@@ -66,6 +80,7 @@ impl Default for State {
             xf: Box::new([0; XF]),
             palettes: vec![0; 512 << 10],
             version: 0,
+            moved: [0; 2],
         }
     }
 }
@@ -308,9 +323,7 @@ impl Gx {
                 }
                 for i in 0..count {
                     let v = word(5 + 4 * i)?;
-                    if let Some(x) = self.state.xf.get_mut(to + i) {
-                        *x = v;
-                    }
+                    self.state.set_xf(to + i, v);
                 }
                 5 + 4 * count
             }
@@ -321,9 +334,8 @@ impl Gx {
                 let (index, count, to) = (v >> 16, (v >> 12 & 15) + 1, v & 0xfff);
                 let from = self.state.cp[0xa0 + array] + index * self.state.cp[0xb0 + array];
                 for i in 0..count {
-                    if let Some(x) = self.state.xf.get_mut((to + i) as usize) {
-                        *x = ram.word(physical(from + 4 * i));
-                    }
+                    let v = ram.word(physical(from + 4 * i));
+                    self.state.set_xf((to + i) as usize, v);
                 }
                 5
             }

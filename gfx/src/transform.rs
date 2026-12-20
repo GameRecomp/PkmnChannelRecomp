@@ -34,10 +34,24 @@ fn normal(v: Vector) -> Vector {
     }
 }
 
-/// The transform unit's memory as numbers, and its settings.
-pub struct Transform<'a> {
-    xf: &'a [u32; XF],
-    f: &'a [f32; XF],
+/// The matrices for places and for normals, which games change all the time.
+pub struct Matrices {
+    places: [f32; 0x100],
+    normals: [f32; 0x60],
+}
+
+impl Matrices {
+    pub fn of(state: &State) -> Matrices {
+        let f: &[f32; XF] = bytemuck::cast_ref(&*state.xf);
+        Matrices {
+            places: std::array::from_fn(|i| f[i]),
+            normals: std::array::from_fn(|i| f[NORMAL_MATRICES + i]),
+        }
+    }
+}
+
+/// All else the transform unit is told.
+pub struct Settings {
     /// From a place before the eye to wgpu's: what x, y, z and 1 (or -z) are taken times.
     x: [f32; 4],
     y: [f32; 4],
@@ -47,6 +61,18 @@ pub struct Transform<'a> {
     channels: [Channel; 2],
     lit: usize,
     lights: [Light; 8],
+    /// Where they all are, for embossing.
+    places: [Vector; 8],
+    /// How each coordinate is made, and what is done to it then, if anything.
+    generate: [u32; 8],
+    after: Option<[u32; 8]>,
+    after_matrices: [f32; 0x100],
+}
+
+/// Both together.
+pub struct Transform<'a> {
+    m: &'a Matrices,
+    s: &'a Settings,
 }
 
 /// How a channel's colour is made.
@@ -93,8 +119,8 @@ fn chosen(control: u32) -> u32 {
     control >> 2 & 15 | (control >> 11 & 15) << 4
 }
 
-impl<'a> Transform<'a> {
-    pub fn new(state: &'a State) -> Transform<'a> {
+impl Settings {
+    pub fn of(state: &State) -> Settings {
         let xf: &[u32; XF] = &state.xf;
         let f: &[f32; XF] = bytemuck::cast_ref(xf);
         let offset = state.bp[0x59];
@@ -120,9 +146,7 @@ impl<'a> Transform<'a> {
                 [scale * first, 0.0, scale * second, middle]
             }
         };
-        let mut t = Transform {
-            xf,
-            f,
+        let mut t = Settings {
             x: pair(sx, p[0], p[1], middle[0]),
             y: pair(sy, p[2], p[3], -middle[1]),
             z: [v[2] / deep * p[4], v[2] / deep * p[5], v[5] / deep],
@@ -131,6 +155,10 @@ impl<'a> Transform<'a> {
             channels: Default::default(),
             lit: (xf[CHANNELS] as usize & 3).min(2),
             lights: Default::default(),
+            places: std::array::from_fn(|l| std::array::from_fn(|i| f[LIGHTS + 16 * l + 10 + i])),
+            generate: std::array::from_fn(|i| xf[GENERATE + i]),
+            after: (xf[TWICE] & 1 != 0).then(|| std::array::from_fn(|i| xf[AFTER + i])),
+            after_matrices: std::array::from_fn(|i| f[AFTER_MATRICES + i]),
         };
         let mut used = 0;
         for c in 0..t.lit {
@@ -162,18 +190,24 @@ impl<'a> Transform<'a> {
         }
         t
     }
+}
 
-    /// A row of four from the memory, times a vector.
-    #[inline(always)]
-    fn row(&self, at: usize, v: [f32; 4]) -> f32 {
-        let m = &self.f[at..at + 4];
-        m[0] * v[0] + m[1] * v[1] + m[2] * v[2] + m[3] * v[3]
+/// A row of four out of some matrices, times a vector.
+#[inline(always)]
+fn row(matrices: &[f32; 0x100], at: usize, v: [f32; 4]) -> f32 {
+    let m = &matrices[at..at + 4];
+    m[0] * v[0] + m[1] * v[1] + m[2] * v[2] + m[3] * v[3]
+}
+
+impl<'a> Transform<'a> {
+    pub fn new(m: &'a Matrices, s: &'a Settings) -> Transform<'a> {
+        Transform { m, s }
     }
 
     #[inline(always)]
     fn rotated(&self, matrix: u8, v: Vector) -> Vector {
-        let at = NORMAL_MATRICES + 3 * usize::from(matrix & 31);
-        let m = &self.f[at..at + 9];
+        let at = 3 * usize::from(matrix & 31).min(29);
+        let m = &self.m.normals[at..at + 9];
         std::array::from_fn(|r| m[3 * r] * v[0] + m[3 * r + 1] * v[1] + m[3 * r + 2] * v[2])
     }
 
@@ -181,19 +215,19 @@ impl<'a> Transform<'a> {
     pub fn vertex(&self, v: &Vertex) -> Out {
         let [x, y, z] = v.position;
         let at = 4 * usize::from(v.matrix.min(61));
-        let eye = std::array::from_fn(|r| self.row(at + 4 * r, [x, y, z, 1.0]));
+        let eye = std::array::from_fn(|r| row(&self.m.places, at + 4 * r, [x, y, z, 1.0]));
         let mut out = Out {
             position: self.project(eye),
             colours: [[0.0; 4]; 2],
             coordinates: [[0.0, 0.0, 1.0]; 8],
         };
-        if self.lit > 0 {
+        if self.s.lit > 0 {
             let towards = normal(self.rotated(v.matrix, v.normals[0]));
-            for c in 0..self.lit {
-                out.colours[c] = self.colour(&self.channels[c], eye, towards, v.colours[c]);
+            for c in 0..self.s.lit {
+                out.colours[c] = self.colour(&self.s.channels[c], eye, towards, v.colours[c]);
             }
         }
-        for i in 0..self.textures {
+        for i in 0..self.s.textures {
             out.coordinates[i] = self.coordinate(i, v, eye, &out);
         }
         out
@@ -201,12 +235,13 @@ impl<'a> Transform<'a> {
 
     #[inline(always)]
     fn project(&self, [x, y, z]: Vector) -> [f32; 4] {
-        let w = if self.perspective { -z } else { 1.0 };
+        let s = self.s;
+        let w = if s.perspective { -z } else { 1.0 };
         let on = |m: &[f32; 4], a: f32| m[0] * a + m[1] * z + m[2] + m[3] * w;
         [
-            on(&self.x, x),
-            on(&self.y, y),
-            self.z[0] * z + self.z[1] + self.z[2] * w,
+            on(&s.x, x),
+            on(&s.y, y),
+            s.z[0] * z + s.z[1] + s.z[2] * w,
             w,
         ]
     }
@@ -229,7 +264,7 @@ impl<'a> Transform<'a> {
             };
             let mut lights = chosen(control);
             while lights != 0 {
-                let light = &self.lights[lights.trailing_zeros() as usize & 7];
+                let light = &self.s.lights[lights.trailing_zeros() as usize & 7];
                 lights &= lights - 1;
                 let strength = light.on(control, eye, n);
                 for (s, c) in sum.iter_mut().zip(light.colour) {
@@ -245,7 +280,7 @@ impl<'a> Transform<'a> {
     }
 
     fn coordinate(&self, i: usize, v: &Vertex, eye: Vector, out: &Out) -> Vector {
-        let how = self.xf[GENERATE + i];
+        let how = self.s.generate[i];
         let mut made = match how >> 4 & 7 {
             0 => {
                 let [x, y, z] = match (how >> 7 & 31) as usize {
@@ -258,14 +293,14 @@ impl<'a> Transform<'a> {
                 };
                 let z = if how & 4 != 0 { z } else { 1.0 };
                 let at = 4 * usize::from(v.texture_matrix[i].min(61));
-                let row = |r: usize| self.row(at + 4 * r, [x, y, z, 1.0]);
+                let row = |r: usize| row(&self.m.places, at + 4 * r, [x, y, z, 1.0]);
                 [row(0), row(1), if how & 2 != 0 { row(2) } else { 1.0 }]
             }
             // Another coordinate, moved by how the light falls across the surface. It is done: no matrix after it.
             1 => {
                 let (from, l) = ((how >> 12 & 7) as usize, (how >> 15 & 7) as usize);
-                let at = LIGHTS + 16 * l + 10;
-                let to = normal(std::array::from_fn(|k| self.f[at + k] - eye[k]));
+                let place = self.s.places[l];
+                let to = normal(std::array::from_fn(|k| place[k] - eye[k]));
                 let across = [1, 2].map(|n| dot(to, self.rotated(v.matrix, v.normals[n])));
                 let [s, t, q] = out.coordinates[from];
                 return [s + across[0], t + across[1], q];
@@ -275,14 +310,14 @@ impl<'a> Transform<'a> {
                 [c[0], c[1], 1.0]
             }
         };
-        if self.xf[TWICE] & 1 != 0 {
-            let after = self.xf[AFTER + i];
+        if let Some(after) = self.s.after {
+            let after = after[i];
             if after & 0x100 != 0 {
                 made = normal(made);
             }
-            let at = AFTER_MATRICES + 4 * (after as usize & 63).min(61);
+            let at = 4 * (after as usize & 63).min(61);
             let [s, t, q] = made;
-            made = std::array::from_fn(|r| self.row(at + 4 * r, [s, t, q, 1.0]));
+            made = std::array::from_fn(|r| row(&self.s.after_matrices, at + 4 * r, [s, t, q, 1.0]));
         }
         made
     }
@@ -339,8 +374,12 @@ impl Light {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    fn transformed(s: &State, v: &Vertex) -> Out {
+        Transform::new(&Matrices::of(s), &Settings::of(s)).vertex(v)
+    }
 
     /// No matrix does anything; a viewport over 640 by 480; depth from 0 to 1.
     pub(crate) fn plain() -> State {
@@ -388,13 +427,12 @@ mod tests {
     #[test]
     fn corners_of_the_viewport() {
         let s = plain();
-        let t = Transform::new(&s);
         let place = |x, y, z| {
-            t.vertex(&Vertex {
+            let v = Vertex {
                 position: [x, y, z],
                 ..vertex()
-            })
-            .position
+            };
+            transformed(&s, &v).position
         };
         // Up is the top line, at the left; 480 of 528 lines are the viewport's.
         let top = place(-1.0, 1.0, -1.0);
@@ -422,7 +460,7 @@ mod tests {
         s.xf[ALPHA_CONTROL] = 1;
         s.xf[LIGHTS + 3] = 0x0080_0000;
         s.xf[LIGHTS + 12] = 5f32.to_bits();
-        let colour = |s: &State| Transform::new(s).vertex(&vertex()).colours[0];
+        let colour = |s: &State| transformed(s, &vertex()).colours[0];
         let c = colour(&s);
         assert!(
             (c[0] - 0.2).abs() < 1e-6 && (c[1] - 128.0 / 255.0).abs() < 1e-6,
@@ -442,7 +480,7 @@ mod tests {
         s.xf[TWICE] = 1;
         s.xf[0] = 2f32.to_bits();
         s.xf[AFTER_MATRICES + 2] = 0.5f32.to_bits();
-        let c = Transform::new(&s).vertex(&vertex()).coordinates[0];
+        let c = transformed(&s, &vertex()).coordinates[0];
         assert_eq!(c, [0.25 * 2.0 + 0.5, 0.75, 1.0]);
     }
 }

@@ -69,7 +69,8 @@ The DSP's programs are not translated but known by what they do, as the sound li
 
 `hw/src/gx.rs` divides the commands and keeps the registers; each draw and each copy goes to a `Drawer`, which is `rc_gfx::Renderer`.
 
-1. `vertex.rs` reads the vertices, `transform.rs` gives them their place, colour and texture coordinates.
+1. `vertex.rs` reads the vertices. `batch.rs` keeps them with the matrices and lights of that moment; on the painter's side several
+   threads give them their place, colour and texture coordinates (`transform.rs`).
 2. `texture.rs` unpacks what the units are set to, once for each content; a place the picture was copied to is the copy.
 3. `tev.rs` makes a shader of the TEV's settings, numbers (colours, references) apart, so there are few.
 4. `render.rs` gathers draws, those with the same settings as one, until a copy.

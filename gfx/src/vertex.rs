@@ -6,7 +6,7 @@ use rc_hw::gx::{Draw, State};
 use rc_runtime::{physical, Ram};
 
 /// A vertex before it is transformed.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Vertex {
     /// The numbers of its matrices: the position's, and each texture coordinate's.
     pub matrix: u8,

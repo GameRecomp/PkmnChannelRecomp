@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MIT
 //! The painter: it has the GPU for itself, on a thread of its own, and does what the renderer orders.
 
+use crate::batch::Batch;
 use crate::render::{Renderer, Screens};
 use crate::tev::Key;
 use crate::texture::Reading;
-use crate::transform::{Out, HEIGHT, WIDTH};
+use crate::transform::{HEIGHT, WIDTH};
 use std::collections::HashMap;
 
 const COLOUR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
@@ -29,14 +30,6 @@ pub struct Look {
 
 /// The textures and how they are read, for the eight units.
 pub type Bound = [(u64, Reading); 8];
-
-#[derive(Default)]
-pub struct Batch {
-    pub vertices: Vec<Out>,
-    pub indices: Vec<u32>,
-    pub uniforms: Vec<u8>,
-    pub draws: Vec<Step>,
-}
 
 pub struct Step {
     pub look: Look,
@@ -68,7 +61,7 @@ pub enum Order {
         levels: Vec<Vec<u8>>,
     },
     Forget(u64),
-    Draw(Batch),
+    Draw(Box<Batch>),
     /// To the texture of this number.
     Copy {
         part: Part,
@@ -125,6 +118,8 @@ impl Kept {
 }
 
 pub struct Painter {
+    /// So many transform the vertices: not all there are, the game and the window need theirs.
+    threads: usize,
     device: wgpu::Device,
     queue: wgpu::Queue,
     target: wgpu::TextureView,
@@ -214,7 +209,9 @@ impl Painter {
         });
         let copier = Copier::new(&device, scale);
         let sampled = wgpu::TextureUsages::TEXTURE_BINDING;
+        let threads = std::thread::available_parallelism().map_or(1, |n| n.get() / 2);
         let mut p = Painter {
+            threads: threads.clamp(1, 4),
             target: target("the console's picture", COLOUR, sampled),
             depth: target("its depth", DEPTH, sampled),
             device,
@@ -242,7 +239,7 @@ impl Painter {
     }
 
     /// Do what is ordered. A batch is given back, empty.
-    pub fn follow(&mut self, order: Order) -> Option<Batch> {
+    pub fn follow(&mut self, order: Order) -> Option<Box<Batch>> {
         match order {
             Order::Texture {
                 number,
@@ -256,7 +253,7 @@ impl Painter {
                     .retain(|bound, _| bound.iter().all(|b| b.0 != number));
             }
             Order::Draw(mut batch) => {
-                self.paint(&batch);
+                self.paint(&mut batch);
                 batch.clear();
                 return Some(batch);
             }
@@ -500,7 +497,7 @@ impl Painter {
         self.pipelines.insert(look.clone(), pipeline);
     }
 
-    fn paint(&mut self, batch: &Batch) {
+    fn paint(&mut self, batch: &mut Batch) {
         if batch.draws.is_empty() {
             return;
         }
@@ -509,11 +506,9 @@ impl Painter {
         }
         let groups: Vec<_> = batch.draws.iter().map(|d| self.group(&d.bound)).collect();
         // (Every host we know has its lowest byte first, as the GPU.)
-        let (vertices, indices) = (
-            bytemuck::cast_slice(&batch.vertices),
-            bytemuck::cast_slice(&batch.indices),
-        );
+        let vertices = bytemuck::cast_slice(batch.transformed(self.threads));
         self.vertices.fill(&self.device, &self.queue, vertices);
+        let indices = bytemuck::cast_slice(&batch.indices);
         self.indices.fill(&self.device, &self.queue, indices);
         if self
             .uniforms
@@ -572,15 +567,6 @@ impl Painter {
             }
         }
         self.queue.submit([encoder.finish()]);
-    }
-}
-
-impl Batch {
-    fn clear(&mut self) {
-        self.vertices.clear();
-        self.indices.clear();
-        self.uniforms.clear();
-        self.draws.clear();
     }
 }
 

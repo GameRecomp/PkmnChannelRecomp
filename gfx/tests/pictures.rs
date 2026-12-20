@@ -106,6 +106,7 @@ impl Bench {
     /// (The tests set the registers themselves, so every draw is told of as if they had changed.)
     fn quad(&mut self, s: &mut State, bytes: &[u8]) {
         s.version += 1;
+        s.moved = s.moved.map(|n| n + 1);
         let what = Draw {
             primitive: 0x80,
             format: 0,

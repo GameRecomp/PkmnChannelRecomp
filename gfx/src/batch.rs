@@ -1,0 +1,230 @@
+// SPDX-License-Identifier: MIT
+//! Draws on their way to the painter. Their vertices are read on the game's thread, at the time the chip would, with
+//! the matrices and settings of that time; what the transform unit makes of them is done later, by several threads.
+
+use crate::paint::Step;
+use crate::transform::{Matrices, Out, Settings, Transform};
+use crate::vertex::Vertex;
+use rc_hw::gx::State;
+
+/// Vertices that follow each other, in the same way.
+#[derive(Clone, Copy)]
+struct Piece {
+    count: usize,
+    /// Where they are in `raw`, and the numbers of their matrices and settings; none: the next ones of `ready`.
+    raw: Option<(usize, usize, usize)>,
+    ready: usize,
+}
+
+#[derive(Default)]
+pub struct Batch {
+    raw: Vec<Vertex>,
+    ready: Vec<Out>,
+    pieces: Vec<Piece>,
+    matrices: Vec<Matrices>,
+    settings: Vec<Settings>,
+    /// What the last ones of both were made from.
+    made_from: Option<([u64; 2], u32)>,
+    count: usize,
+    /// As many as there ever were: only the first `count` of them mean something, after `transformed`.
+    vertices: Vec<Out>,
+    pub indices: Vec<u32>,
+    pub uniforms: Vec<u8>,
+    pub draws: Vec<Step>,
+}
+
+/// So few vertices are not worth another thread.
+const FEW: usize = 1500;
+
+impl Batch {
+    pub fn clear(&mut self) {
+        self.raw.clear();
+        self.ready.clear();
+        self.pieces.clear();
+        self.matrices.clear();
+        self.settings.clear();
+        self.made_from = None;
+        self.count = 0;
+        self.indices.clear();
+        self.uniforms.clear();
+        self.draws.clear();
+    }
+
+    /// Vertices to be transformed as `state` says now: the first one's number. Those that are none are told to `lost`
+    /// by their place, and have a number all the same.
+    pub fn read(
+        &mut self,
+        state: &State,
+        vertices: impl Iterator<Item = Option<Vertex>>,
+        lost: &mut Vec<u32>,
+    ) -> u32 {
+        // (The rasteriser's offset is the one thing that is not the transform unit's.)
+        let now = (state.moved, state.bp[0x59]);
+        let before = self.made_from.replace(now);
+        if before.is_none_or(|b| b.0[0] != now.0[0]) {
+            self.matrices.push(Matrices::of(state));
+        }
+        if before.is_none_or(|b| (b.0[1], b.1) != (now.0[1], now.1)) {
+            self.settings.push(Settings::of(state));
+        }
+        let from = self.raw.len();
+        self.raw.extend(vertices.enumerate().map(|(i, v)| match v {
+            Some(v) => v,
+            None => {
+                lost.push(i as u32);
+                Vertex::default()
+            }
+        }));
+        let count = self.raw.len() - from;
+        let by = (self.matrices.len() - 1, self.settings.len() - 1);
+        self.piece(Piece {
+            count,
+            raw: Some((from, by.0, by.1)),
+            ready: 0,
+        })
+    }
+
+    /// Vertices that are transformed already: the first one's number.
+    pub fn put(&mut self, vertices: &[Out]) -> u32 {
+        let ready = self.ready.len();
+        self.ready.extend_from_slice(vertices);
+        self.piece(Piece {
+            count: vertices.len(),
+            raw: None,
+            ready,
+        })
+    }
+
+    fn piece(&mut self, piece: Piece) -> u32 {
+        let first = self.count as u32;
+        self.count += piece.count;
+        match self.pieces.last_mut() {
+            Some(p) if follows(p, &piece) => p.count += piece.count,
+            _ => self.pieces.push(piece),
+        }
+        first
+    }
+
+    /// All vertices as the rasteriser gets them, made by so many threads at most.
+    pub fn transformed(&mut self, threads: usize) -> &[Out] {
+        if self.vertices.len() < self.count {
+            self.vertices.resize(self.count, Out::default());
+        }
+        let threads = threads.min(self.raw.len() / FEW).max(1);
+        let share = self.count.div_ceil(threads).max(1);
+        let (mut pieces, mut out) = (self.pieces.iter(), &mut self.vertices[..self.count]);
+        let mut jobs: Vec<Vec<(Piece, &mut [Out])>> = Vec::with_capacity(threads);
+        let (mut job, mut size) = (Vec::new(), 0);
+        let mut rest = pieces.next().copied();
+        while let Some(p) = rest {
+            // (A long piece is divided.)
+            let n = p.count.min(share - size);
+            let (these, others) = std::mem::take(&mut out).split_at_mut(n);
+            out = others;
+            job.push((Piece { count: n, ..p }, these));
+            size += n;
+            rest = if n < p.count {
+                Some(Piece {
+                    count: p.count - n,
+                    raw: p.raw.map(|(from, m, s)| (from + n, m, s)),
+                    ready: p.ready + n,
+                })
+            } else {
+                pieces.next().copied()
+            };
+            if size == share {
+                jobs.push(std::mem::take(&mut job));
+                size = 0;
+            }
+        }
+        jobs.push(job);
+        let (raw, ready) = (&self.raw, &self.ready);
+        let (matrices, settings) = (&self.matrices, &self.settings);
+        let work = |job: Vec<(Piece, &mut [Out])>| {
+            for (p, out) in job {
+                let Some((from, m, s)) = p.raw else {
+                    out.copy_from_slice(&ready[p.ready..p.ready + p.count]);
+                    continue;
+                };
+                let transform = Transform::new(&matrices[m], &settings[s]);
+                for (o, v) in out.iter_mut().zip(&raw[from..from + p.count]) {
+                    *o = transform.vertex(v);
+                }
+            }
+        };
+        std::thread::scope(|scope| {
+            let mut jobs = jobs.into_iter();
+            let own = jobs.next();
+            for job in jobs.filter(|j| !j.is_empty()) {
+                scope.spawn(|| work(job));
+            }
+            own.map(work);
+        });
+        &self.vertices[..self.count]
+    }
+}
+
+/// Whether the second one goes on where the first one ends.
+fn follows(a: &Piece, b: &Piece) -> bool {
+    match (a.raw, b.raw) {
+        (Some((from, m, s)), Some(b)) => (from + a.count, m, s) == b,
+        (None, None) => a.ready + a.count == b.ready,
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::transform::tests::plain;
+
+    /// Many small draws with other matrices each, some of them ready before: it does not matter how many threads make
+    /// them, and each has its own.
+    #[test]
+    fn each_vertex_has_its_matrices() {
+        let mut s = plain();
+        let mut b = Batch::default();
+        let mut lost = Vec::new();
+        for n in 0..3000u32 {
+            // Moved to the right by the draw's number; every third one has the matrices of the one before.
+            if n % 3 != 0 {
+                s.xf[3] = (n as f32).to_bits();
+                s.moved[0] += 1;
+            }
+            if n % 100 == 50 {
+                let ready = Out {
+                    position: [-1.0, n as f32, 0.0, 1.0],
+                    ..Out::default()
+                };
+                b.put(&[ready; 3]);
+            }
+            let v = (0..n % 7).map(|i| {
+                (i != 5).then(|| Vertex {
+                    position: [0.0, 0.5, 0.0],
+                    ..Vertex::default()
+                })
+            });
+            b.read(&s, v, &mut lost);
+        }
+        assert_eq!(lost.len(), 3000 / 7);
+        let one = b.transformed(1).to_vec();
+        let many = b.transformed(7).to_vec();
+        assert!(one == many);
+        let mut at = 0;
+        let mut moved = 0;
+        for n in 0..3000 {
+            moved = if n % 3 != 0 { n } else { moved };
+            if n % 100 == 50 {
+                assert_eq!(one[at + 2].position[1], n as f32);
+                at += 3;
+            }
+            if n % 7 > 0 {
+                let x = one[at].position[0] - 1.0;
+                // (The middle of the picture is 0.)
+                assert!((x + 1.0 - moved as f32).abs() < 0.01, "{n}: {x}");
+            }
+            at += n % 7;
+        }
+        assert_eq!(at, one.len());
+    }
+}

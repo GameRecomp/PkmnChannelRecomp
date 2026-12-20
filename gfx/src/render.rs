@@ -8,11 +8,12 @@
 //! [`Renderer`] is the part on the game's thread: it reads what the draws need out of the console's memory, at the time the
 //! chip would. What it made of it goes to a thread of its own, the [`Painter`]'s, which alone talks to the GPU.
 
+use crate::batch::Batch;
 use crate::hand::{Hand, Texture};
-use crate::paint::{Batch, Look, Order, Painter, Part, Step, UNIFORMS};
+use crate::paint::{Look, Order, Painter, Part, Step, UNIFORMS};
 use crate::tev::Key;
 use crate::texture::{smaller, About, Reading};
-use crate::transform::{Out, Transform, HEIGHT, WIDTH};
+use crate::transform::{Matrices, Out, Settings, Transform, HEIGHT, WIDTH};
 use crate::vertex;
 use rc_hw::gx::{self, Draw, Drawer, State};
 use rc_runtime::Ram;
@@ -140,7 +141,7 @@ pub struct Renderer {
     /// To the painter; none once this is dropped.
     orders: Option<Sender<Order>>,
     /// From it: batches that are painted, whose memory is used again.
-    done: Receiver<Batch>,
+    done: Receiver<Box<Batch>>,
     /// How many batches it has.
     ahead: usize,
     spare: Vec<Batch>,
@@ -238,7 +239,7 @@ impl Renderer {
                 panic!("the painter has stopped");
             };
             self.ahead -= 1;
-            self.spare.push(batch);
+            self.spare.push(*batch);
         }
     }
 
@@ -265,13 +266,13 @@ impl Renderer {
         }
         while let Ok(batch) = self.done.try_recv() {
             self.ahead -= 1;
-            self.spare.push(batch);
+            self.spare.push(*batch);
         }
         self.wait(AHEAD - 1);
         // (Its memory is as large as it was needed before: growing it anew each time took longer than all else.)
         let empty = self.spare.pop().unwrap_or_default();
         let batch = std::mem::replace(&mut self.batch, empty);
-        self.order(Order::Draw(batch));
+        self.order(Order::Draw(Box::new(batch)));
         self.ahead += 1;
     }
 
@@ -448,19 +449,9 @@ impl Renderer {
     }
 
     fn triangles(&mut self, ram: &Ram, state: &State, what: &Draw<'_>) {
-        let transform = Transform::new(state);
-        let first = self.batch.vertices.len() as u32;
         self.lost.clear();
-        for (i, v) in vertex::read(ram, state, what).enumerate() {
-            let out = match v {
-                Some(v) => transform.vertex(&v),
-                None => {
-                    self.lost.push(i as u32);
-                    Out::default()
-                }
-            };
-            self.batch.vertices.push(out);
-        }
+        let vertices = vertex::read(ram, state, what);
+        let first = self.batch.read(state, vertices, &mut self.lost);
         let (lost, indices) = (&self.lost, &mut self.batch.indices);
         triangles(what.primitive, what.count as u32, |t| {
             if lost.is_empty() || !t.iter().any(|i| lost.contains(i)) {
@@ -470,15 +461,15 @@ impl Renderer {
     }
 
     fn lines(&mut self, ram: &Ram, state: &State, what: &Draw<'_>) {
-        let transform = Transform::new(state);
+        let (matrices, settings) = (Matrices::of(state), Settings::of(state));
+        let transform = Transform::new(&matrices, &settings);
         let read = vertex::read(ram, state, what);
         let out: Vec<Option<Out>> = read.map(|v| v.map(|v| transform.vertex(&v))).collect();
         let shift = if what.primitive == 0xb8 { 8 } else { 0 };
         let width = (state.bp[0x22] >> shift & 0xff) as f32 / 6.0;
         for [a, b] in lines(what.primitive, what.count as u32) {
             if let (Some(a), Some(b)) = (&out[a as usize], &out[b as usize]) {
-                let n = self.batch.vertices.len() as u32;
-                self.batch.vertices.extend(wide(a, b, width));
+                let n = self.batch.put(&wide(a, b, width));
                 self.batch.indices.extend([0, 1, 2, 2, 1, 3].map(|i| n + i));
             }
         }
@@ -506,20 +497,17 @@ impl Renderer {
         let alpha = if has_alpha(state) { part(ar >> 8) } else { 1.0 };
         let colour = [part(ar), part(gb >> 8), part(gb), alpha];
         let depth = (state.bp[0x51] & 0xff_ffff) as f32 / 16_777_215.0;
-        let first = self.batch.vertices.len() as u32;
-        for (cx, cy) in [(x, y), (x + w, y), (x, y + h), (x + w, y + h)] {
-            let out = Out {
-                position: [
-                    cx as f32 / WIDTH * 2.0 - 1.0,
-                    1.0 - cy as f32 / HEIGHT * 2.0,
-                    depth,
-                    1.0,
-                ],
-                colours: [colour; 2],
-                coordinates: [[0.0; 3]; 8],
-            };
-            self.batch.vertices.push(out);
-        }
+        let corners = [(x, y), (x + w, y), (x, y + h), (x + w, y + h)].map(|(cx, cy)| Out {
+            position: [
+                cx as f32 / WIDTH * 2.0 - 1.0,
+                1.0 - cy as f32 / HEIGHT * 2.0,
+                depth,
+                1.0,
+            ],
+            colours: [colour; 2],
+            coordinates: [[0.0; 3]; 8],
+        });
+        let first = self.batch.put(&corners);
         let from = self.batch.indices.len() as u32;
         self.batch
             .indices
@@ -822,7 +810,7 @@ impl Drawer for Renderer {
         self.flush();
         self.wait(0);
         // (Copies come without a batch: the answer to this one comes after them.)
-        self.order(Order::Draw(Batch::default()));
+        self.order(Order::Draw(Box::default()));
         self.ahead += 1;
         self.wait(0);
     }
