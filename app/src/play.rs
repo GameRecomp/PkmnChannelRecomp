@@ -3,6 +3,7 @@
 //! picture and tells it what the player does.
 
 use crate::game::{self, Options};
+use crate::headless::{pad, Press};
 use crate::pad::Input;
 use crate::present::Present;
 use crate::sound;
@@ -27,7 +28,12 @@ fn lock(s: &Mutex<Shared>) -> MutexGuard<'_, Shared> {
     s.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-pub fn run(options: &Options, fullscreen: bool, scale: Option<u32>) -> Result<(), String> {
+pub fn run(
+    options: &Options,
+    fullscreen: bool,
+    scale: Option<u32>,
+    script: Vec<Press>,
+) -> Result<(), String> {
     let shared = Arc::new(Mutex::new(Shared::default()));
     let window = WindowOptions {
         title: "Pkmn Channel".into(),
@@ -38,6 +44,7 @@ pub fn run(options: &Options, fullscreen: bool, scale: Option<u32>) -> Result<()
     let mut stage = Player {
         options: options.clone(),
         scale,
+        script,
         shared: shared.clone(),
         screens: Screens::default(),
         input: Input::default(),
@@ -58,7 +65,12 @@ pub fn run(options: &Options, fullscreen: bool, scale: Option<u32>) -> Result<()
 }
 
 /// The game's thread.
-fn game(options: &Options, shared: &Mutex<Shared>, renderer: Renderer) -> Result<(), String> {
+fn game(
+    options: &Options,
+    shared: &Mutex<Shared>,
+    renderer: Renderer,
+    script: &[Press],
+) -> Result<(), String> {
     let mut machine = game::start(options).map_err(|e| e.to_string())?;
     machine.devices().gx.drawer = Some(Box::new(renderer));
     // A quarter of a field: so often the player is asked.
@@ -72,7 +84,13 @@ fn game(options: &Options, shared: &Mutex<Shared>, renderer: Renderer) -> Result
             if s.quit {
                 break;
             }
-            machine.devices().set_pads([Some(s.pad), None, None, None]);
+            let mut held = s.pad;
+            let scripted = pad(script, machine.now());
+            held.buttons |= scripted.buttons;
+            if scripted.stick != Pad::default().stick {
+                held.stick = scripted.stick;
+            }
+            machine.devices().set_pads([Some(held), None, None, None]);
         }
         let worked = Instant::now();
         machine.run(PART).map_err(|e| e.to_string())?;
@@ -144,6 +162,8 @@ struct Player {
     options: Options,
     /// Pixels drawn for one of the console's, each way; none: what fits the GPU.
     scale: Option<u32>,
+    /// For trials: what is pressed beside what the player presses.
+    script: Vec<Press>,
     game: Option<std::thread::JoinHandle<()>>,
     shared: Arc<Mutex<Shared>>,
     screens: Screens,
@@ -165,8 +185,9 @@ impl Stage for Player {
         let scale = self.scale.unwrap_or(if gpu.slow { 1 } else { 2 });
         let renderer = Renderer::new(device, queue, scale, self.screens.clone());
         let (options, shared) = (self.options.clone(), self.shared.clone());
+        let script = std::mem::take(&mut self.script);
         self.game = Some(std::thread::spawn(move || {
-            let ended = game(&options, &shared, renderer).err();
+            let ended = game(&options, &shared, renderer, &script).err();
             lock(&shared).ended = Some(ended.unwrap_or_default());
         }));
     }

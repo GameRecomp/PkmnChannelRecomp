@@ -18,7 +18,7 @@ usage: pkmnchannel [options] <disc image>
   --language <en|de|fr|es|it>  the console's language (en)
   --fullscreen                 (F11 and Alt+Enter switch it)
   --headless <seconds>         run without a window for so many seconds of the console's time
-  --input <script>             the player in such a run, as '5:start 7.5:a': seconds and buttons
+  --input <script>             the player in trials, as '5:start 7.5:a': seconds and buttons
   --screenshot <list>          pictures of such a run, as '5:a.ppm 7.5:b.ppm'
   --draw                       draw every picture of such a run, to measure
   --sound <file>               the sound of such a run as a WAV file
@@ -110,7 +110,12 @@ fn run(a: &Arguments) -> Result<(), Box<dyn std::error::Error>> {
             clock: game::clock(),
             ..a.options.clone()
         };
-        return Ok(play::run(&options, a.fullscreen, a.scale)?);
+        return Ok(play::run(
+            &options,
+            a.fullscreen,
+            a.scale,
+            a.script.clone(),
+        )?);
     };
     let mut machine = game::start(&a.options)?;
     let camera = if a.shots.is_empty() && !a.draw && a.film.is_none() {

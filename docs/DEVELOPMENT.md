@@ -19,8 +19,9 @@ optimised in them too.
 |---|---|
 | `--language en\|de\|fr\|es\|it` | the console's language |
 | `--headless <seconds>` | no window: so many seconds of the console's time, as fast as it goes, then what was counted |
-| `--input '5:start 7.5:a'` | what the player does in such a run: seconds and buttons (or `stick-left` and so on), each held for 0.2 s |
+| `--input '5:start 7.5:a'` | what the player does, in a window too: seconds and buttons (or `stick-left` and so on), each held for 0.2 s |
 | `--screenshot '5:a.ppm 7.5:b.ppm'` | pictures of such a run; only what is near one is drawn |
+| `--film 12.5:60:folder` | every field from then on, so many, as pictures with numbers: to look for what flickers |
 | `--sound <file>` | its sound as a WAV file |
 | `--user <folder>` | where the memory card is; without a window nowhere if not given |
 | `--scale <n>` | n times as many pixels each way (in the window 2 with a GPU, else 1) |
@@ -50,6 +51,10 @@ Use `--user target/try` for trials.
 Translated code is made again by itself when the lifter's sources change.
 
 A run without a window is the same each time, so two of them can be compared by their dumps.
+
+**What flickers** is found by comparing pictures: one that differs from the one before and the one after, while those two are the same. Do
+it without a window (`--film`) and with one (`xvfb-run`, recorded with ffmpeg's `x11grab`): what is only in the second is the way to
+the window, not the drawing. Never open windows on somebody's desktop for trials.
 
 ## `recomp`
 

@@ -61,5 +61,8 @@ drawn" after each picture.
 
 ## The player's way
 
+**(open)** In the title's demo the partner jumps at 34.7 s and stands upright in the next picture, with nothing in between. The same in each run; whether
+the console shows it so is not known.
+
 Title, NEW GAME, the card (it offers to format an empty one), the date and time to confirm, the opening, a name for the player,
 then the first part of a film (`Apart.h4m`, from 2 to 8 minutes after the start).

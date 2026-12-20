@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 /// A button that is held for a while: when, in cycles, and which.
+#[derive(Clone)]
 pub struct Press {
     at: u64,
     buttons: u16,
@@ -165,7 +166,7 @@ impl Camera {
     }
 }
 
-fn pad(script: &[Press], now: u64) -> Pad {
+pub fn pad(script: &[Press], now: u64) -> Pad {
     let held = script.iter().filter(|p| (p.at..p.at + HELD).contains(&now));
     let mut pad = Pad::default();
     for p in held {
