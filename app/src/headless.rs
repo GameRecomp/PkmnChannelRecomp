@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! A run without a window, for trials: so many seconds of the console's time, as fast as it goes.
 
-use crate::game::{keep_card, Patches};
+use crate::game::{keep, Patches};
 use crate::pointer::Pointer;
 use crate::sound::wav;
 use rc_gfx::{Hand, Renderer, Screens};
@@ -341,7 +341,7 @@ impl<'a> Run<'a> {
                 c.shots.push((end, path));
             }
             self.go(seconds)?;
-            keep_card(self.machine, user)?;
+            keep(self.machine, user)?;
             let at = self.machine.now() as f64 / CLOCK as f64;
             eprintln!("[step] {at:.2} s");
         }

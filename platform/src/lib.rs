@@ -10,7 +10,7 @@ mod sdl;
 
 pub use event::{Button, Event, GamepadAxis, GamepadButton, Key, Modifiers};
 pub use gpu::{offscreen, Frame, Gpu, Quiet};
-pub use sdl::{local_time, run, Audio, Window};
+pub use sdl::{languages, local_time, run, Audio, Window};
 /// wgpu as this crate uses it, so that the stages draw with the same version.
 pub use wgpu;
 

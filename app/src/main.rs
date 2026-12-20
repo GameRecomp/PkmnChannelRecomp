@@ -18,7 +18,9 @@ use std::process::ExitCode;
 const USAGE: &str = "\
 usage: pkmnchannel [options] <disc image>
 
-  --language <en|de|fr|es|it>  the console's language (en)
+  --language <en|de|fr|es|it>  the console's language (the system's; without a window: en)
+  --clock <date and time>      what the console's clock says at the start, as 2004-07-01T12:30
+                               (the system's time; without a window: that day at noon)
   --fullscreen                 (F11 and Alt+Enter switch it)
   --headless <seconds>         run without a window for so many seconds of the console's time
   --input <script>             the player in trials, as '5:start 7.5:a 9:click@320,240 12:start*2.5 15:drag@320,240,420,240'
@@ -39,6 +41,9 @@ usage: pkmnchannel [options] <disc image>
 
 struct Arguments {
     options: Options,
+    /// None: the system's.
+    language: Option<u8>,
+    clock: Option<u32>,
     headless: Option<f64>,
     dump: Option<PathBuf>,
     fullscreen: bool,
@@ -65,6 +70,8 @@ fn arguments() -> Option<Arguments> {
             // Noon of the first of July 2004, for runs that are the same each time.
             clock: 141_998_400,
         },
+        language: None,
+        clock: None,
         headless: None,
         dump: None,
         fullscreen: false,
@@ -83,8 +90,9 @@ fn arguments() -> Option<Arguments> {
             Some("--language") => {
                 let name = args.next()?;
                 let n = LANGUAGES.iter().position(|l| name == **l)?;
-                a.options.language = n as u8;
+                a.language = Some(n as u8);
             }
+            Some("--clock") => a.clock = Some(game::date(args.next()?.to_str()?)?),
             Some("--headless") => a.headless = Some(args.next()?.to_str()?.parse().ok()?),
             Some("--input") => a.script = headless::script(args.next()?.to_str()?)?,
             Some("--screenshot") => a.shots = headless::shots(args.next()?.to_str()?)?,
@@ -110,6 +118,13 @@ fn arguments() -> Option<Arguments> {
         }
     }
     a.options.disc = disc?;
+    // (A run without a window depends on nothing but what it is told.)
+    if let Some(l) = a.language {
+        a.options.language = l;
+    }
+    if let Some(c) = a.clock {
+        a.options.clock = c;
+    }
     Some(a)
 }
 
@@ -117,7 +132,8 @@ fn run(a: &Arguments) -> Result<(), Box<dyn std::error::Error>> {
     let Some(seconds) = a.headless else {
         let options = Options {
             user: a.options.user.clone().or_else(game::user_folder),
-            clock: game::clock(),
+            clock: a.clock.unwrap_or_else(game::clock),
+            language: a.language.unwrap_or_else(game::language),
             ..a.options.clone()
         };
         return Ok(play::run(
@@ -150,7 +166,7 @@ fn run(a: &Arguments) -> Result<(), Box<dyn std::error::Error>> {
         }
         run.end(a.sound.as_deref())
     });
-    game::keep_card(&mut machine, a.options.user.as_deref())?;
+    game::keep(&mut machine, a.options.user.as_deref())?;
     if let Some(path) = &a.dump {
         let mut memory = vec![0; rc_runtime::RAM_SIZE as usize];
         machine.ram().read(0, &mut memory);

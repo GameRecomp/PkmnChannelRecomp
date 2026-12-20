@@ -25,11 +25,16 @@ pub struct Exi {
     pub card: Option<Card>,
 }
 
+/// Bytes of the settings the console keeps.
+pub const SETTINGS: usize = 64;
+
 /// The chip on the first channel: which of its parts was asked for, and where it is in it.
 struct Chip {
     command: Option<u32>,
     at: usize,
-    settings: [u8; 64],
+    settings: [u8; SETTINGS],
+    /// The game has written to them since somebody asked last.
+    changed: bool,
     /// Seconds since 2000 when the console was started.
     clock: u32,
     now: u64,
@@ -42,13 +47,16 @@ impl Default for Chip {
         let mut chip = Chip {
             command: None,
             at: 0,
-            settings: [0; 64],
+            settings: [0; SETTINGS],
+            changed: false,
             clock: 0,
             now: 0,
             line: Vec::new(),
         };
         // Set up once already, with stereo sound.
         chip.settings[0x13] = 0x08 | 0x04;
+        // Of the two ways a PAL game may show its pictures the one with 60 a second, which every screen can do today.
+        chip.settings[0x11] = 0x40;
         // The checksums of the two cards' numbers, which are all zeros.
         chip.settings[0x3a..0x3c].fill(0xff);
         chip.seal();
@@ -98,7 +106,10 @@ impl Chip {
                 0x2000_0100..0x2000_1100 => {
                     let at = ((place - 0x2000_0100) >> 6) as usize + self.at;
                     match self.settings.get_mut(at) {
-                        Some(s) if write => *s = *b,
+                        Some(s) if write => {
+                            self.changed |= *s != *b;
+                            *s = *b;
+                        }
                         Some(s) => *b = *s,
                         None => {}
                     }
@@ -126,6 +137,26 @@ impl Exi {
     pub fn set_language(&mut self, language: u8) {
         self.chip.settings[0x12] = language;
         self.chip.seal();
+    }
+
+    /// The settings as they were kept; false: they are none, and it stays as it was.
+    pub fn set_settings(&mut self, kept: &[u8]) -> bool {
+        let Ok(kept) = <[u8; SETTINGS]>::try_from(kept) else {
+            return false;
+        };
+        let before = std::mem::replace(&mut self.chip.settings, kept);
+        self.chip.seal();
+        // (The sums are right if nothing is changed by making them.)
+        let whole = self.chip.settings == kept;
+        if !whole {
+            self.chip.settings = before;
+        }
+        whole
+    }
+
+    /// The settings, if the game has changed them since the last time.
+    pub fn settings_changed(&mut self) -> Option<&[u8]> {
+        std::mem::take(&mut self.chip.changed).then_some(&self.chip.settings)
     }
 
     /// What the clock says at the start: seconds since 2000.
@@ -243,5 +274,29 @@ mod tests {
             .fold(0, |s, a| s + ram.number(a, 2));
         assert_eq!(ram.number(0x1000, 2), sum);
         assert_eq!(exi.read(0) & DONE, DONE);
+        assert!(exi.settings_changed().is_none());
+    }
+
+    #[test]
+    fn settings_are_kept_if_they_are_whole() {
+        let (mut exi, ram, mut log) = (Exi::default(), Ram::default(), Log::default());
+        // One sound for both sides instead of two, as the game writes it.
+        let mut new = exi.chip.settings;
+        new[0x13] &= !4;
+        ram.write(0x1000, &new);
+        exi.write(&ram, &mut log, 0x00, 2 << 7, 0);
+        exi.write(&ram, &mut log, 0x10, 0xa000_0100, 0);
+        exi.write(&ram, &mut log, 0x0c, 3 << 4 | 1 << 2 | 1, 0);
+        exi.write(&ram, &mut log, 0x04, 0x1000, 0);
+        exi.write(&ram, &mut log, 0x08, 64, 0);
+        exi.write(&ram, &mut log, 0x0c, 2 | 1 << 2 | 1, 0);
+        let kept = exi.settings_changed().expect("just written").to_vec();
+        assert!(exi.settings_changed().is_none());
+        let mut other = Exi::default();
+        // (The game makes the sums itself; here nobody did.)
+        assert!(!other.set_settings(&kept) && other.chip.settings[0x13] & 4 != 0);
+        exi.chip.seal();
+        assert!(other.set_settings(&exi.chip.settings) && other.chip.settings[0x13] & 4 == 0);
+        assert!(!other.set_settings(&[0; 3]));
     }
 }

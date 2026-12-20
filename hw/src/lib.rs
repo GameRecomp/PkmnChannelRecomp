@@ -105,6 +105,16 @@ impl Console {
         self.exi.set_language(language);
     }
 
+    /// The settings as they were kept; false: they are broken, and it has those of a new console.
+    pub fn set_settings(&mut self, kept: &[u8]) -> bool {
+        self.exi.set_settings(kept)
+    }
+
+    /// The settings, if the game has changed them since the last time.
+    pub fn settings_changed(&mut self) -> Option<&[u8]> {
+        self.exi.settings_changed()
+    }
+
     /// Put a memory card into the first slot.
     pub fn insert(&mut self, card: Card) {
         self.exi.card = Some(card);

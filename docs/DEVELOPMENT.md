@@ -17,7 +17,8 @@ optimised in them too.
 
 | Option | What |
 |---|---|
-| `--language en\|de\|fr\|es\|it` | the console's language |
+| `--language en\|de\|fr\|es\|it` | the console's language: the system's in a window, else English |
+| `--clock 2004-07-01T12:30` | what the console's clock says at the start: the system's time in a window, else that day at noon. The game has something new for each day |
 | `--headless <seconds>` | no window: so many seconds of the console's time, as fast as it goes, then what was counted |
 | `--input '5:start 7.5:a'` | what the player does, in a window too: seconds and buttons (or `stick-left` and so on, or `click@320,240` and `move@320,240` in a picture of 640 by 480), each held for 0.2 s, or as long as `146:start*2.5` says; `31:drag@200,240,400,240*0.5` drags the pointer |
 | `--screenshot '5:a.ppm 7.5:b.ppm'` | pictures of such a run; only what is near one is drawn |
@@ -59,7 +60,7 @@ the system has; a renderer on the processor (`llvmpipe`) only if there is no oth
 **Too slow?** `--speed` tells every two seconds how fast the game goes and how much of the time its thread works. `--scale 1` draws as
 many pixels as the console. Without a window, `--headless 21 --draw` against `--headless 14 --draw` measures the opening's meadow.
 
-In the window the card is `memory-card-a.raw` in `~/.local/share/pkmnchannelrecomp` (`%APPDATA%`, `~/Library/Application Support`).
+In the window the card is `memory-card-a.raw`, the console's settings `settings.raw` in `~/.local/share/pkmnchannelrecomp` (`%APPDATA%`, `~/Library/Application Support`).
 Use `--user target/try` for trials.
 
 Translated code is made again by itself when the lifter's sources change.
@@ -67,6 +68,8 @@ Translated code is made again by itself when the lifter's sources change.
 **Played step by step**: with `--steps` each line says what is pressed now, how many seconds then pass, and where a picture of the end
 goes: `click@320,240 a*0.5 2.5 target/a.ppm`. `end`, or the end of the input, ends the run, which then tells the same play as a script for
 `--input`. The card is kept after each line. A pipe (`mkfifo`) as the input lets somebody look at a picture before the next line.
+
+At each start the game asks for 50 or 60 Hz, about 25 seconds long if nobody answers: a script answers with `6:a 14:a`.
 
 **What a scene needs** of what games seldom use (fog, indirect textures, copies of depth ...) is told at the end of a run: `seldom used`.
 

@@ -157,7 +157,7 @@ fn game(
         // (Once a second, for a save is many pages.)
         if machine.now() >= keep_at {
             keep_at = machine.now() + CLOCK;
-            game::keep_card(&mut machine, options.user.as_deref())?;
+            game::keep(&mut machine, options.user.as_deref())?;
         }
         if let Some(s) = &mut speed {
             s.tell(
@@ -175,7 +175,7 @@ fn game(
             began += passed - due;
         }
     }
-    game::keep_card(&mut machine, options.user.as_deref())
+    game::keep(&mut machine, options.user.as_deref())
 }
 
 /// How fast it goes, once in two seconds.

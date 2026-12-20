@@ -108,9 +108,18 @@ pub fn start(o: &Options) -> Result<Started, Error> {
     };
     let mut console = Console::new(disc);
     console.log.on = o.log;
+    let kept = o.user.as_deref().map(|u| read(u, SETTINGS));
+    if kept
+        .transpose()?
+        .flatten()
+        .is_some_and(|k| !console.set_settings(&k))
+    {
+        eprintln!("[settings] {SETTINGS} is broken: they begin anew");
+    }
     console.set_language(o.language);
     console.set_pads([Some(Pad::default()), None, None, None]);
-    let kept = o.user.as_deref().map(read_card).transpose()?.flatten();
+    let kept = o.user.as_deref().map(|u| read(u, CARD));
+    let kept = kept.transpose()?.flatten();
     console.insert(Card::new(kept)?);
     let mut machine = Machine::new(console, code);
     boot::boot(&mut machine, &file, variant.region == "pal", o.clock)?;
@@ -146,9 +155,12 @@ fn translated(folder: &Path, file: &[u8]) -> Result<Code, Error> {
 
 /// The memory card in the player's folder, as it is in the console's: other programs can read it.
 const CARD: &str = "memory-card-a.raw";
+/// What the console's own chip keeps: whether the sound has two sides, among others.
+const SETTINGS: &str = "settings.raw";
 
-fn read_card(user: &Path) -> Result<Option<Vec<u8>>, String> {
-    let path = user.join(CARD);
+/// One of the player's files; none if there is none yet.
+fn read(user: &Path, name: &str) -> Result<Option<Vec<u8>>, String> {
+    let path = user.join(name);
     match std::fs::read(&path) {
         Ok(data) => Ok(Some(data)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
@@ -157,12 +169,22 @@ fn read_card(user: &Path) -> Result<Option<Vec<u8>>, String> {
     }
 }
 
-/// Keep the card if the game has changed it.
-pub fn keep_card(machine: &mut Machine<Console>, user: Option<&Path>) -> Result<(), String> {
-    let (Some(data), Some(user)) = (machine.devices().card_changed(), user) else {
-        return Ok(());
-    };
-    let path = user.join(CARD);
+/// Keep the card and the settings if the game has changed them.
+pub fn keep(machine: &mut Machine<Console>, user: Option<&Path>) -> Result<(), String> {
+    let Some(user) = user else { return Ok(()) };
+    let console = machine.devices();
+    if let Some(data) = console.card_changed() {
+        write(user, CARD, data)?;
+    }
+    if let Some(data) = console.settings_changed() {
+        write(user, SETTINGS, data)?;
+    }
+    Ok(())
+}
+
+/// Write one of the player's files: whole or not at all.
+fn write(user: &Path, name: &str, data: &[u8]) -> Result<(), String> {
+    let path = user.join(name);
     let new = path.with_extension("new");
     let written = std::fs::create_dir_all(user)
         .and_then(|()| std::fs::write(&new, data))
@@ -187,9 +209,64 @@ pub fn user_folder() -> Option<PathBuf> {
     base.map(|b| b.join("pkmnchannelrecomp"))
 }
 
+/// The first of the system's languages the game has; English if it has none of them.
+pub fn language() -> u8 {
+    let find = |name: String| LANGUAGES.iter().position(|l| name == **l);
+    rc_platform::languages()
+        .into_iter()
+        .find_map(find)
+        .unwrap_or(0) as u8
+}
+
+/// `2004-07-01T12:30` as the console counts it: seconds since 2000.
+pub fn date(text: &str) -> Option<u32> {
+    let (date, time) = text.split_once('T').unwrap_or((text, "12:00"));
+    let mut date = date.splitn(3, '-').map(|n| n.parse::<u32>().ok());
+    let (year, month, day) = (date.next()??, date.next()??, date.next()??);
+    let (hour, minute) = time.split_once(':')?;
+    let (hour, minute) = (hour.parse::<u32>().ok()?, minute.parse::<u32>().ok()?);
+    let leap = |y: u32| y.is_multiple_of(4) && (!y.is_multiple_of(100) || y.is_multiple_of(400));
+    let long = |m: u32| match m {
+        2 => 28 + u32::from(leap(year)),
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    };
+    let valid = (2000..2100).contains(&year) && (1..=12).contains(&month) && hour < 24;
+    if !valid || minute > 59 || !(1..=long(month)).contains(&day) {
+        return None;
+    }
+    let years: u32 = (2000..year).map(|y| 365 + u32::from(leap(y))).sum();
+    let days = years + (1..month).map(long).sum::<u32>() + day - 1;
+    Some(((days * 24 + hour) * 60 + minute) * 60)
+}
+
 /// The local time as the console counts it, from 2000 on.
 pub fn clock() -> u32 {
     const YEAR_2000: i64 = 946_684_800;
     let now = rc_platform::local_time().unwrap_or(YEAR_2000);
     (now - YEAR_2000).clamp(0, u32::MAX.into()) as u32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dates() {
+        assert_eq!(date("2000-01-01T00:00"), Some(0));
+        assert_eq!(date("2004-07-01"), Some(141_998_400));
+        assert_eq!(
+            date("2004-03-01T00:01"),
+            date("2004-02-29T00:01").map(|d| d + 86_400)
+        );
+        for wrong in [
+            "2003-02-29",
+            "2004-13-01",
+            "2004-07-01T24:00",
+            "1999-01-01",
+            "today",
+        ] {
+            assert_eq!(date(wrong), None, "{wrong}");
+        }
+    }
 }

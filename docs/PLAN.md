@@ -2,8 +2,8 @@
 
 **Where it stands (2026-12-19):** M0 to M4 are done, M5 to M7 work as far as the game was played. With graphics, sound, the memory
 card and the clock it was run, by a script, from the logos through the title, the menu, formatting the card, the opening and the professor to the
-end of the first episode: 15 minutes of the console's time without a fault. Not yet seen: a room with the partner to walk in, saving a game and
-loading it, languages but English, a real GPU, a sound device, a gamepad. Next: those, by hand.
+end of the first episode, and from there, step by step, through the report, saving it and loading it again, into the room with the partner and to
+the channels of the first day. Not yet seen: the later days, a real GPU, a sound device, a gamepad.
 
 ## Goals
 
@@ -42,7 +42,7 @@ loading it, languages but English, a real GPU, a sound device, a gamepad. Next: 
   - [ ] heard by a person; the DSP's own filter for pitches, the delay between the ears
 - [ ] **M7 Saving**
   - [x] a memory card as a file, formatted by the game; the clock, from the system's
-  - [ ] saved and loaded; the settings memory kept (the language is an option)
+  - [x] saved and loaded; the settings memory kept; the language is the system's, or an option
 - [ ] **M8 Played through**: by hand, in every language; speed
 - [ ] **M9 Release**: packages, other platforms, the other versions
 
@@ -89,3 +89,5 @@ loading it, languages but English, a real GPU, a sound device, a gamepad. Next: 
 | 2026-12-20 | **The system's pointer has the look of the game's hand** (asked for by the maintainer), instead of the hand in the picture, which comes a picture or two after the mouse. The hand is known by its place and by its texture being in the disc's files for it, not by an address: menus at the same place are never left out. |
 | 2026-12-20 | **Without a hand the pointer is dragged** (the maintainer's idea), in steps, each a push of the stick: those scenes are menus that go on by one for a push. |
 | 2026-12-20 | **The system's pointer is changed only for another look**, not for the hand's slight movement: it was made anew four times a second, which flickered. |
+| 2026-12-20 | **The video interface runs when the game begins**, as the console's own program leaves it. Without it the SDK took the console for an NTSC one, and the game was in English with any language set. The game's question for 50 or 60 Hz at each start comes with it, and is left to it. |
+| 2026-12-20 | **The language is the system's** in a window, if `--language` does not say another; the settings memory is a file beside the card. Runs without a window have neither, so that they stay the same everywhere. |
