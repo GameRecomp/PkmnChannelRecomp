@@ -12,6 +12,8 @@ publish.workspace = true
 bytemuck.workspace = true
 rc-hw.workspace = true
 rc-runtime.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 wgpu.workspace = true
 
 [dev-dependencies]

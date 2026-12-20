@@ -6,6 +6,8 @@ use crate::quick::Map;
 use crate::render::{target_size, Coming, Renderer, Screens};
 use crate::tev::Key;
 use crate::texture::Reading;
+use crate::wire::{Asked, Reader};
+use serde::{Deserialize, Serialize};
 use std::mem::offset_of;
 use std::sync::mpsc::Sender;
 
@@ -15,7 +17,7 @@ const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 pub const UNIFORMS: usize = 768;
 
 /// What a render pipeline is made for.
-#[derive(Clone, PartialEq, Eq, Hash)]
+#[derive(Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Look {
     /// None: a plain colour, for clearing.
     pub shader: Option<Key>,
@@ -84,6 +86,8 @@ pub enum Order {
     Size([f32; 2]),
     /// The screen shows the picture at this address from now on.
     Field(u32),
+    /// The pictures are so many times wider than the console's: for a painter that is not told otherwise ([`Away`]).
+    Wider(f32),
 }
 
 /// A buffer that is used again for each batch, and made anew when it is too small.
@@ -316,6 +320,7 @@ impl Painter {
                 self.depth = target(&self.device, "its depth", DEPTH, size);
                 self.copier.lines = size[1] as f32;
             }
+            Order::Wider(wider) => self.screens.widen(wider),
             Order::Field(address) => {
                 if let Some(t) = self.shown.get(&address) {
                     self.screens.put(t.clone());
@@ -773,6 +778,65 @@ fn blend(mode: u32) -> Option<wgpu::BlendState> {
         factor(mode >> 5, [F::Src, F::OneMinusSrc]),
         O::Add,
     )
+}
+
+/// A painter that is told by bytes ([`crate::wire`]) what to do.
+pub struct Away {
+    painter: Painter,
+    reader: Reader,
+    spare: Vec<Batch>,
+    /// Who asked for pixels that are not there yet.
+    asked: Vec<Asked>,
+    pictures: u32,
+}
+
+impl Away {
+    pub fn new(device: wgpu::Device, queue: wgpu::Queue, screens: Screens) -> Away {
+        // (It is told how large a picture is before the first one.)
+        let least = [crate::transform::WIDTH, crate::transform::HEIGHT];
+        Away {
+            painter: Painter::new(device, queue, least, screens),
+            reader: Reader::default(),
+            spare: Vec::new(),
+            asked: Vec::new(),
+            pictures: 0,
+        }
+    }
+
+    /// Do what is ordered: how many pictures there were so far.
+    pub fn follow(&mut self, orders: &[u32]) -> u32 {
+        let (painter, pictures) = (&mut self.painter, &mut self.pictures);
+        let (spare, asked) = (std::cell::RefCell::new(&mut self.spare), &mut self.asked);
+        self.reader.read(
+            orders,
+            || spare.borrow_mut().pop().unwrap_or_default(),
+            |order, question| {
+                *pictures += u32::from(matches!(order, Order::Show { .. }));
+                asked.extend(question);
+                if let Some(batch) = painter.follow(order) {
+                    spare.borrow_mut().push(*batch);
+                }
+            },
+        );
+        self.pictures
+    }
+
+    /// The pixels that were asked for and are there by now, with the number of the question.
+    pub fn answers(&mut self) -> Vec<(u32, Vec<u8>)> {
+        if self.asked.is_empty() {
+            return Vec::new();
+        }
+        self.painter.collect();
+        let mut all = Vec::new();
+        self.asked.retain(|(question, from)| match from.try_recv() {
+            Ok(pixels) => {
+                all.push((*question, pixels));
+                false
+            }
+            Err(_) => true,
+        });
+        all
+    }
 }
 
 impl Copier {

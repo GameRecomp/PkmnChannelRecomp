@@ -37,23 +37,23 @@ fn more(v: &Out) -> More {
 
 /// Vertices that follow each other, in the same way.
 #[derive(Clone, Copy)]
-struct Piece {
-    count: usize,
+pub(crate) struct Piece {
+    pub count: usize,
     /// Where they are in `raw`, and the numbers of their matrices and settings; none: the next ones of `ready`.
-    raw: Option<(usize, usize, usize)>,
-    ready: usize,
+    pub raw: Option<(usize, usize, usize)>,
+    pub ready: usize,
 }
 
 #[derive(Default)]
 pub struct Batch {
-    raw: Vec<Vertex>,
-    ready: Vec<Out>,
-    pieces: Vec<Piece>,
-    matrices: Vec<Matrices>,
-    settings: Vec<Settings>,
+    pub(crate) raw: Vec<Vertex>,
+    pub(crate) ready: Vec<Out>,
+    pub(crate) pieces: Vec<Piece>,
+    pub(crate) matrices: Vec<Matrices>,
+    pub(crate) settings: Vec<Settings>,
     /// What the last ones of both were made from.
     made_from: Option<([u64; 2], u32)>,
-    count: usize,
+    pub(crate) count: usize,
     /// As many as there ever were: only the first `count` of them mean something, after `transformed`.
     vertices: Vec<Few>,
     more: Vec<More>,

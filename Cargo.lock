@@ -1402,6 +1402,8 @@ dependencies = [
  "pollster",
  "rc-hw",
  "rc-runtime",
+ "serde",
+ "serde_json",
  "wgpu",
 ]
 
@@ -1450,6 +1452,7 @@ dependencies = [
  "pollster",
  "raw-window-handle",
  "sdl3",
+ "serde",
  "wasm-bindgen",
  "web-sys",
  "web-time",

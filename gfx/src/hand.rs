@@ -9,6 +9,7 @@
 use crate::texture::About;
 use crate::vertex::Vertex;
 use rc_hw::gx::State;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -23,7 +24,7 @@ const MANY: usize = 64;
 /// Smaller textures, in bytes, could be in any file, and larger ones the hand does not have.
 const SIZES: std::ops::RangeInclusive<usize> = 256..=64 << 10;
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Corner {
     /// From the hand's place, in halves of the picture: right, and up.
     pub at: [f32; 2],
@@ -32,7 +33,7 @@ pub struct Corner {
 }
 
 /// A texture as rows of red, green, blue, alpha.
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Image {
     pub width: u32,
     pub height: u32,
@@ -57,7 +58,40 @@ pub struct Shape {
     pub triangles: Vec<([Corner; 3], Arc<Image>)>,
 }
 
+/// A [`Shape`] as it is told to who shares no memory: each picture once.
+#[derive(Serialize, Deserialize)]
+struct Told {
+    images: Vec<Image>,
+    triangles: Vec<([Corner; 3], usize)>,
+}
+
 impl Shape {
+    pub fn told(&self) -> String {
+        let mut images: Vec<&Arc<Image>> = Vec::new();
+        let mut triangles = Vec::new();
+        for (corners, image) in &self.triangles {
+            let known = images.iter().position(|i| Arc::ptr_eq(i, image));
+            let at = known.unwrap_or_else(|| {
+                images.push(image);
+                images.len() - 1
+            });
+            triangles.push((*corners, at));
+        }
+        let images = images.into_iter().map(|i| (**i).clone()).collect();
+        serde_json::to_string(&Told { images, triangles }).expect("it has only numbers")
+    }
+
+    /// What [`Shape::told`] told; none if it is something else.
+    pub fn heard(text: &str) -> Option<Shape> {
+        let told: Told = serde_json::from_str(text).ok()?;
+        let images: Vec<Arc<Image>> = told.images.into_iter().map(Arc::new).collect();
+        let triangles = told.triangles.into_iter();
+        let triangles = triangles.map(|(corners, at)| Some((corners, images.get(at)?.clone())));
+        Some(Shape {
+            triangles: triangles.collect::<Option<_>>()?,
+        })
+    }
+
     /// Whether one cannot be told from the other at a glance.
     pub fn like(&self, other: &Shape) -> bool {
         let corners = |a: &[Corner; 3], b: &[Corner; 3]| {
@@ -128,6 +162,11 @@ impl Hand {
     /// Whether it is left out of the pictures.
     pub fn hide(&self, on: bool) {
         self.inner().hidden = on;
+    }
+
+    /// It looks so: told by who draws it, where this is not where it is drawn.
+    pub fn looks(&self, shape: Option<Arc<Shape>>) {
+        self.inner().shape = shape;
     }
 
     /// What it looks like; none if it was not drawn lately. The same one as long as nothing changes that can be seen.
@@ -286,6 +325,7 @@ mod tests {
     fn vertices(wide: f32) -> Vec<Vertex> {
         [[0.0, 0.0], [wide, 0.0], [0.0, -1.0]]
             .map(|[x, y]| Vertex {
+                unused: [0; 3],
                 matrix: 0,
                 texture_matrix: [0; 8],
                 position: [x, y, 0.0],
@@ -376,5 +416,24 @@ mod tests {
             h.drawn();
         }
         assert!(h.shape().is_none());
+    }
+
+    #[test]
+    fn a_shape_is_told() {
+        let image = |v: u8| Arc::new(Image::new(1, 1, vec![v; 4]));
+        let corner = |x: f32| Corner {
+            at: [x, 0.1],
+            coordinate: [0.25, x],
+        };
+        let (a, b) = (image(1), image(2));
+        let triangles =
+            [(0.3, &a), (0.1, &b), (-0.7, &a)].map(|(x, i)| ([corner(x); 3], i.clone()));
+        let shape = Shape {
+            triangles: triangles.to_vec(),
+        };
+        let heard = Shape::heard(&shape.told()).unwrap();
+        assert_eq!(heard, shape);
+        assert!(Arc::ptr_eq(&heard.triangles[0].1, &heard.triangles[2].1));
+        assert_eq!(Shape::heard("{}"), None);
     }
 }

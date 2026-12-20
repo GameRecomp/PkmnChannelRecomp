@@ -6,11 +6,13 @@ use rc_hw::gx::{Draw, State};
 use rc_runtime::{physical, Ram};
 
 /// A vertex before it is transformed.
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+#[repr(C)]
 pub struct Vertex {
     /// The numbers of its matrices: the position's, and each texture coordinate's.
     pub matrix: u8,
     pub texture_matrix: [u8; 8],
+    pub unused: [u8; 3],
     pub position: [f32; 3],
     /// The normal, and two more across it for embossing.
     pub normals: [[f32; 3]; 3],
@@ -163,6 +165,7 @@ pub fn read<'a>(
     let coordinates = coordinate_formats(a, b, c);
     let (first, second) = (cp[0x30], cp[0x40]);
     let usual = Vertex {
+        unused: [0; 3],
         matrix: (first & 63) as u8,
         texture_matrix: std::array::from_fn(|i| {
             let w = if i < 4 {

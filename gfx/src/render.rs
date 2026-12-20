@@ -17,9 +17,10 @@ use crate::texture::{smaller, About, Reading};
 use crate::transform::{Matrices, Out, Settings, Transform, HEIGHT, WIDTH};
 use crate::vertex;
 use crate::wide::{self, Fit};
+use crate::wire::Writer;
 use rc_hw::gx::{self, Draw, Drawer, State};
 use rc_runtime::Ram;
-use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -54,6 +55,9 @@ struct Showing {
     /// What the console's screen shows, and whether it is another since somebody took it.
     now: Option<wgpu::Texture>,
     new: bool,
+    /// None is left out: they are taken one after the other ([`Screens::in_turn`]).
+    in_turn: bool,
+    waiting: VecDeque<wgpu::Texture>,
     /// What was taken last: it must not be drawn over.
     taken: Option<wgpu::Texture>,
 }
@@ -96,18 +100,30 @@ impl Screens {
         self.2.whole.store(on, Ordering::Relaxed);
     }
 
-    fn wanted(&self) -> ([f32; 2], bool) {
+    /// As [`Screens::draw_as`] was told, whatever is done of it now.
+    pub fn drawn_as(&self) -> ([f32; 2], bool) {
         let scale = [0, 1].map(|i| f32::from_bits(self.2.scale[i].load(Ordering::Relaxed)));
+        (scale, self.2.smooth.load(Ordering::Relaxed))
+    }
+
+    fn wanted(&self) -> ([f32; 2], bool) {
+        let (scale, smooth) = self.drawn_as();
         let scale = if self.2.whole.load(Ordering::Relaxed) {
             [scale[0].max(scale[1]).ceil(); 2]
         } else {
             scale
         };
-        (scale, self.2.smooth.load(Ordering::Relaxed))
+        (scale, smooth)
     }
 
     fn showing(&self) -> MutexGuard<'_, Showing> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Pictures come now a little early and now a little late, but whoever shows them takes one each time: from now on one
+    /// that has come too early waits, and is there when the next one is late.
+    pub fn in_turn(&self) {
+        self.showing().in_turn = true;
     }
 
     /// Whether there is a picture nobody has taken.
@@ -118,21 +134,34 @@ impl Screens {
     /// What is on the screen now. It stays as it is until the next one is taken.
     pub fn take(&self) -> Option<wgpu::Texture> {
         let mut s = self.showing();
-        s.new = false;
+        if let Some(next) = s.waiting.pop_front() {
+            s.now = Some(next);
+        }
+        s.new = !s.waiting.is_empty();
         s.taken = s.now.clone();
         s.taken.clone()
     }
 
     pub(crate) fn put(&self, picture: wgpu::Texture) {
+        /// More than that is too late for what the player does.
+        const MOST: usize = 2;
         let mut s = self.showing();
-        s.now = Some(picture);
+        if s.in_turn {
+            if s.waiting.len() == MOST {
+                s.waiting.pop_front();
+            }
+            s.waiting.push_back(picture);
+        } else {
+            s.now = Some(picture);
+        }
         s.new = true;
     }
 
     /// Whether a picture may be drawn over.
     pub(crate) fn is_free(&self, picture: &wgpu::Texture) -> bool {
         let s = self.showing();
-        s.now.as_ref() != Some(picture) && s.taken.as_ref() != Some(picture)
+        let shown = [&s.now, &s.taken].map(|t| t.as_ref() == Some(picture));
+        shown == [false; 2] && !s.waiting.contains(picture)
     }
 }
 
@@ -217,8 +246,76 @@ pub struct Renderer {
 enum Way {
     /// On a thread of its own; its orders are none once this is dropped.
     Thread(Option<Sender<Order>>, Option<JoinHandle<()>>),
-    /// Here, where there are no threads: what is ordered is done at once.
-    Here(Box<RefCell<Painter>>, Sender<Box<Batch>>),
+    /// Somewhere else, where it is told by bytes.
+    Post(Post, Sender<Box<Batch>>),
+}
+
+/// The way to a painter that shares no memory with the game ([`crate::Away`]).
+#[derive(Clone)]
+pub struct Post(Arc<Posted>);
+
+struct Posted {
+    way: Mutex<(Writer, Takes)>,
+    /// The pictures that were ordered, and those that are done.
+    ordered: AtomicU32,
+    done: AtomicU32,
+    /// Who waits for a texture's pixels, by the number of the question.
+    asked: Mutex<Vec<(u32, Sender<Vec<u8>>)>>,
+}
+
+/// Takes the orders away.
+type Takes = Box<dyn FnMut(Vec<u32>) + Send>;
+
+impl Post {
+    pub fn new(send: Takes) -> Post {
+        Post(Arc::new(Posted {
+            way: Mutex::new((Writer::default(), send)),
+            ordered: AtomicU32::new(0),
+            done: AtomicU32::new(0),
+            asked: Mutex::default(),
+        }))
+    }
+
+    fn asked(&self) -> MutexGuard<'_, Vec<(u32, Sender<Vec<u8>>)>> {
+        self.0.asked.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The painter has done so many pictures by now.
+    pub fn done(&self, pictures: u32) {
+        self.0.done.store(pictures, Ordering::Relaxed);
+    }
+
+    /// It has read the pixels of a texture, as it was asked.
+    pub fn answer(&self, question: u32, pixels: Vec<u8>) {
+        let mut asked = self.asked();
+        if let Some(i) = asked.iter().position(|a| a.0 == question) {
+            // (Nobody may want them any more.)
+            let _ = asked.swap_remove(i).1.send(pixels);
+        }
+    }
+
+    fn behind(&self) -> u32 {
+        let [ordered, done] = [&self.0.ordered, &self.0.done].map(|n| n.load(Ordering::Relaxed));
+        ordered.wrapping_sub(done)
+    }
+
+    fn order(&self, order: &Order) {
+        /// Numbers. More than that is not gathered.
+        const MANY: usize = 1 << 20;
+        let mut way = self.0.way.lock().unwrap_or_else(PoisonError::into_inner);
+        let (writer, send) = &mut *way;
+        let question = writer.order(order);
+        if let (Some(question), Order::Read { to, .. }) = (question, order) {
+            self.asked().push((question, to.clone()));
+        }
+        let shown = matches!(order, Order::Show { .. });
+        self.0.ordered.fetch_add(shown.into(), Ordering::Relaxed);
+        // (As seldom as can be: each time costs a browser a millisecond, however little it is.)
+        let now = matches!(order, Order::Field(_) | Order::Read { .. });
+        if now || writer.size() > MANY {
+            send(writer.take());
+        }
+    }
 }
 
 impl Way {
@@ -228,9 +325,15 @@ impl Way {
                 let orders = orders.as_ref().expect("only dropping takes it");
                 orders.send(order).is_ok()
             }
-            Way::Here(painter, finished) => {
-                let batch = painter.borrow_mut().follow(order);
-                batch.is_none_or(|b| finished.send(b).is_ok())
+            Way::Post(post, finished) => {
+                post.order(&order);
+                match order {
+                    Order::Draw(mut batch) => {
+                        batch.clear();
+                        finished.send(batch).is_ok()
+                    }
+                    _ => true,
+                }
             }
         };
         assert!(done, "the painter has stopped");
@@ -242,6 +345,9 @@ pub type Work = Box<dyn Fn(&mut dyn FnMut()) + Send>;
 
 /// So many batches may wait for the painter: about two pictures'.
 const AHEAD: usize = 4;
+
+/// So many pictures a painter elsewhere may have before it.
+const FAR: u32 = 2;
 
 /// A copy that comes again before so many pictures comes often.
 const OFTEN: u64 = 8;
@@ -256,7 +362,7 @@ fn hash(data: &[u8]) -> u64 {
     rest.iter().fold(h, |h, &b| mix(h, b.into()))
 }
 
-const USUAL: Reading = Reading {
+pub(crate) const USUAL: Reading = Reading {
     wrap: [0; 2],
     smooth: false,
     smooth_small: false,
@@ -280,24 +386,40 @@ impl Renderer {
         let (finished, done) = channel();
         let shown = screens.clone();
         let size = extent(scale, wider);
-        let painter = if cfg!(target_family = "wasm") {
-            let painter = Painter::new(device, queue, size, shown);
-            Way::Here(Box::new(RefCell::new(painter)), finished)
-        } else {
-            let (orders, to_do) = channel::<Order>();
-            let paint = move || {
-                let mut painter = Painter::new(device, queue, size, shown);
-                for order in to_do {
-                    let (mut order, mut done) = (Some(order), None);
-                    work(&mut || done = order.take().and_then(|o| painter.follow(o)));
-                    if let Some(batch) = done {
-                        // (Nobody wants it any more if the renderer is gone.)
-                        let _ = finished.send(batch);
-                    }
+        let (orders, to_do) = channel::<Order>();
+        let paint = move || {
+            let mut painter = Painter::new(device, queue, size, shown);
+            for order in to_do {
+                let (mut order, mut done) = (Some(order), None);
+                work(&mut || done = order.take().and_then(|o| painter.follow(o)));
+                if let Some(batch) = done {
+                    // (Nobody wants it any more if the renderer is gone.)
+                    let _ = finished.send(batch);
                 }
-            };
-            Way::Thread(Some(orders), Some(std::thread::spawn(paint)))
+            }
         };
+        let painter = Way::Thread(Some(orders), Some(std::thread::spawn(paint)));
+        Renderer::on(painter, done, (scale, wider, smooth), screens, hand)
+    }
+
+    /// One whose painter is elsewhere. How it is to draw is what `screens` say.
+    pub fn posting(post: Post, screens: Screens, hand: Hand) -> Renderer {
+        let (finished, done) = channel();
+        let ((scale, smooth), wider) = (screens.wanted(), screens.wider());
+        let how = (scale, wider, smooth);
+        let painter = Way::Post(post, finished);
+        painter.order(Order::Wider(wider));
+        painter.order(Order::Size(extent(scale, wider)));
+        Renderer::on(painter, done, how, screens, hand)
+    }
+
+    fn on(
+        painter: Way,
+        done: Receiver<Box<Batch>>,
+        (scale, wider, smooth): ([f32; 2], f32, bool),
+        screens: Screens,
+        hand: Hand,
+    ) -> Renderer {
         Renderer {
             smooth,
             scale,
@@ -800,6 +922,9 @@ impl Renderer {
     fn begin(&mut self) {
         let ((scale, smooth), wider) = (self.screens.wanted(), self.screens.wider());
         if (self.scale, self.wider) != (scale, wider) {
+            if let (Way::Post(..), true) = (&self.painter, self.wider != wider) {
+                self.order(Order::Wider(wider));
+            }
             (self.scale, self.wider) = (scale, wider);
             self.order(Order::Size(extent(scale, wider)));
         }
@@ -882,6 +1007,11 @@ impl Drawer for Renderer {
         }
         if shown {
             self.skips = self.screens.2.skip.load(Ordering::Relaxed);
+            // (Nobody waits for a painter elsewhere: it gets the next picture but one.)
+            let whole = self.screens.2.whole.load(Ordering::Relaxed);
+            if matches!(&self.painter, Way::Post(p, _) if p.behind() >= FAR && !whole) {
+                self.skips = self.skips.max(1);
+            }
         }
         let (corner, size) = (state.bp[0x49], state.bp[0x4a]);
         let (x, y) = (corner & 0x3ff, corner >> 10 & 0x3ff);
@@ -1016,8 +1146,7 @@ impl Drawer for Renderer {
         while let Some(a) = self.awaited.last() {
             let rgba = match &self.painter {
                 Way::Thread(..) => a.from.recv().expect("the painter has stopped"),
-                Way::Here(painter, _) => {
-                    painter.borrow_mut().collect();
+                Way::Post(..) => {
                     let Ok(rgba) = a.from.try_recv() else {
                         return false;
                     };

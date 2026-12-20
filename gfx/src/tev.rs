@@ -2,10 +2,11 @@
 //! The TEV's settings as a fragment shader: up to 16 stages, each of which mixes colours in whole numbers.
 
 use rc_hw::gx::State;
+use serde::{Deserialize, Serialize};
 use std::fmt::Write;
 
 /// Everything of the registers the shader depends on: one shader for each of these.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Key {
     stages: Vec<Stage>,
     /// The swap tables: which of red, green, blue and alpha goes where.
@@ -20,7 +21,7 @@ pub struct Key {
     fog: (u8, bool),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 struct Indirect {
     unit: u8,
     coordinate: u8,
@@ -28,7 +29,7 @@ struct Indirect {
     smaller: [u8; 2],
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 struct Stage {
     /// (the texture unit, the coordinate).
     texture: Option<(u8, u8)>,

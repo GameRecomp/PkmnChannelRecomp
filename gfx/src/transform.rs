@@ -35,6 +35,8 @@ fn normal(v: Vector) -> Vector {
 }
 
 /// The matrices for places and for normals, which games change all the time.
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+#[repr(C)]
 pub struct Matrices {
     places: [f32; 0x100],
     normals: [f32; 0x60],
@@ -51,21 +53,24 @@ impl Matrices {
 }
 
 /// All else the transform unit is told.
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+#[repr(C)]
 pub struct Settings {
     /// From a place before the eye to wgpu's: what x, y, z and 1 (or -z) are taken times.
     x: [f32; 4],
     y: [f32; 4],
     z: [f32; 3],
-    perspective: bool,
-    pub textures: usize,
+    perspective: u32,
+    textures: u32,
     channels: [Channel; 2],
-    lit: usize,
+    lit: u32,
     lights: [Light; 8],
     /// Where they all are, for embossing.
     places: [Vector; 8],
-    /// How each coordinate is made, and what is done to it then, if anything.
+    /// How each coordinate is made, and what is done to it then, if anything is.
     generate: [u32; 8],
-    after: Option<[u32; 8]>,
+    twice: u32,
+    after: [u32; 8],
     after_matrices: [f32; 0x100],
 }
 
@@ -76,7 +81,8 @@ pub struct Transform<'a> {
 }
 
 /// How a channel's colour is made.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, bytemuck::Pod, bytemuck::Zeroable)]
+#[repr(C)]
 struct Channel {
     ambient: [f32; 4],
     material: [f32; 4],
@@ -84,7 +90,8 @@ struct Channel {
     control: [u32; 2],
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, bytemuck::Pod, bytemuck::Zeroable)]
+#[repr(C)]
 struct Light {
     colour: [f32; 4],
     angle: Vector,
@@ -150,18 +157,19 @@ impl Settings {
             x: pair(sx, p[0], p[1], middle[0]),
             y: pair(sy, p[2], p[3], -middle[1]),
             z: [v[2] / deep * p[4], v[2] / deep * p[5], v[5] / deep],
-            perspective,
-            textures: (xf[TEXTURES] as usize & 15).min(8),
+            perspective: perspective.into(),
+            textures: (xf[TEXTURES] & 15).min(8),
             channels: Default::default(),
-            lit: (xf[CHANNELS] as usize & 3).min(2),
+            lit: (xf[CHANNELS] & 3).min(2),
             lights: Default::default(),
             places: std::array::from_fn(|l| std::array::from_fn(|i| f[LIGHTS + 16 * l + 10 + i])),
             generate: std::array::from_fn(|i| xf[GENERATE + i]),
-            after: (xf[TWICE] & 1 != 0).then(|| std::array::from_fn(|i| xf[AFTER + i])),
+            twice: xf[TWICE] & 1,
+            after: std::array::from_fn(|i| xf[AFTER + i]),
             after_matrices: std::array::from_fn(|i| f[AFTER_MATRICES + i]),
         };
         let mut used = 0;
-        for c in 0..t.lit {
+        for c in 0..t.lit as usize {
             let control = [xf[COLOUR_CONTROL + c], xf[ALPHA_CONTROL + c]];
             for control in control.into_iter().filter(|c| c & 2 != 0) {
                 used |= chosen(control);
@@ -223,11 +231,11 @@ impl<'a> Transform<'a> {
         };
         if self.s.lit > 0 {
             let towards = normal(self.rotated(v.matrix, v.normals[0]));
-            for c in 0..self.s.lit {
+            for c in 0..self.s.lit as usize {
                 out.colours[c] = self.colour(&self.s.channels[c], eye, towards, v.colours[c]);
             }
         }
-        for i in 0..self.s.textures {
+        for i in 0..self.s.textures as usize {
             out.coordinates[i] = self.coordinate(i, v, eye, &out);
         }
         out
@@ -236,7 +244,7 @@ impl<'a> Transform<'a> {
     #[inline(always)]
     fn project(&self, [x, y, z]: Vector) -> [f32; 4] {
         let s = self.s;
-        let w = if s.perspective { -z } else { 1.0 };
+        let w = if s.perspective != 0 { -z } else { 1.0 };
         let on = |m: &[f32; 4], a: f32| m[0] * a + m[1] * z + m[2] + m[3] * w;
         [
             on(&s.x, x),
@@ -310,8 +318,8 @@ impl<'a> Transform<'a> {
                 [c[0], c[1], 1.0]
             }
         };
-        if let Some(after) = self.s.after {
-            let after = after[i];
+        if self.s.twice != 0 {
+            let after = self.s.after[i];
             if after & 0x100 != 0 {
                 made = normal(made);
             }
@@ -415,6 +423,7 @@ pub(crate) mod tests {
 
     fn vertex() -> Vertex {
         Vertex {
+            unused: [0; 3],
             matrix: 0,
             texture_matrix: [0; 8],
             position: [0.0; 3],

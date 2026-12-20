@@ -2,9 +2,10 @@
 //! Draws with the GPU and looks at the pixels. Where there is no GPU (nor a program that does as if), there
 //! is nothing to test. `WGPU_BACKEND` chooses the way: what Vulkan takes is not always right for OpenGL.
 
-use rc_gfx::{Hand, Pixels, Renderer, Screens};
+use rc_gfx::{Away, Hand, Pixels, Post, Renderer, Screens};
 use rc_hw::gx::{Draw, Drawer, State};
 use rc_runtime::Ram;
+use std::sync::{Arc, OnceLock};
 
 const SHOWN: u32 = 0x10_0000;
 const TEXTURE: u32 = 0x20_0000;
@@ -74,6 +75,8 @@ struct Bench {
     device: wgpu::Device,
     queue: wgpu::Queue,
     screens: Screens,
+    /// Where the pictures come: the same, if not all is told by bytes.
+    shown: Screens,
     renderer: Renderer,
     ram: Ram,
 }
@@ -86,16 +89,41 @@ impl Bench {
         let (device, queue) =
             pollster::block_on(adapter.request_device(&Default::default())).ok()?;
         let screens = Screens::default();
-        Some(Bench {
-            renderer: Renderer::new(
+        let hand = Hand::default();
+        let by_bytes = std::env::var_os(BY_BYTES).is_some();
+        let shown = if by_bytes {
+            Screens::default()
+        } else {
+            screens.clone()
+        };
+        let renderer = if by_bytes {
+            screens.draw_as([1.0; 2], false);
+            let mut painter = Away::new(device.clone(), queue.clone(), shown.clone());
+            let back: Arc<OnceLock<Post>> = Arc::default();
+            let to = back.clone();
+            let post = Post::new(Box::new(move |orders| {
+                let to = to.get().expect("set before the first order");
+                to.done(painter.follow(&orders));
+                for (question, pixels) in painter.answers() {
+                    to.answer(question, pixels);
+                }
+            }));
+            assert!(back.set(post.clone()).is_ok());
+            Renderer::posting(post, screens.clone(), hand)
+        } else {
+            Renderer::new(
                 device.clone(),
                 queue.clone(),
                 [1.0; 2],
                 false,
                 screens.clone(),
-                Hand::default(),
+                hand,
                 Box::new(|work| work()),
-            ),
+            )
+        };
+        Some(Bench {
+            renderer,
+            shown,
             device,
             queue,
             screens,
@@ -120,7 +148,7 @@ impl Bench {
         self.renderer.copy(&self.ram, s, 1 << 14 | 1 << 11);
         self.renderer.field(SHOWN);
         self.renderer.finish();
-        let shown = self.screens.take().expect("it was just copied there");
+        let shown = self.shown.take().expect("it was just copied there");
         Renderer::pixels(&self.device, &self.queue, &shown).unwrap()
     }
 }
@@ -274,7 +302,7 @@ fn pictures_come_in_their_order() {
         b.renderer.copy(&b.ram, &s, 1 << 14 | 1 << 11);
         b.renderer.field(place);
         if n % 3 == 0 && b.screens.is_new() {
-            let seen = b.screens.take().unwrap();
+            let seen = b.shown.take().unwrap();
             let look =
                 |b: &Bench| at(&Renderer::pixels(&b.device, &b.queue, &seen).unwrap(), 5, 5)[0];
             let first = look(&b);
@@ -284,7 +312,7 @@ fn pictures_come_in_their_order() {
         }
     }
     b.renderer.finish();
-    let seen = b.screens.take().unwrap();
+    let seen = b.shown.take().unwrap();
     assert_eq!(
         at(&Renderer::pixels(&b.device, &b.queue, &seen).unwrap(), 5, 5)[0],
         60 << 2
@@ -539,7 +567,7 @@ fn what_was_left_out_shows_nothing_old() {
     b.renderer.field(other);
     b.renderer.finish();
     let of = |b: &Bench| {
-        let shown = b.screens.take().unwrap();
+        let shown = b.shown.take().unwrap();
         at(
             &Renderer::pixels(&b.device, &b.queue, &shown).unwrap(),
             9,
@@ -558,4 +586,21 @@ fn what_was_left_out_shows_nothing_old() {
             assert_eq!(of(&b), [0, 255, 0]);
         }
     }
+}
+
+const BY_BYTES: &str = "PICTURES_BY_BYTES";
+
+/// All of this again, with a painter that is told by bytes what to do, as in a browser.
+#[test]
+fn the_same_by_bytes() {
+    if std::env::var_os(BY_BYTES).is_some() {
+        return;
+    }
+    let this = std::env::current_exe().unwrap();
+    let run = std::process::Command::new(this)
+        .env(BY_BYTES, "1")
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&run.stdout);
+    assert!(run.status.success(), "{said}");
 }
