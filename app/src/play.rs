@@ -115,6 +115,8 @@ pub fn run(options: &Options, settings: Kept, script: Vec<Press>) -> Result<(), 
         audio: None,
         game: None,
     };
+    // (From the first sound on: the window may never tell that it has the keyboard.)
+    sound::VOLUME.store(stage.settings.now.volume, Ordering::Relaxed);
     // (So there is a file for who looks for one.)
     stage.settings.write();
     let shown = rc_platform::run(&window, &mut stage);
