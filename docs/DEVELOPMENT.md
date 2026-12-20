@@ -26,7 +26,8 @@ optimised in them too.
 | `--steps` | after `--headless <seconds>` the run goes on by lines of the standard input, below |
 | `--sound <file>` | its sound as a WAV file |
 | `--user <folder>` | where the saved game is; without a window nowhere if not given |
-| `--scale <n>` | n times as many pixels each way (in the window as many as it has) |
+| `--scale <n>` | n times as many pixels each way (in the window as many as it has); `--scale 1920x1080`: as many as in a window of that size |
+| `--leave-out <n>` | so many pictures are left out after each, as where the GPU is too slow for all |
 | `--original` | textures as the console reads them |
 | `--wide` | a wide picture, 16 to 9: more is seen at the sides, nothing is stretched. F10 switches it. Places in a script stay parts of the picture, so others are there |
 | `--fullscreen` | F11 and Alt+Enter switch it |

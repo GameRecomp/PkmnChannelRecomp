@@ -805,13 +805,13 @@ impl PartialEq for Look {
 const LINES: f32 = 448.0;
 
 /// How many pixels are drawn for one of the console's, across and down, so that the picture has as many as the window shows.
-fn filling([width, height]: [u32; 2], ratio: f32) -> [f32; 2] {
+pub fn filling([width, height]: [u32; 2], ratio: f32) -> [f32; 2] {
     let across = rc_gfx::WIDTH * ratio / wide::USUAL;
     [width as f32 / across, height as f32 / LINES].map(|s| s.max(1.0))
 }
 
 /// How large a picture of this ratio is in a window, in pixels.
-fn shown(window: (u32, u32), ratio: f32) -> [u32; 2] {
+pub fn shown(window: (u32, u32), ratio: f32) -> [u32; 2] {
     let [w, h] = part(window, ratio);
     [w * window.0 as f32, h * window.1 as f32].map(|v| v.round() as u32)
 }

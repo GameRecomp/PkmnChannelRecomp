@@ -151,7 +151,7 @@ impl Camera {
         shots: Vec<(u64, PathBuf)>,
         all: bool,
         film: Option<Film>,
-        scale: u32,
+        scale: [f32; 2],
         smooth: bool,
         wider: f32,
     ) -> Result<Camera, String> {
@@ -161,7 +161,7 @@ impl Camera {
         let renderer = Renderer::new(
             device.clone(),
             queue.clone(),
-            [scale as f32; 2],
+            scale,
             smooth,
             screens.clone(),
             Hand::default(),
@@ -176,6 +176,11 @@ impl Camera {
             all,
             film,
         })
+    }
+
+    /// So many pictures are left out after each, as where the GPU is too slow for all.
+    pub fn leave_out(&self, pictures: u32) {
+        self.screens.skip(pictures);
     }
 
     /// Write the pictures whose time has come, as PPM.

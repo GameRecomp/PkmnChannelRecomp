@@ -941,7 +941,9 @@ impl Drawer for Renderer {
     fn draw(&mut self, ram: &Ram, state: &State, what: Draw<'_>) {
         let flat = what.primitive >= 0xa8;
         let cull = state.bp[0] >> 14 & 3;
-        if cull == 3 && !flat || self.screens.ignored() || self.skips > 0 {
+        // (A picture that is left out is drawn all the same, but not painted: the game may copy a part of it to a
+        // texture, which it keeps.)
+        if cull == 3 && !flat || self.screens.ignored() {
             return;
         }
         if !flat && self.hand.may_be(state, what.count) && self.is_hand(ram, state, &what) {
@@ -988,23 +990,31 @@ impl Drawer for Renderer {
     }
 
     fn copy(&mut self, ram: &Ram, state: &State, control: u32) {
-        self.flush();
         if self.screens.ignored() {
             return;
         }
         let shown = control & 1 << 14 != 0;
-        if self.skips > 0 {
-            if shown {
-                self.skips -= 1;
-                let address = gx::address(state.bp[0x4b]);
-                self.fresh.retain(|&a| a != address);
-                if !self.stale.contains(&address) {
-                    self.stale.push(address);
-                }
-                self.begin();
+        if self.skips > 0 && shown {
+            // What was drawn since the last copy is seen by nobody.
+            self.batch.clear();
+            self.last = None;
+            self.skips -= 1;
+            let address = gx::address(state.bp[0x4b]);
+            self.fresh.retain(|&a| a != address);
+            if !self.stale.contains(&address) {
+                self.stale.push(address);
             }
+            let corner = state.bp[0x49];
+            let size = state.bp[0x4a];
+            if control & 1 << 11 != 0 {
+                let (x, y) = (corner & 0x3ff, corner >> 10 & 0x3ff);
+                let (w, h) = ((size & 0x3ff) + 1, (size >> 10 & 0x3ff) + 1);
+                self.clear(state, [x, y, w, h]);
+            }
+            self.begin();
             return;
         }
+        self.flush();
         if shown {
             self.skips = self.screens.2.skip.load(Ordering::Relaxed);
             // (Nobody waits for a painter elsewhere: it gets the next picture but one.)

@@ -28,7 +28,8 @@ memory card; what is said here goes before that, for this time.
   --draw                       draw every picture of such a run, to measure
   --sound <file>               the sound of such a run as a WAV file
   --film <from:count:folder>   pictures of such a run one after the other, as '12.5:60:target/film'
-  --scale <n>                  draw n times as many pixels each way (in the window as many as that has)
+  --leave-out <n>              so many pictures are left out after each, as where the GPU is too slow
+  --scale <n>                  draw n times as many pixels each way (in the window as many as that has); <w>x<h>: as a window of so many pixels
   --interpret                  do not use translated code (slow, for trials)
   --original                   textures as the console reads them: they twinkle where they are small
   --speed                      tell every two seconds how fast it goes (in the window)
@@ -51,6 +52,10 @@ struct Arguments {
     script: Vec<headless::Press>,
     shots: Vec<(u64, PathBuf)>,
     scale: Option<u32>,
+    /// Drawn as for a window of this size.
+    window: Option<(u32, u32)>,
+    /// So many pictures are left out after each, as for a slow GPU.
+    leave_out: u32,
     sound: Option<PathBuf>,
     draw: bool,
     steps: bool,
@@ -81,6 +86,8 @@ fn arguments() -> Option<Arguments> {
         script: Vec::new(),
         shots: Vec::new(),
         scale: None,
+        window: None,
+        leave_out: 0,
         sound: None,
         draw: false,
         steps: false,
@@ -102,10 +109,16 @@ fn arguments() -> Option<Arguments> {
             Some("--film") => a.film = Some(headless::film(args.next()?.to_str()?)?),
             Some("--steps") => a.steps = true,
             Some("--draw") => a.draw = true,
+            Some("--leave-out") => a.leave_out = args.next()?.to_str()?.parse().ok()?,
             Some("--sound") => a.sound = Some(args.next()?.into()),
             Some("--scale") => {
-                let n = args.next()?.to_str()?.parse().ok();
-                a.scale = Some(n.filter(|n| (1..=8).contains(n))?);
+                let n = args.next()?;
+                let n = n.to_str()?;
+                // (Without a window also as a window of so many pixels would have it: `1920x1080`.)
+                match n.split_once('x') {
+                    Some((w, h)) => a.window = Some((w.parse().ok()?, h.parse().ok()?)),
+                    None => a.scale = Some(n.parse().ok().filter(|n| (1..=8).contains(n))?),
+                }
             }
             Some("--interpret") => a.options.interpret = true,
             Some("--fullscreen") => a.fullscreen = true,
@@ -179,7 +192,11 @@ fn run(a: &mut Arguments) -> Result<(), Box<dyn std::error::Error>> {
     let camera = if a.shots.is_empty() && !a.steps && !a.draw && a.film.is_none() {
         None
     } else {
-        let (shots, scale) = (a.shots.clone(), a.scale.unwrap_or(1));
+        let scale = match a.window {
+            Some(size) => play::filling(play::shown(size, ratio), ratio),
+            None => [a.scale.unwrap_or(1) as f32; 2],
+        };
+        let shots = a.shots.clone();
         Some(headless::Camera::new(
             &mut machine,
             shots,
@@ -190,6 +207,9 @@ fn run(a: &mut Arguments) -> Result<(), Box<dyn std::error::Error>> {
             patches.widen(ratio, 0),
         )?)
     };
+    if let Some(c) = &camera {
+        c.leave_out(a.leave_out);
+    }
     let script = a.script.clone();
     let mut run = headless::Run::new(
         &mut machine,
