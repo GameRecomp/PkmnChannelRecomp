@@ -18,6 +18,7 @@ use crate::vertex;
 use crate::wide::{self, Fit, WIDER};
 use rc_hw::gx::{self, Draw, Drawer, State};
 use rc_runtime::Ram;
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -42,6 +43,7 @@ struct Wanted {
     wide: AtomicBool,
     scale: AtomicU32,
     smooth: AtomicBool,
+    skip: AtomicU32,
 }
 
 #[derive(Default)]
@@ -76,6 +78,12 @@ impl Screens {
     pub fn draw_as(&self, scale: u32, smooth: bool) {
         self.2.scale.store(scale, Ordering::Relaxed);
         self.2.smooth.store(smooth, Ordering::Relaxed);
+    }
+
+    /// So many pictures are left out after each that is drawn, from the next one on: for who is too slow for all of them.
+    /// (The game draws every picture anew.)
+    pub fn skip(&self, pictures: u32) {
+        self.2.skip.store(pictures, Ordering::Relaxed);
     }
 
     fn wanted(&self) -> (u32, bool) {
@@ -143,6 +151,15 @@ struct Copied {
     unseen: Option<(About, u32)>,
 }
 
+/// A copy that is on its way to the console's memory.
+struct Awaited {
+    address: u32,
+    about: About,
+    /// From one row to the next.
+    stride: u32,
+    from: Receiver<Vec<u8>>,
+}
+
 pub struct Renderer {
     /// Textures get smaller levels the game does not have.
     smooth: bool,
@@ -162,20 +179,45 @@ pub struct Renderer {
     /// The pictures shown so far, and at which of them nothing had been drawn with the copy at an address.
     pictures: u64,
     unseen: HashMap<u32, u64>,
+    awaited: Vec<Awaited>,
     /// Counted up whenever textures in memory may have changed.
     epoch: u64,
     /// The addresses the screen's pictures were copied to since they were shown last.
     fresh: Vec<u32>,
     /// What the screen shows.
     shown: u32,
-    /// To the painter; none once this is dropped.
-    orders: Option<Sender<Order>>,
+    /// So many pictures are left out from here on.
+    skips: u32,
+    painter: Way,
     /// From it: batches that are painted, whose memory is used again.
     done: Receiver<Box<Batch>>,
     /// How many batches it has.
     ahead: usize,
     spare: Vec<Batch>,
-    painter: Option<JoinHandle<()>>,
+}
+
+/// To the painter.
+enum Way {
+    /// On a thread of its own; its orders are none once this is dropped.
+    Thread(Option<Sender<Order>>, Option<JoinHandle<()>>),
+    /// Here, where there are no threads: what is ordered is done at once.
+    Here(Box<RefCell<Painter>>, Sender<Box<Batch>>),
+}
+
+impl Way {
+    fn order(&self, order: Order) {
+        let done = match self {
+            Way::Thread(orders, _) => {
+                let orders = orders.as_ref().expect("only dropping takes it");
+                orders.send(order).is_ok()
+            }
+            Way::Here(painter, finished) => {
+                let batch = painter.borrow_mut().follow(order);
+                batch.is_none_or(|b| finished.send(b).is_ok())
+            }
+        };
+        assert!(done, "the painter has stopped");
+    }
 }
 
 /// Runs what is given to it, which gives the GPU work: for a device that others must be able to bring to rest.
@@ -216,21 +258,28 @@ impl Renderer {
         hand: Hand,
         work: Work,
     ) -> Renderer {
-        let (orders, to_do) = channel::<Order>();
         let wide = screens.wide();
         screens.draw_as(scale, smooth);
         let (finished, done) = channel();
         let shown = screens.clone();
-        let paint = move || {
-            let mut painter = Painter::new(device, queue, target_size(scale, wide), shown);
-            for order in to_do {
-                let (mut order, mut done) = (Some(order), None);
-                work(&mut || done = order.take().and_then(|o| painter.follow(o)));
-                if let Some(batch) = done {
-                    // (Nobody wants it any more if the renderer is gone.)
-                    let _ = finished.send(batch);
+        let size = target_size(scale, wide);
+        let painter = if cfg!(target_family = "wasm") {
+            let painter = Painter::new(device, queue, size, shown);
+            Way::Here(Box::new(RefCell::new(painter)), finished)
+        } else {
+            let (orders, to_do) = channel::<Order>();
+            let paint = move || {
+                let mut painter = Painter::new(device, queue, size, shown);
+                for order in to_do {
+                    let (mut order, mut done) = (Some(order), None);
+                    work(&mut || done = order.take().and_then(|o| painter.follow(o)));
+                    if let Some(batch) = done {
+                        // (Nobody wants it any more if the renderer is gone.)
+                        let _ = finished.send(batch);
+                    }
                 }
-            }
+            };
+            Way::Thread(Some(orders), Some(std::thread::spawn(paint)))
         };
         Renderer {
             smooth,
@@ -247,22 +296,20 @@ impl Renderer {
             copies: HashMap::new(),
             pictures: 0,
             unseen: HashMap::new(),
+            awaited: Vec::new(),
             epoch: 0,
             fresh: Vec::new(),
             shown: 0,
-            orders: Some(orders),
+            skips: 0,
+            painter,
             done,
             ahead: 0,
             spare: Vec::new(),
-            painter: Some(std::thread::spawn(paint)),
         }
     }
 
     fn order(&self, order: Order) {
-        let orders = self.orders.as_ref().expect("only dropping takes it");
-        if orders.send(order).is_err() {
-            panic!("the painter has stopped");
-        }
+        self.painter.order(order);
     }
 
     /// Wait until the painter has no more than `left` batches.
@@ -725,7 +772,7 @@ impl Drawer for Renderer {
     fn draw(&mut self, ram: &Ram, state: &State, what: Draw<'_>) {
         let flat = what.primitive >= 0xa8;
         let cull = state.bp[0] >> 14 & 3;
-        if cull == 3 && !flat || self.screens.ignored() {
+        if cull == 3 && !flat || self.screens.ignored() || self.skips > 0 {
             return;
         }
         if !flat && self.hand.may_be(state, what.count) && self.is_hand(ram, state, &what) {
@@ -775,11 +822,18 @@ impl Drawer for Renderer {
         if self.screens.ignored() {
             return;
         }
+        let shown = control & 1 << 14 != 0;
+        if self.skips > 0 {
+            self.skips -= u32::from(shown);
+            return;
+        }
+        if shown {
+            self.skips = self.screens.2.skip.load(Ordering::Relaxed);
+        }
         let (corner, size) = (state.bp[0x49], state.bp[0x4a]);
         let (x, y) = (corner & 0x3ff, corner >> 10 & 0x3ff);
         let (w, h) = ((size & 0x3ff) + 1, (size >> 10 & 0x3ff) + 1);
         let address = gx::address(state.bp[0x4b]);
-        let shown = control & 1 << 14 != 0;
         // (The pixels' format says it: there is none for pictures that is depth alone.)
         let depth = !shown && state.bp[0x43] & 7 == 3;
         let (width, height, how) = if shown {
@@ -884,7 +938,7 @@ impl Drawer for Renderer {
 
     /// A copy that nothing was drawn with may be for the game itself, which looks at it now: the painting program does so.
     /// One that comes with every picture is not: the game makes those of its television whether it shows it or not.
-    fn awaited(&mut self, ram: &Ram) -> u32 {
+    fn awaited(&mut self) -> u32 {
         let mut count = 0;
         for (&address, c) in &mut self.copies {
             let Some((about, stride)) = c.unseen.take() else {
@@ -895,25 +949,46 @@ impl Drawer for Renderer {
                 continue;
             }
             let (to, from) = channel();
-            let order = Order::Read {
+            self.painter.order(Order::Read {
                 number: c.number,
                 size: (about.width, about.height),
                 to,
-            };
-            let orders = self.orders.as_ref().expect("only dropping takes it");
-            let Some(rgba) = orders.send(order).ok().and_then(|()| from.recv().ok()) else {
-                panic!("the painter has stopped");
-            };
-            for (i, row) in about.pack(&rgba).iter().enumerate() {
-                ram.write(address + i as u32 * stride, row);
-            }
-            // (That was not the game: the copy still is what is there.)
-            let mut data = vec![0; c.size];
-            ram.read(address, &mut data);
-            c.hash = hash(&data);
+            });
+            self.awaited.push(Awaited {
+                address,
+                about,
+                stride,
+                from,
+            });
             count += 1;
         }
         count
+    }
+
+    fn arrived(&mut self, ram: &Ram) -> bool {
+        while let Some(a) = self.awaited.last() {
+            let rgba = match &self.painter {
+                Way::Thread(..) => a.from.recv().expect("the painter has stopped"),
+                Way::Here(painter, _) => {
+                    painter.borrow_mut().collect();
+                    let Ok(rgba) = a.from.try_recv() else {
+                        return false;
+                    };
+                    rgba
+                }
+            };
+            let a = self.awaited.pop().expect("it was there");
+            for (i, row) in a.about.pack(&rgba).iter().enumerate() {
+                ram.write(a.address + i as u32 * a.stride, row);
+            }
+            // (That was not the game: the copy still is what is there.)
+            if let Some(c) = self.copies.get_mut(&a.address) {
+                let mut data = vec![0; c.size];
+                ram.read(a.address, &mut data);
+                c.hash = hash(&data);
+            }
+        }
+        true
     }
 
     fn finish(&mut self) {
@@ -997,6 +1072,28 @@ impl Renderer {
         queue: &wgpu::Queue,
         texture: &wgpu::Texture,
     ) -> Result<Pixels, String> {
+        let coming = Coming::new(device, queue, texture);
+        let failed = |e: &dyn std::fmt::Display| format!("reading the picture: {e}");
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map_err(|e| failed(&e))?;
+        coming.told.recv().map_err(|e| failed(&e))??;
+        coming.pixels()
+    }
+}
+
+/// A picture on its way from the GPU.
+pub(crate) struct Coming {
+    buffer: wgpu::Buffer,
+    size: wgpu::Extent3d,
+    /// The bytes of a row.
+    row: u32,
+    /// Says when it is there.
+    pub told: Receiver<Result<(), String>>,
+}
+
+impl Coming {
+    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, texture: &wgpu::Texture) -> Coming {
         let size = texture.size();
         let row = (size.width * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
         let buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -1016,29 +1113,30 @@ impl Renderer {
         };
         encoder.copy_texture_to_buffer(texture.as_image_copy(), to, size);
         queue.submit([encoder.finish()]);
-        let (tell, told) = std::sync::mpsc::channel();
+        let (tell, told) = channel();
         buffer.slice(..).map_async(wgpu::MapMode::Read, move |r| {
-            // (Nobody listens any more if this function is gone.)
-            let _ = tell.send(r);
+            // (Nobody listens any more if what asked is gone.)
+            let _ = tell.send(r.map_err(|e| format!("reading the picture: {e}")));
         });
-        let failed = |e: &dyn std::fmt::Display| format!("reading the picture: {e}");
-        device
-            .poll(wgpu::PollType::wait_indefinitely())
-            .map_err(|e| failed(&e))?;
-        told.recv()
-            .map_err(|e| failed(&e))?
-            .map_err(|e| failed(&e))?;
-        let mapped = buffer
-            .slice(..)
-            .get_mapped_range()
-            .map_err(|e| failed(&e))?;
-        let rows = mapped.chunks_exact(row as usize);
+        Coming {
+            buffer,
+            size,
+            row,
+            told,
+        }
+    }
+
+    /// What it is, once that was told.
+    pub fn pixels(&self) -> Result<Pixels, String> {
+        let mapped = self.buffer.slice(..).get_mapped_range();
+        let mapped = mapped.map_err(|e| format!("reading the picture: {e}"))?;
+        let rows = mapped.chunks_exact(self.row as usize);
         let rgba = rows
-            .flat_map(|r| r[..size.width as usize * 4].to_vec())
+            .flat_map(|r| r[..self.size.width as usize * 4].to_vec())
             .collect();
         Ok(Pixels {
-            width: size.width,
-            height: size.height,
+            width: self.size.width,
+            height: self.size.height,
             rgba,
         })
     }
@@ -1046,10 +1144,12 @@ impl Renderer {
 
 impl Drop for Renderer {
     fn drop(&mut self) {
-        self.orders = None;
-        if let Some(p) = self.painter.take() {
-            // (If it has panicked it has said so.)
-            let _ = p.join();
+        if let Way::Thread(orders, painter) = &mut self.painter {
+            *orders = None;
+            if let Some(p) = painter.take() {
+                // (If it has panicked it has said so.)
+                let _ = p.join();
+            }
         }
     }
 }

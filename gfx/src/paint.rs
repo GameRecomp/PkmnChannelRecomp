@@ -2,10 +2,11 @@
 //! The painter: it has the GPU for itself, on a thread of its own, and does what the renderer orders.
 
 use crate::batch::Batch;
-use crate::render::{Renderer, Screens};
+use crate::render::{Coming, Renderer, Screens};
 use crate::tev::Key;
 use crate::texture::Reading;
 use std::collections::HashMap;
+use std::sync::mpsc::Sender;
 
 const COLOUR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
@@ -75,7 +76,7 @@ pub enum Order {
     Read {
         number: u64,
         size: (u32, u32),
-        to: std::sync::mpsc::Sender<Vec<u8>>,
+        to: Sender<Vec<u8>>,
     },
     /// What is drawn into has another width and height from now on, and is empty.
     Size([u32; 2]),
@@ -145,6 +146,8 @@ pub struct Painter {
     shown: HashMap<u32, wgpu::Texture>,
     spare: Vec<wgpu::Texture>,
     copier: Copier,
+    /// Pictures on their way from the GPU, and who wants them.
+    coming: Vec<(Coming, Sender<Vec<u8>>)>,
 }
 
 struct Copier {
@@ -226,6 +229,7 @@ impl Painter {
             shown: HashMap::new(),
             spare: Vec::new(),
             copier,
+            coming: Vec::new(),
         };
         p.texture(0, (1, 1), &[vec![255; 4]]);
         p
@@ -298,6 +302,12 @@ impl Painter {
                 let from = &self.views[&number];
                 self.copier
                     .copy(&self.device, &self.queue, from, &view, &all);
+                if cfg!(target_family = "wasm") {
+                    // A browser lets nobody wait for the GPU.
+                    let coming = Coming::new(&self.device, &self.queue, &texture);
+                    self.coming.push((coming, to));
+                    return None;
+                }
                 match Renderer::pixels(&self.device, &self.queue, &texture) {
                     // (Nobody wants it any more if the renderer is gone.)
                     Ok(p) => drop(to.send(p.rgba)),
@@ -316,6 +326,22 @@ impl Painter {
             }
         }
         None
+    }
+
+    /// Hand over what has come from the GPU since.
+    pub fn collect(&mut self) {
+        // (What goes wrong is told by what is asked for.)
+        let _ = self.device.poll(wgpu::PollType::Poll);
+        self.coming.retain(|(coming, to)| {
+            let Ok(told) = coming.told.try_recv() else {
+                return true;
+            };
+            match told.and_then(|()| coming.pixels()) {
+                Ok(p) => drop(to.send(p.rgba)),
+                Err(e) => panic!("{e}"),
+            }
+            false
+        });
     }
 
     /// An empty picture a part can be copied to.

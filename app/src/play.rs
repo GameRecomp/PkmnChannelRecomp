@@ -3,8 +3,11 @@
 //! picture and tells it what the player does.
 
 use crate::cursor;
+#[cfg(not(target_family = "wasm"))]
 use crate::first::First;
-use crate::game::{self, Options, Wrong};
+#[cfg(not(target_family = "wasm"))]
+use crate::game::Wrong;
+use crate::game::{self, Options, Patches};
 use crate::headless::{pad, point, Press};
 use crate::menu::{Done, Menu};
 use crate::overlay::{self, Overlay, Scene};
@@ -15,15 +18,18 @@ use crate::settings::{Aspect, Background, Kept, Settings, FINEST};
 use crate::sound;
 use crate::wide;
 use rc_gfx::{Hand, Renderer, Screens, Shape};
-use rc_hw::Pad;
+use rc_hw::{Console, Pad};
 use rc_platform::{
-    Audio, Button, Event, Frame, GamepadButton, Gpu, Key, Next, Stage, Window, WindowOptions,
+    Audio, Button, Event, Frame, GamepadButton, Gpu, Instant, Key, Next, Stage, Window,
+    WindowOptions,
 };
-use rc_runtime::CLOCK;
+use rc_runtime::{Machine, CLOCK};
+#[cfg(not(target_family = "wasm"))]
 use std::path::Path;
+use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// What the two threads share.
 #[derive(Default)]
@@ -87,56 +93,15 @@ fn lock(s: &Mutex<Shared>) -> MutexGuard<'_, Shared> {
 const SHOW: u32 = 24;
 
 /// `disc`: whether the options' image can be played, or what is wrong.
+#[cfg(not(target_family = "wasm"))]
 pub fn run(
     options: &Options,
     settings: Kept,
     script: Vec<Press>,
     disc: Result<(), Wrong>,
 ) -> Result<(), String> {
-    let now = &settings.now;
-    let size = if now.aspect == Aspect::Wide {
-        (1280, 720)
-    } else {
-        (960, 720)
-    };
-    let shared = Arc::new(Mutex::new(Shared {
-        wide: now.wide(size),
-        ..Shared::default()
-    }));
-    let window = WindowOptions {
-        title: "Pkmn Channel".into(),
-        width: size.0,
-        height: size.1,
-        fullscreen: now.fullscreen,
-    };
-    let mut stage = Player {
-        options: options.clone(),
-        finest: FINEST,
-        fitting: 1,
-        used: now.clone(),
-        input: Input::new(now),
-        settings,
-        menu: None,
-        overlay: None,
-        speed: None,
-        fullscreen: false,
-        changed: false,
-        away: false,
-        script,
-        shared: shared.clone(),
-        screens: Screens::default(),
-        size,
-        language: options.language,
-        fingers: 0,
-        hand: Hand::default(),
-        pointer: Look::Usual,
-        usual: None,
-        present: None,
-        audio: None,
-        game: None,
-    };
-    // (From the first sound on: the window may never tell that it has the keyboard.)
-    sound::VOLUME.store(stage.settings.now.volume, Ordering::Relaxed);
+    let (window, mut stage) = player(options, settings, script);
+    let shared = stage.shared.clone();
     // (So there is a file for who looks for one.)
     stage.settings.write();
     let begin = |player: &mut Player, disc: &Path| {
@@ -145,6 +110,10 @@ pub fn run(
             player.options.disc = disc.to_owned();
             player.chosen(disc);
         }
+        let options = player.options.clone();
+        player.make = Some(Box::new(move || {
+            game::start(&options).map_err(|e| e.to_string())
+        }));
     };
     let mut first = First::new(stage, begin, options.clone(), disc);
     let shown = rc_platform::run(&window, &mut first);
@@ -161,33 +130,191 @@ pub fn run(
     }
 }
 
-/// The game's thread.
-fn game(
-    options: &Options,
-    shared: &Mutex<Shared>,
-    renderer: Renderer,
-    script: &[Press],
-    hand: Hand,
-    screens: &Screens,
-) -> Result<(), String> {
-    let (mut machine, mut patches) = game::start(options).map_err(|e| e.to_string())?;
-    hand.files(std::mem::take(&mut patches.hand_files));
-    if let Some(p) = &patches.pointer {
-        p.borrow_mut().drawn = hand;
+/// Show the game that is made so, in a window that goes on by itself: the browser's.
+#[cfg(target_family = "wasm")]
+pub fn show(options: &Options, settings: Kept, make: Make) -> Result<(), String> {
+    let (window, mut stage) = player(options, settings, Vec::new());
+    stage.settings.write();
+    stage.make = Some(make);
+    rc_platform::run(&window, Box::new(stage))
+}
+
+/// Makes the game's machine, on the thread it runs on.
+pub type Make = Box<dyn FnOnce() -> Result<game::Started, String> + Send>;
+
+fn player(options: &Options, settings: Kept, script: Vec<Press>) -> (WindowOptions, Player) {
+    let now = &settings.now;
+    let size = if now.aspect == Aspect::Wide {
+        (1280, 720)
+    } else {
+        (960, 720)
+    };
+    let shared = Arc::new(Mutex::new(Shared {
+        wide: now.wide(size),
+        ..Shared::default()
+    }));
+    let window = WindowOptions {
+        title: "Pkmn Channel".into(),
+        width: size.0,
+        height: size.1,
+        fullscreen: now.fullscreen,
+    };
+    let stage = Player {
+        options: options.clone(),
+        finest: FINEST,
+        fitting: 1,
+        used: now.clone(),
+        input: Input::new(now),
+        settings,
+        menu: None,
+        overlay: None,
+        speed: None,
+        fullscreen: false,
+        changed: false,
+        away: false,
+        script,
+        shared,
+        screens: Screens::default(),
+        size,
+        language: options.language,
+        fingers: 0,
+        hand: Hand::default(),
+        pointer: Look::Usual,
+        usual: None,
+        present: None,
+        audio: None,
+        game: None,
+        here: None,
+        make: None,
+    };
+    // (From the first sound on: the window may never tell that it has the keyboard.)
+    sound::VOLUME.store(stage.settings.now.volume, Ordering::Relaxed);
+    (window, stage)
+}
+
+/// The game, a part of its time after the other.
+struct Runner {
+    machine: Machine<Console>,
+    patches: Patches,
+    user: Option<PathBuf>,
+    /// Say how fast it goes.
+    aloud: bool,
+    shared: Arc<Mutex<Shared>>,
+    script: Vec<Press>,
+    screens: Screens,
+    began: Instant,
+    keep_at: u64,
+    speed: Speed,
+    pace: Pace,
+}
+
+/// Leaves out pictures where not all of them can be made in time, so that the game and its sound keep theirs.
+struct Pace {
+    since: Instant,
+    /// The game's time then.
+    from: u64,
+    worked: Duration,
+    skip: u32,
+}
+
+impl Pace {
+    /// No more than that: what moves would only jump.
+    const MOST: u32 = 3;
+
+    fn new(now: u64) -> Pace {
+        Pace {
+            since: Instant::now(),
+            from: now,
+            worked: Duration::ZERO,
+            skip: 0,
+        }
     }
-    machine.devices().gx.drawer = Some(Box::new(renderer));
-    // A quarter of a field: so often the player is asked.
-    const PART: u64 = CLOCK / 240;
-    let mut began = Instant::now();
-    let mut keep_at = CLOCK;
-    let mut speed = Speed::default();
-    loop {
+
+    /// So much work has brought the game to this time. How many pictures are to be left out after each.
+    fn worked(&mut self, now: u64, worked: Duration) -> u32 {
+        self.worked += worked;
+        let passed = self.since.elapsed();
+        if passed >= Duration::from_millis(500) {
+            let passed = passed.as_secs_f64();
+            let game = (now - self.from) as f64 / CLOCK as f64;
+            self.skip = next_skip(self.skip, game / passed, self.worked.as_secs_f64() / passed);
+            let skip = self.skip;
+            *self = Pace {
+                skip,
+                ..Pace::new(now)
+            };
+        }
+        self.skip
+    }
+}
+
+/// `speed`: of the console's, of 1; `busy`: how much of the time was work.
+fn next_skip(skip: u32, speed: f64, busy: f64) -> u32 {
+    // (One picture more in the same time is that much more work, at most.)
+    let more = f64::from(skip + 1) / f64::from(skip.max(1));
+    if speed < 0.95 && busy > 0.8 {
+        (skip + 1).min(Pace::MOST)
+    } else if skip > 0 && busy * more < 0.85 {
+        skip - 1
+    } else {
+        skip
+    }
+}
+
+/// What comes after a part.
+enum Turn {
+    /// The next one, after so long.
+    After(Duration),
+    /// Nothing: the player has ended it.
+    Over,
+}
+
+/// A quarter of a field: so often the player is asked.
+const PART: u64 = CLOCK / 240;
+
+impl Runner {
+    fn new(
+        make: Make,
+        options: &Options,
+        shared: Arc<Mutex<Shared>>,
+        renderer: Renderer,
+        script: Vec<Press>,
+        hand: Hand,
+        screens: Screens,
+    ) -> Result<Runner, String> {
+        let (mut machine, mut patches) = make()?;
+        hand.files(std::mem::take(&mut patches.hand_files));
+        if let Some(p) = &patches.pointer {
+            p.borrow_mut().drawn = hand;
+        }
+        machine.devices().gx.drawer = Some(Box::new(renderer));
+        Ok(Runner {
+            machine,
+            patches,
+            user: options.user.clone(),
+            aloud: options.speed,
+            shared,
+            script,
+            screens,
+            began: Instant::now(),
+            keep_at: CLOCK,
+            speed: Speed::default(),
+            pace: Pace::new(0),
+        })
+    }
+
+    fn turn(&mut self) -> Result<Turn, String> {
+        let Runner {
+            machine, patches, ..
+        } = self;
         {
-            let mut s = lock(shared);
+            let mut s = lock(&self.shared);
             if s.quit {
-                break;
+                drop(s);
+                game::keep(machine, self.user.as_deref())?;
+                return Ok(Turn::Over);
             }
-            screens.widen(patches.widen(s.wide, machine.now()));
+            self.screens.widen(patches.widen(s.wide, machine.now()));
             if let Some(own) = &patches.own {
                 let mut own = own.borrow_mut();
                 own.wanted = s.own;
@@ -197,17 +324,19 @@ fn game(
             s.rumbles = machine.devices().rumbles();
             let paused = s.paused;
             if paused && s.parts == 0 {
-                drop(s);
-                std::thread::sleep(Duration::from_millis(5));
                 // (No time has passed, and none was lost.)
                 let at = Duration::from_secs_f64(machine.now() as f64 / CLOCK as f64);
-                began = Instant::now().checked_sub(at).unwrap_or(began);
-                speed = Speed::since(machine.now(), machine.devices().gx.counts.shown);
-                continue;
+                self.began = Instant::now().checked_sub(at).unwrap_or(self.began);
+                self.speed = Speed::since(machine.now(), machine.devices().gx.counts.shown);
+                self.pace = Pace {
+                    skip: self.pace.skip,
+                    ..Pace::new(machine.now())
+                };
+                return Ok(Turn::After(Duration::from_millis(5)));
             }
             s.parts = s.parts.saturating_sub(1);
             let mut held = s.pad;
-            let scripted = pad(script, machine.now());
+            let scripted = pad(&self.script, machine.now());
             held.buttons |= scripted.buttons;
             if scripted.stick != Pad::default().stick {
                 held.stick = scripted.stick;
@@ -223,7 +352,7 @@ fn game(
                         Pointed::Forgotten => p.forget(),
                     }
                 }
-                point(script, now, now + PART, p);
+                point(&self.script, now, now + PART, p);
                 s.hand = match (p.has_hand(), p.follows() && !s.finger) {
                     (false, _) => Where::Nowhere,
                     (_, true) => Where::AtTheMouse,
@@ -239,28 +368,55 @@ fn game(
         let worked = Instant::now();
         machine.run(PART).map_err(|e| e.to_string())?;
         let (samples, rate) = machine.devices().take_sound();
-        if !lock(shared).paused {
+        if !lock(&self.shared).paused {
             sound::put(&samples, rate);
         }
         // (Once a second, for a save is many pages.)
-        if machine.now() >= keep_at {
-            keep_at = machine.now() + CLOCK;
-            game::keep(&mut machine, options.user.as_deref())?;
+        if machine.now() >= self.keep_at {
+            self.keep_at = machine.now() + CLOCK;
+            game::keep(machine, self.user.as_deref())?;
         }
+        let skip = self.pace.worked(machine.now(), worked.elapsed());
+        self.screens.skip(if patches.needs_all(machine.now()) {
+            0
+        } else {
+            skip
+        });
         let shown = machine.devices().gx.counts.shown;
-        if let Some(now) = speed.tell(machine.now(), shown, worked.elapsed(), options.speed) {
-            lock(shared).speed = Some(now);
+        let speed = &mut self.speed;
+        if let Some(now) = speed.tell(machine.now(), shown, worked.elapsed(), self.aloud) {
+            lock(&self.shared).speed = Some(now);
         }
         // Not faster than the console; what is lost is not made up for.
         let due = Duration::from_secs_f64(machine.now() as f64 / CLOCK as f64);
-        let passed = began.elapsed();
-        if passed < due {
-            std::thread::sleep(due - passed);
-        } else if passed > due + Duration::from_millis(100) {
-            began += passed - due;
+        let passed = self.began.elapsed();
+        if passed > due + Duration::from_millis(100) {
+            self.began += passed - due;
+        }
+        Ok(Turn::After(due.saturating_sub(passed)))
+    }
+
+    /// On a thread of its own, until it is over.
+    fn run(mut self) -> Result<(), String> {
+        while let Turn::After(left) = self.turn()? {
+            if !left.is_zero() {
+                std::thread::sleep(left);
+            }
+        }
+        Ok(())
+    }
+
+    /// Where there are no threads: as much as is due, but for a while only, as the window wants its turn too.
+    fn catch_up(&mut self) -> Result<Turn, String> {
+        const WHILE: Duration = Duration::from_millis(30);
+        let began = Instant::now();
+        loop {
+            match self.turn()? {
+                Turn::After(left) if left.is_zero() && began.elapsed() < WHILE => {}
+                turn => return Ok(turn),
+            }
         }
     }
-    game::keep(&mut machine, options.user.as_deref())
 }
 
 /// How fast it goes, once in two seconds.
@@ -357,7 +513,10 @@ struct Player {
     away: bool,
     /// For trials: what is pressed beside what the player presses.
     script: Vec<Press>,
+    make: Option<Make>,
     game: Option<std::thread::JoinHandle<()>>,
+    /// Where there are no threads.
+    here: Option<Runner>,
     shared: Arc<Mutex<Shared>>,
     screens: Screens,
     input: Input,
@@ -398,10 +557,28 @@ impl Stage for Player {
             Box::new(move |work| quiet.work(work)),
         );
         let (options, shared) = (self.options.clone(), self.shared.clone());
+        let make = self.make.take().expect("set before the window is there");
         let script = std::mem::take(&mut self.script);
         let (hand, screens) = (self.hand.clone(), self.screens.clone());
+        if cfg!(target_family = "wasm") {
+            let all = (shared.clone(), renderer, script, hand, screens);
+            match Runner::new(make, &options, all.0, all.1, all.2, all.3, all.4) {
+                Ok(runner) => self.here = Some(runner),
+                Err(e) => lock(&shared).ended = Some(e),
+            }
+            return;
+        }
         self.game = Some(std::thread::spawn(move || {
-            let ended = game(&options, &shared, renderer, &script, hand, &screens).err();
+            let game = Runner::new(
+                make,
+                &options,
+                shared.clone(),
+                renderer,
+                script,
+                hand,
+                screens,
+            );
+            let ended = game.and_then(Runner::run).err();
             lock(&shared).ended = Some(ended.unwrap_or_default());
         }));
     }
@@ -501,6 +678,17 @@ impl Stage for Player {
     }
 
     fn ready(&mut self) -> bool {
+        if let Some(game) = &mut self.here {
+            let ended = match game.catch_up() {
+                Ok(Turn::After(_)) => None,
+                Ok(Turn::Over) => Some(String::new()),
+                Err(e) => Some(e),
+            };
+            if ended.is_some() {
+                self.here = None;
+                lock(&self.shared).ended = ended;
+            }
+        }
         let chosen = std::mem::take(&mut lock(&self.shared).chosen);
         if chosen && self.menu.is_none() {
             self.open();
@@ -574,6 +762,7 @@ impl Player {
         }
     }
 
+    #[cfg(not(target_family = "wasm"))]
     /// Keep which image the player has chosen, if it would not be found without that.
     fn chosen(&mut self, disc: &Path) {
         if game::find_disc().is_some() {
@@ -703,5 +892,24 @@ impl Player {
         if let (Err(e), false) = (set, before) {
             eprintln!("[window] the hand is not the system's pointer: {e}");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pictures_are_left_out_and_come_back() {
+        // Fast enough, whatever the work; too slow for other reasons than work.
+        assert_eq!(next_skip(0, 1.0, 0.99), 0);
+        assert_eq!(next_skip(0, 0.5, 0.3), 0);
+        assert_eq!(next_skip(0, 0.6, 1.0), 1);
+        assert_eq!(next_skip(1, 0.9, 1.0), 2);
+        assert_eq!(next_skip(Pace::MOST, 0.5, 1.0), Pace::MOST);
+        // Not back where it would be too slow again.
+        assert_eq!(next_skip(1, 1.0, 0.6), 1);
+        assert_eq!(next_skip(1, 1.0, 0.4), 0);
+        assert_eq!(next_skip(3, 1.0, 0.6), 2);
     }
 }

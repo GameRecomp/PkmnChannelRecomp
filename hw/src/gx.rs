@@ -124,7 +124,10 @@ pub trait Drawer {
     /// A field begins, and the screen shows the picture at this address.
     fn field(&mut self, address: u32);
     /// The game waits until everything is drawn: what it may look at then has to be in memory. How many copies that were.
-    fn awaited(&mut self, ram: &Ram) -> u32;
+    fn awaited(&mut self) -> u32;
+    /// Whether all of that is in memory now. Where nobody can wait for it, the game does: it is told later that everything is
+    /// drawn.
+    fn arrived(&mut self, ram: &Ram) -> bool;
     /// Come back when everything is drawn.
     fn finish(&mut self);
 }
@@ -139,6 +142,8 @@ pub struct Gx {
     stopped: bool,
     regs: [u16; 0x40],
     pixel: [u16; 8],
+    /// The game waits until everything is drawn.
+    waits: bool,
     token: u16,
     /// The bytes of a command that is not whole yet.
     begun: Vec<u8>,
@@ -158,6 +163,7 @@ impl Default for Gx {
             stopped: false,
             regs: [0; 0x40],
             pixel: [0; 8],
+            waits: false,
             token: 0,
             begun: Vec::new(),
             needed: 0,
@@ -252,6 +258,14 @@ impl Gx {
 
     pub fn token_interrupt(&self) -> bool {
         self.pixel[5] & (TOKEN | TOKEN_ALLOWED) == TOKEN | TOKEN_ALLOWED
+    }
+
+    /// Tell the game that everything is drawn, if it waits for that and it is so.
+    pub fn look(&mut self, ram: &Ram) {
+        if self.waits && self.drawer.as_mut().is_none_or(|d| d.arrived(ram)) {
+            self.waits = false;
+            self.pixel[5] |= FINISH;
+        }
     }
 
     pub fn finish_interrupt(&self) -> bool {
@@ -438,11 +452,12 @@ impl Gx {
                 }
             }
             0x45 if v & 2 != 0 => {
-                let read = self.drawer.as_mut().map_or(0, |d| d.awaited(ram));
+                let read = self.drawer.as_mut().map_or(0, |d| d.awaited());
                 if read > 0 {
                     *self.seldom.entry("copies for the game itself").or_default() += read;
                 }
-                self.pixel[5] |= FINISH;
+                self.waits = true;
+                self.look(ram);
             }
             0x47 => self.token = v as u16,
             0x48 => {

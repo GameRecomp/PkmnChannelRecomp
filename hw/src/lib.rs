@@ -275,6 +275,7 @@ impl Devices for Console {
         if let Err(e) = self.di.advance(ram, now, &mut self.gx.state.loaded) {
             self.failure = Some(e);
         }
+        self.gx.look(ram);
         self.dsp.advance(ram, &self.ai, &self.log, now);
         self.ai.advance(now);
     }

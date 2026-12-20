@@ -51,7 +51,9 @@ program, the Pkmn mini, the later days; a real GPU, a sound device and a gamepad
 - [ ] **M9 Release**
   - [x] packages for three systems, made by a tag; the image is found beside the program, or asked for in the window
   - [x] a converter page: the player's image, the program and the translated code in one archive; tried for Linux in Firefox
-  - [ ] Android, iOS, the Switch, and playing in the browser
+  - [x] the browser: WebAssembly of the game's code, wgpu with WebGL2; tried in Firefox up to the title's menu
+  - [ ] the browser: how fast it is with a real GPU; other browsers; the sound heard
+  - [ ] Android, iOS, the Switch
   - [ ] tried on Windows, macOS and ARM64, which are only built and tested without the game so far
   - [ ] the other versions: each needs its disc, for the hashes and the patches' addresses
 
@@ -107,3 +109,5 @@ program, the Pkmn mini, the later days; a real GPU, a sound device and a gamepad
 | 2026-12-20 | **The game's own settings are in our menu**, and its options open that (asked for by the maintainer): rumble, surround sound and language, without its questions. `settings.json` goes before what is saved with the game. The language is changed only while the title's options are shown, as the game does it: elsewhere texts are in use that would be gone. The hint at the first start is left out again. |
 | 2026-12-20 | **The picture is as wide as the window** if nothing else is set (asked for by the maintainer): 16 to 9 where that fills more of it, else 4 to 3. |
 | 2026-12-20 | **A converter page as TechnoMageRecomp has it** (asked for by the maintainer), with one difference: the game is never downloaded, the player always chooses their own image. Besides the whole archive there is the program alone, which asks for the image itself. The archive is a plain ZIP with the image as it is, so the browser needs no storage for it. JavaScript only in `web/site`; new libraries: `wasm-bindgen`, `js-sys`. |
+| 2026-12-20 | **In a browser the program is the same as elsewhere** (asked for by the maintainer), with wgpu and WebGL2. WebAssembly is made of Cranelift's form of each function, not by a second lifter: one set of rules for what an instruction does, and the same memory after a run. No threads, as they need headers GitHub Pages does not send. |
+| 2026-12-20 | **Pictures are left out where there is no time for all**, rather than a slower game with broken sound. |

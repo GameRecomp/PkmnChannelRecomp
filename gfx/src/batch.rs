@@ -152,6 +152,11 @@ impl Batch {
                 }
             }
         };
+        // (There may be no threads at all.)
+        if jobs.len() == 1 {
+            jobs.into_iter().for_each(work);
+            return &self.vertices[..self.count];
+        }
         std::thread::scope(|scope| {
             let mut jobs = jobs.into_iter();
             let own = jobs.next();

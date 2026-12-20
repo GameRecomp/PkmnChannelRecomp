@@ -15,8 +15,19 @@ bundled-sdl = ["sdl3/build-from-source-static"]
 
 [dependencies]
 pollster.workspace = true
-sdl3.workspace = true
 wgpu.workspace = true
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+sdl3.workspace = true
+
+# A browser: the page's canvas, drawn on with WebGL2, its events and its clock (web/site/play.js). There are no threads, so
+# what wgpu says not to go to another one does not.
+[target.'cfg(target_family = "wasm")'.dependencies]
+wgpu = { workspace = true, features = ["webgl", "fragile-send-sync-non-atomic-wasm"] }
+wasm-bindgen.workspace = true
+js-sys.workspace = true
+web-sys = { version = "0.3", features = ["OffscreenCanvas"] }
+web-time = "1"
 
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

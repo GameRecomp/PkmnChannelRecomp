@@ -2,6 +2,8 @@
 //! What the converter page (`web/site`) does with the player's disc image, in a worker of the browser: look whether it is
 //! the game, translate its code, and say how both go into a program's archive. Nothing leaves the player's machine.
 
+#[cfg(target_family = "wasm")]
+mod play;
 mod zip;
 
 use js_sys::{Array, Function, Uint8Array};
@@ -122,6 +124,9 @@ fn look(file: Box<dyn rc_disc::image::Source>) -> Result<Vec<u8>, String> {
 pub fn translate(executable: &[u8], machine: &str) -> Result<Vec<u8>, String> {
     let target = Target::from_name(machine).ok_or("no such machine")?;
     let compiler = Compiler::new(target, false).map_err(|e| e.to_string())?;
+    let manifest = Manifest::pkmn_channel();
+    let ours = manifest.variants.iter().find(|v| v.supported);
+    let compiler = compiler.with_apart(ours.map_or_else(Vec::new, |v| v.patches.functions()));
     let told = |done: usize, all: usize| {
         if done.is_multiple_of(64) || done == all {
             tell(done as f64, all as f64);

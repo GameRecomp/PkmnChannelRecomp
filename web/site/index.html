@@ -3,7 +3,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>PkmnChannelRecomp</title>
 <meta name="description" content="Pkmn Channel for the GameCube as a native program for Windows, Linux and macOS, from an image of your own disc.">
 <link rel="icon" href="pkmnchannel.svg" type="image/svg+xml">
@@ -30,6 +30,10 @@
       <label><input type="radio" name="system" value="linux"> Linux
         <select class="arch" data-system="linux" aria-label="Linux"><option value="">x86-64</option><option value="-arm64">ARM64</option></select></label>
       <label><input type="radio" name="system" value="macos"> macOS <small data-i18n="macos"></small></label>
+      <label><input type="radio" name="system" value="android"> Android <small data-i18n="android"></small></label>
+      <label><input type="radio" name="system" value="ios"> <span data-i18n="ios"></span> <small data-i18n="ios_note"></small></label>
+      <label><input type="radio" name="system" value="switch"> Nintendo Switch <small data-i18n="switch"></small></label>
+      <label><input type="radio" name="system" value="web"> <span data-i18n="web"></span> <small data-i18n="web_note"></small></label>
     </fieldset>
   </section>
 
@@ -47,11 +51,15 @@
 
   <section class="card">
     <h2><span class="step">3</span> <span data-i18n="step_get"></span></h2>
-    <p><strong data-i18n="convert"></strong>: <span data-i18n="convert_note"></span></p>
-    <p><strong data-i18n="alone"></strong>: <span data-i18n="alone_note"></span></p>
+    <div id="notes">
+      <p><strong data-i18n="convert"></strong>: <span data-i18n="convert_note"></span></p>
+      <p><strong data-i18n="alone"></strong>: <span id="alone-note" data-i18n="alone_note"></span></p>
+    </div>
+    <p id="play-note" data-i18n="play_note" hidden></p>
     <div class="actions">
       <button id="start" class="primary" type="button" disabled data-i18n="convert"></button>
       <a id="alone" class="button" download data-i18n="alone"></a>
+      <button id="play" class="primary" type="button" disabled hidden data-i18n="play"></button>
     </div>
   </section>
 
@@ -76,6 +84,8 @@
     <p class="dim">PkmnChannelRecomp @VERSION@</p>
   </footer>
 </main>
+<div id="stage" hidden></div>
+<p id="note" role="status" hidden></p>
 <script type="module" src="app.js"></script>
 </body>
 </html>

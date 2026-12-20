@@ -62,6 +62,7 @@ impl Gpu {
     ///
     /// # Safety
     /// The window must outlive the returned value.
+    #[cfg(not(target_family = "wasm"))]
     pub(crate) unsafe fn new(
         instance: &wgpu::Instance,
         window: wgpu::SurfaceTargetUnsafe,
@@ -81,7 +82,12 @@ impl Gpu {
     ) -> Result<Gpu, String> {
         let adapter = adapter(instance, Some(&surface))?;
         // What every GPU has, but textures as large as this one takes.
-        let limits = wgpu::Limits::downlevel_defaults().using_resolution(adapter.limits());
+        let least = if cfg!(target_family = "wasm") {
+            wgpu::Limits::downlevel_webgl2_defaults()
+        } else {
+            wgpu::Limits::downlevel_defaults()
+        };
+        let limits = least.using_resolution(adapter.limits());
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("pkmnchannel"),
             required_limits: limits,

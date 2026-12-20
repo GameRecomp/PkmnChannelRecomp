@@ -433,8 +433,9 @@ fn a_copy_for_the_game_itself() {
     s.bp[0x4d] = 160;
     b.renderer.copy(&b.ram, &s, 4 << 4 | 1 << 11);
     assert_eq!(b.ram.word(TEXTURE), 0);
-    assert_eq!(b.renderer.awaited(&b.ram), 1);
-    assert_eq!(b.renderer.awaited(&b.ram), 0);
+    assert_eq!(b.renderer.awaited(), 1);
+    assert!(b.renderer.arrived(&b.ram));
+    assert_eq!(b.renderer.awaited(), 0);
     // Green at the left, black from the 80th block on; the last row too.
     let last = TEXTURE + 119 * 160 * 32;
     for (block, want) in [(0, 0x07e0_07e0), (79, 0x07e0_07e0), (80, 0)] {
@@ -454,7 +455,7 @@ fn a_copy_for_the_game_itself() {
     // Nor what comes with every picture, until it has not come for a while.
     s.bp[0x4b] = TEXTURE >> 5;
     b.renderer.copy(&b.ram, &s, 4 << 4);
-    assert_eq!(b.renderer.awaited(&b.ram), 0);
+    assert_eq!(b.renderer.awaited(), 0);
     s.bp[0x4b] = SHOWN >> 5;
     for _ in 0..10 {
         b.show(&s);
@@ -463,9 +464,10 @@ fn a_copy_for_the_game_itself() {
     s.bp[0x4b] = TEXTURE >> 5;
     b.renderer.copy(&b.ram, &s, 4 << 4);
     b.quad(&mut s, &quad([-1.0, 1.0, 1.0, -1.0], -0.5, RED, true));
-    assert_eq!(b.renderer.awaited(&b.ram), 0);
+    assert_eq!(b.renderer.awaited(), 0);
     b.renderer.copy(&b.ram, &s, 4 << 4);
-    assert_eq!(b.renderer.awaited(&b.ram), 1);
+    assert_eq!(b.renderer.awaited(), 1);
+    assert!(b.renderer.arrived(&b.ram));
 }
 
 #[test]

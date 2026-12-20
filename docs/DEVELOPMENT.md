@@ -127,8 +127,8 @@ tools/build-web.sh target/site target/templates                       # needs th
 python3 -m http.server -d target/site
 ```
 
-`.github/workflows/pages.yml` makes the programs for all systems of `platforms.json` and publishes the page with each push to `main`. Android, iOS, the
-Switch and playing in the browser are not there yet: the program itself has to run there first.
+`.github/workflows/pages.yml` makes the programs for all systems of `platforms.json` and publishes the page with each push to `main`. Playing in the
+browser needs no server either: the program, the translator and the page are one set of files.
 
 ## Releases
 

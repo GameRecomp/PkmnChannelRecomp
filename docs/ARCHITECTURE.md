@@ -18,6 +18,21 @@ Dependencies go downwards only. The platform layer knows nothing of games, the r
 program into a ZIP archive without packing or copying the image (`web/src/zip.rs`). The code is the same byte for byte as made anywhere else; what it knows
 of the state's layout is therefore counted for pointers of 64 bits (`rc_abi::at`).
 
+### In a browser
+
+The same program (`app`, as a library) is a WebAssembly module in a worker of the page (`web/site/game.js`), and draws with wgpu on WebGL2. `platform/src/web.rs` is
+its window: the page (`player.js`) gives it the player's input and does what it asks for. The translated code is a second module in the same
+memory and table of functions. There are no threads, as a page would need headers for them that simple hosts do not send:
+
+- the game's time goes on in the window's turn (`Runner::catch_up`), and the painter does at once what is ordered;
+- nobody can wait for the GPU: what the game looks at itself comes into memory later, and only then the game is told that everything is drawn
+  (`Drawer::arrived`).
+
+The memory card, the settings and the translated code are in the browser's storage for the page; the image is the player's file, read when it is needed.
+
+**Too slow for every picture** (on any system): `Pace` leaves some out, up to three of four, so that the game and its sound keep their speed. Not while the game
+reads its pictures back.
+
 ## The recompiler (`recomp/`)
 
 | Crate | Job |

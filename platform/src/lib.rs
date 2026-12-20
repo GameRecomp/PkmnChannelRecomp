@@ -6,11 +6,26 @@
 
 mod event;
 mod gpu;
+#[cfg(target_family = "wasm")]
+mod names;
+#[cfg(not(target_family = "wasm"))]
 mod sdl;
+#[cfg(target_family = "wasm")]
+mod web;
 
 pub use event::{Button, Event, GamepadAxis, GamepadButton, Key, Modifiers};
 pub use gpu::{offscreen, Frame, Gpu, Quiet};
+#[cfg(not(target_family = "wasm"))]
 pub use sdl::{languages, local_time, message, run, Audio, Window};
+/// The clock that only goes on: the system's, or the browser's.
+#[cfg(not(target_family = "wasm"))]
+pub use std::time::Instant;
+#[cfg(target_family = "wasm")]
+pub use web::{
+    languages_of_the_player as languages, local_time, log, message, run, store, Audio, Window,
+};
+#[cfg(target_family = "wasm")]
+pub use web_time::Instant;
 /// wgpu as this crate uses it, so that the stages draw with the same version.
 pub use wgpu;
 

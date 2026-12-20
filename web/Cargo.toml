@@ -20,5 +20,13 @@ rc-manifest.workspace = true
 sha2.workspace = true
 wasm-bindgen.workspace = true
 
-[lints]
-workspace = true
+# The player. (Elsewhere the page's own part is only compiled and tested.)
+[target.'cfg(target_family = "wasm")'.dependencies]
+pkmnchannel = { path = "../app" }
+rc-platform.workspace = true
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "warn"

@@ -3,6 +3,7 @@
 // their system (templates/, made by CI) into one archive. The image is not copied for that: the
 // browser takes it from the player's file when the archive is saved. Nothing leaves the machine.
 import { text, translatePage } from './i18n.js';
+import { playHere } from './player.js';
 
 const $ = (id) => document.getElementById(id);
 const FOLDER = 'PkmnChannelRecomp';
@@ -53,6 +54,8 @@ function build() {
 
 function guess() {
   const p = `${navigator.userAgentData?.platform || ''} ${navigator.platform} ${navigator.userAgent}`;
+  if (/android/i.test(p)) return 'android';
+  if (/iphone|ipad/i.test(p)) return 'ios';
   if (/mac/i.test(p)) return 'macos';
   if (/linux|x11/i.test(p)) return 'linux';
   return 'windows';
@@ -91,10 +94,14 @@ async function look(chosen) {
 function update() {
   const b = build();
   const there = b && platforms[b];
+  const web = b === 'web';
+  for (const id of ['start', 'alone', 'notes']) $(id).hidden = web;
+  for (const id of ['play', 'play-note']) $(id).hidden = !web;
   $('start').disabled = busy || !good || !there;
+  $('play').disabled = busy || !good || !there;
   $('choose').disabled = busy;
   $('alone').classList.toggle('off', !there);
-  if (there) {
+  if (there && !web) {
     $('alone').href = `templates/${FOLDER}-${b}.zip`;
     $('alone').download = `${FOLDER}-${b}.zip`;
   } else {
@@ -114,7 +121,7 @@ const mib = (n) => `${Math.round(n / 2 ** 20)} MiB`;
 
 async function convert() {
   const b = build();
-  if (busy || !good || !b) return;
+  if (busy || !good || !b || b === 'web') return;
   busy = true;
   showError('');
   $('result').hidden = true;
@@ -162,6 +169,15 @@ async function convert() {
   update();
 }
 
+/* ---- or the game right here ---- */
+function playNow() {
+  if (busy || !good) return;
+  showError('');
+  playHere(file, new URLSearchParams(location.search).get('lang'), (message) => {
+    showError(message ? `${text('stopped')} ${message}` : '');
+  });
+}
+
 /* ---- the page ---- */
 translatePage();
 $('choose').onclick = () => $('file').click();
@@ -171,6 +187,7 @@ $('file').onchange = () => {
   $('file').value = '';
 };
 $('start').onclick = convert;
+$('play').onclick = playNow;
 $('systems').onchange = () => {
   /* (What was made is for another system.) */
   $('result').hidden = true;

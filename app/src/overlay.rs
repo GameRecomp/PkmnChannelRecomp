@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! What is drawn over the game's picture: the menu, and how fast it goes.
 
+#[cfg(not(target_family = "wasm"))]
 use crate::first::Shown;
 use crate::menu::{bar, Menu, Page, Rect, Row, PAGES, SIZE};
 use crate::pad::{button_label, ACTIONS};
@@ -77,6 +78,7 @@ impl Overlay {
         });
     }
 
+    #[cfg(not(target_family = "wasm"))]
     /// What is there before the game; none: only its ground.
     pub fn draw_first(&mut self, frame: &Frame<'_>, language: usize, shown: Option<&Shown>) {
         self.paint(frame, |painter, corner, window| {
@@ -195,6 +197,7 @@ impl Pen {
         self.painter.galley(rect.center_top(), laid, colour);
     }
 
+    #[cfg(not(target_family = "wasm"))]
     fn first(&self, shown: &Shown) {
         let edge = Stroke::new(2.0, Color32::from_rgb(60, 90, 180));
         let all = self.rect([40.0, 130.0, SIZE[0] - 80.0, 330.0]);

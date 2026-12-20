@@ -3,5 +3,9 @@
   "windows-arm64": true,
   "linux": true,
   "linux-arm64": true,
-  "macos": true
+  "macos": true,
+  "android": true,
+  "ios": true,
+  "switch": true,
+  "web": true
 }

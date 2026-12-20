@@ -7,6 +7,7 @@ use crate::skip::{self, Skip};
 use crate::wide::{self, Wide};
 use rc_disc::Disc;
 use rc_hw::{boot, button, Card, Console, Pad};
+#[cfg(not(target_family = "wasm"))]
 use rc_lift::{blob, Compiler, Target, Told};
 use rc_manifest::{Manifest, Variant};
 use rc_runtime::{Code, Machine};
@@ -71,6 +72,11 @@ impl Patches {
             p.borrow_mut().ratio = if on { wide::WIDE } else { wide::USUAL };
         }
         on
+    }
+
+    /// Whether every picture has to be drawn now, as the game looks at them itself.
+    pub fn needs_all(&self, now: u64) -> bool {
+        self.wide.as_ref().is_none_or(|w| w.paints(now))
     }
 
     /// What the game gets of what the player does with a controller, and with the pointer.
@@ -145,20 +151,33 @@ impl std::fmt::Display for Wrong {
 
 impl std::error::Error for Wrong {}
 
+impl From<rc_disc::Error> for Wrong {
+    fn from(e: rc_disc::Error) -> Wrong {
+        match e {
+            rc_disc::Error::Packed(kind) => Wrong::Packed(kind),
+            rc_disc::Error::Other => Wrong::Other,
+            e => Wrong::Unreadable(e.to_string()),
+        }
+    }
+}
+
+/// The disc in a file.
+fn open(path: &Path) -> Result<(Disc, Variant, Vec<u8>), Wrong> {
+    let opened = Disc::open(path).map_err(Wrong::from).and_then(known);
+    opened.map_err(|e| match e {
+        Wrong::Unreadable(e) => Wrong::Unreadable(format!("{}: {e}", path.display())),
+        e => e,
+    })
+}
+
 /// A disc we can run, its version, and its executable.
-fn known(path: &Path) -> Result<(Disc, Variant, Vec<u8>), Wrong> {
-    let read = |e| match e {
-        rc_disc::Error::Packed(kind) => Wrong::Packed(kind),
-        rc_disc::Error::Other => Wrong::Other,
-        e => Wrong::Unreadable(format!("{}: {e}", path.display())),
-    };
-    let mut disc = Disc::open(path).map_err(read)?;
+pub fn known(mut disc: Disc) -> Result<(Disc, Variant, Vec<u8>), Wrong> {
     let manifest = Manifest::pkmn_channel();
     let variant = manifest.by_disc(&disc.id).ok_or(Wrong::Other)?.clone();
     let Some(dol) = variant.dol.as_ref().filter(|_| variant.supported) else {
         return Err(Wrong::Version(disc.id));
     };
-    let file = disc.executable().map_err(read)?;
+    let file = disc.executable().map_err(Wrong::from)?;
     let hash: String = Sha256::digest(&file)
         .iter()
         .map(|b| format!("{b:02x}"))
@@ -169,9 +188,10 @@ fn known(path: &Path) -> Result<(Disc, Variant, Vec<u8>), Wrong> {
     Ok((disc, variant, file))
 }
 
+#[cfg(not(target_family = "wasm"))]
 /// Make everything ready that takes long: `told` hears how much of the code is translated.
 pub fn prepare(o: &Options, told: Told<'_>) -> Result<(), Wrong> {
-    let (_, variant, file) = known(&o.disc)?;
+    let (_, variant, file) = open(&o.disc)?;
     if !o.interpret {
         let made = translated(&folder(o, &variant), &file, told);
         made.map_err(|e| Wrong::Failed(e.to_string()))?;
@@ -185,13 +205,25 @@ fn folder(o: &Options, variant: &Variant) -> PathBuf {
     o.generated.join(game).join(&variant.id)
 }
 
+#[cfg(not(target_family = "wasm"))]
 pub fn start(o: &Options) -> Result<Started, Error> {
-    let (mut disc, variant, file) = known(&o.disc)?;
+    let (disc, variant, file) = open(&o.disc)?;
     let code = if o.interpret {
         Code::default()
     } else {
         translated(&folder(o, &variant), &file, &|_, _| ())?
     };
+    begin(o, disc, &variant, &file, code)
+}
+
+/// The machine with the disc in it, as the console leaves it to the game.
+pub fn begin(
+    o: &Options,
+    mut disc: Disc,
+    variant: &Variant,
+    file: &[u8],
+    code: Code,
+) -> Result<Started, Error> {
     let at = &variant.patches;
     let hand_files = match &at.hand_files {
         Some(begin) => disc.all(begin)?,
@@ -213,7 +245,7 @@ pub fn start(o: &Options) -> Result<Started, Error> {
     let kept = kept.transpose()?.flatten();
     console.insert(Card::new(kept)?);
     let mut machine = Machine::new(console, code);
-    boot::boot(&mut machine, &file, variant.region == "pal", o.clock)?;
+    boot::boot(&mut machine, file, variant.region == "pal", o.clock)?;
     let patches = Patches {
         hand_files,
         pointer: at.hand.map(|at| pointer::install(&mut machine, at)),
@@ -227,6 +259,7 @@ pub fn start(o: &Options) -> Result<Started, Error> {
     Ok((machine, patches))
 }
 
+#[cfg(not(target_family = "wasm"))]
 /// The executable's translated code: what was kept, or came with the program, or made now and kept.
 fn translated(folder: &Path, file: &[u8], told: Told<'_>) -> Result<Code, Error> {
     let target = Target::host().ok_or("no code can be made for this machine")?;
@@ -259,6 +292,7 @@ const CARD: &str = "memory-card-a.raw";
 /// What the console's own chip keeps: whether the sound has two sides, among others.
 const SETTINGS: &str = "settings.raw";
 
+#[cfg(not(target_family = "wasm"))]
 /// One of the player's files; none if there is none yet.
 pub fn read(user: &Path, name: &str) -> Result<Option<Vec<u8>>, String> {
     let path = user.join(name);
@@ -268,6 +302,12 @@ pub fn read(user: &Path, name: &str) -> Result<Option<Vec<u8>>, String> {
         // (Not a new one: it would be written over the player's.)
         Err(e) => Err(format!("{}: {e}", path.display())),
     }
+}
+
+/// In a browser the page keeps them.
+#[cfg(target_family = "wasm")]
+pub fn read(_: &Path, name: &str) -> Result<Option<Vec<u8>>, String> {
+    Ok(rc_platform::store::read(name))
 }
 
 /// Keep the card and the settings if the game has changed them.
@@ -283,7 +323,13 @@ pub fn keep(machine: &mut Machine<Console>, user: Option<&Path>) -> Result<(), S
     Ok(())
 }
 
+#[cfg(target_family = "wasm")]
+pub fn write(_: &Path, name: &str, data: &[u8]) -> Result<(), String> {
+    rc_platform::store::write(name, data)
+}
+
 /// Write one of the player's files: whole or not at all.
+#[cfg(not(target_family = "wasm"))]
 pub fn write(user: &Path, name: &str, data: &[u8]) -> Result<(), String> {
     let path = user.join(name);
     let new = path.with_extension("new");
@@ -353,7 +399,7 @@ pub fn find_disc() -> Option<PathBuf> {
     let is_it = |path: &PathBuf| {
         let end = path.extension().and_then(|e| e.to_str());
         end.is_some_and(|e| ["gcz", "iso", "gcm"].contains(&e.to_lowercase().as_str()))
-            && known(path).is_ok()
+            && open(path).is_ok()
     };
     folders.into_iter().flatten().find_map(|folder| {
         let files = std::fs::read_dir(folder).ok()?;
@@ -369,7 +415,7 @@ pub fn look(disc: &Path) -> Result<(), Wrong> {
     if disc.as_os_str().is_empty() {
         return Err(Wrong::Missing);
     }
-    known(disc).map(|_| ())
+    open(disc).map(|_| ())
 }
 
 /// Where translated code is kept if nobody says: in the project's folder for who works on it, else in the player's.

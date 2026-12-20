@@ -64,6 +64,11 @@ pub struct Wide {
 }
 
 impl Wide {
+    /// The painting program is at work: it reads back every picture it makes.
+    pub fn paints(&self, now: u64) -> bool {
+        self.paints.get() || now < self.until.get()
+    }
+
     /// The player wants it, or not; whether it is wide now.
     pub fn set(&self, on: bool, now: u64) -> bool {
         if self.paints.take() {
