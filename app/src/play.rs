@@ -396,6 +396,9 @@ fn player(options: &Options, settings: Kept, script: Vec<Press>) -> (WindowOptio
         changed: false,
         away: false,
         samples: false,
+        mouse: [0.0; 2],
+        box_of_hand: None,
+        density: 1.0,
         script,
         shared,
         screens: Screens::default(),
@@ -806,6 +809,21 @@ impl PartialEq for Look {
     }
 }
 
+/// Whether a pointer that begins so far from the mouse and is so large is not all in the window, and too large for a browser to
+/// show it then (all in pixels; `density`: pixels for one of the page's units).
+fn cut(
+    [x, y, w, h]: [f32; 4],
+    [mx, my]: [f32; 2],
+    (width, height): (f32, f32),
+    density: f32,
+) -> bool {
+    /// Larger than that in a page's units.
+    const LARGE: f32 = 32.0;
+    let [left, top] = [mx + x, my + y];
+    let large = w.max(h) > LARGE * density;
+    large && (left < 0.0 || top < 0.0 || left + w > width || top + h > height)
+}
+
 /// The console's lines that are shown.
 const LINES: f32 = 448.0;
 
@@ -871,6 +889,11 @@ struct Player {
     away: bool,
     /// The GPU can make edges smooth.
     samples: bool,
+    /// Where the mouse is, in pixels; where the system's pointer as the hand begins and how large it is, from there.
+    mouse: [f32; 2],
+    box_of_hand: Option<[f32; 4]>,
+    /// The window's pixels for one of its units.
+    density: f32,
     /// For trials: what is pressed beside what the player presses.
     script: Vec<Press>,
     make: Option<Make>,
@@ -983,6 +1006,9 @@ impl Stage for Player {
             _ => {}
         }
         self.input.event(event);
+        if let Event::PointerMoved { x, y } = *event {
+            self.mouse = [x, y];
+        }
         // Where the picture is in the window: in its middle, with bars beside or above it.
         let place = |x: f32, y: f32| {
             let [w, h] = part(self.size, self.ratio());
@@ -1093,6 +1119,11 @@ impl Stage for Player {
                 Some(shape) => Look::Hand(shape.clone(), self.shown()),
                 None => Look::Usual,
             },
+            // (A browser shows a large pointer only where all of it is in the page, else its own: then the game's hand is drawn.)
+            (Where::AtTheMouse, Some(_)) if self.cut() => {
+                lock(&self.shared).refused = true;
+                Look::Hidden
+            }
             (Where::AtTheMouse, Some(shape)) => Look::Hand(shape, self.shown()),
             _ => Look::Hidden,
         };
@@ -1300,7 +1331,16 @@ impl Player {
         shown(self.size, self.ratio())
     }
 
-    fn point(&self, window: &mut Window, look: &Look) {
+    /// The system's pointer would not be all in the window, and it is one that a browser does not show then.
+    fn cut(&self) -> bool {
+        let window = (self.size.0 as f32, self.size.1 as f32);
+        cfg!(target_family = "wasm")
+            && self
+                .box_of_hand
+                .is_some_and(|b| cut(b, self.mouse, window, self.density))
+    }
+
+    fn point(&mut self, window: &mut Window, look: &Look) {
         let (shape, size) = match look {
             Look::Usual => {
                 window.usual_pointer();
@@ -1311,9 +1351,20 @@ impl Player {
         };
         // As large as the hand was in the picture: in the window's units, and in pixels where those are others.
         let density = window.density();
+        self.density = density;
         let at = |units: f32| cursor::picture(shape, size.map(|v| v as f32 / units));
         let fine = if density > 1.0 { at(1.0) } else { None };
-        let set = at(density)
+        let usual = at(density);
+        self.box_of_hand = usual.as_ref().map(|p| {
+            let at = |v: i32| v as f32 * density;
+            [
+                -at(p.hot[0]),
+                -at(p.hot[1]),
+                at(p.width as i32),
+                at(p.height as i32),
+            ]
+        });
+        let set = usual
             .ok_or_else(|| "no picture of that size".to_owned())
             .and_then(|usual| window.set_pointer(&usual, fine.as_ref()));
         window.show_pointer(set.is_ok());
@@ -1358,6 +1409,17 @@ mod tests {
         window.hear(game.told());
         assert_eq!((window.chosen, window.skips), (true, Some(0.5)));
         assert!(!game.told().chosen);
+    }
+
+    #[test]
+    fn a_large_pointer_at_the_edge() {
+        let (hand, window) = ([-20.0, -4.0, 64.0, 64.0], (800.0, 600.0));
+        assert!(!cut(hand, [400.0, 300.0], window, 1.0));
+        assert!(cut(hand, [10.0, 300.0], window, 1.0));
+        assert!(cut(hand, [780.0, 300.0], window, 1.0));
+        assert!(cut(hand, [400.0, 560.0], window, 1.0));
+        // Small enough where the page has two pixels for one of its units.
+        assert!(!cut(hand, [10.0, 300.0], window, 2.0));
     }
 
     #[test]

@@ -183,7 +183,8 @@ field later, as the game would take it for where the hand was. The rest stays th
 
 While the hand is where the mouse is, the system's pointer is the hand: `gfx/src/hand.rs` knows the hand's draws, leaves them out of the picture and
 keeps what they look like; `cursor.rs` makes a picture of it as large as the hand is in the window, for SDL. If that is not possible, the game's hand
-stays in the picture.
+stays in the picture. A browser shows a pointer larger than 32 of its units only where all of it is in the page, else its own: there the system's
+pointer is hidden near the edges, and the game draws its hand.
 
 `own.rs`: the game's own settings are in our menu. Where its title's options tell their script that the settings were pressed, that is kept from the
 script, and the menu is opened. What is set there is done by the game's own functions: a hook that sets another address lets the game go on there, and has it
