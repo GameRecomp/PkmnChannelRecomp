@@ -146,6 +146,7 @@ impl Camera {
             scale,
             smooth,
             screens.clone(),
+            Box::new(|work| work()),
         );
         machine.devices().gx.drawer = Some(Box::new(renderer));
         Ok(Camera {

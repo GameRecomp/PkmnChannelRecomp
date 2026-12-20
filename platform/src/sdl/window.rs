@@ -5,7 +5,7 @@ use super::event;
 use super::Audio;
 use crate::{Event, Frame, Gpu, Key, Next, Stage, WindowOptions};
 use sdl3::event::Event as Sdl;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use wgpu::rwh::{DisplayHandle, HandleError, HasDisplayHandle, RawDisplayHandle};
 use wgpu::wgt::WgpuHasDisplayHandle;
 
@@ -124,6 +124,7 @@ pub fn run(options: &WindowOptions, stage: &mut dyn Stage) -> Result<(), String>
     stage.event(&resized(&gpu));
     // The window's content is lost: it is drawn again without being asked for.
     let mut lost = true;
+    let mut sized = Instant::now();
     loop {
         for e in pump.poll_iter() {
             if let (Sdl::GamepadAdded { which, .. }, Some(pads)) = (&e, &pads) {
@@ -153,9 +154,12 @@ pub fn run(options: &WindowOptions, stage: &mut dyn Stage) -> Result<(), String>
             stage.event(&e);
         }
         let size = window.inner.size_in_pixels();
-        if size != gpu.size() {
+        // (While it is pulled, it has another size all the time: some of them are enough.)
+        if size != gpu.size() && sized.elapsed() > Duration::from_millis(50) {
+            sized = Instant::now();
             gpu.resize(size);
             stage.event(&resized(&gpu));
+            lost = true;
         }
         if !stage.ready() && !lost {
             std::thread::sleep(Duration::from_millis(1));

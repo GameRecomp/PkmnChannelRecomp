@@ -140,6 +140,9 @@ pub struct Renderer {
     painter: Option<JoinHandle<()>>,
 }
 
+/// Runs what is given to it, which gives the GPU work: for a device that others must be able to bring to rest.
+pub type Work = Box<dyn Fn(&mut dyn FnMut()) + Send>;
+
 /// So many batches may wait for the painter: about two pictures'.
 const AHEAD: usize = 4;
 
@@ -169,6 +172,7 @@ impl Renderer {
         scale: u32,
         smooth: bool,
         screens: Screens,
+        work: Work,
     ) -> Renderer {
         let (orders, to_do) = channel::<Order>();
         let (finished, done) = channel();
@@ -176,7 +180,9 @@ impl Renderer {
         let paint = move || {
             let mut painter = Painter::new(device, queue, scale, shown);
             for order in to_do {
-                if let Some(batch) = painter.follow(order) {
+                let (mut order, mut done) = (Some(order), None);
+                work(&mut || done = order.take().and_then(|o| painter.follow(o)));
+                if let Some(batch) = done {
                     // (Nobody wants it any more if the renderer is gone.)
                     let _ = finished.send(batch);
                 }

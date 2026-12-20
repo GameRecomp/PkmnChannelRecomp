@@ -86,7 +86,14 @@ impl Bench {
             pollster::block_on(adapter.request_device(&Default::default())).ok()?;
         let screens = Screens::default();
         Some(Bench {
-            renderer: Renderer::new(device.clone(), queue.clone(), 1, false, screens.clone()),
+            renderer: Renderer::new(
+                device.clone(),
+                queue.clone(),
+                1,
+                false,
+                screens.clone(),
+                Box::new(|work| work()),
+            ),
             device,
             queue,
             screens,

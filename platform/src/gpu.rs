@@ -1,10 +1,46 @@
 // SPDX-License-Identifier: MIT
 //! The window's surface and the device that draws on it.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+/// So that the GPU can come to rest while others have it busy: who gives it work holds the lock for that long, and lets
+/// who wants it quiet go first. A surface can only be set up anew while nothing is being drawn anywhere.
+#[derive(Default)]
+pub struct Quiet {
+    work: Mutex<()>,
+    wanted: AtomicBool,
+}
+
+impl Quiet {
+    /// Give the GPU work.
+    pub fn work<T>(&self, work: impl FnOnce() -> T) -> T {
+        while self.wanted.load(Ordering::Acquire) {
+            std::thread::sleep(Duration::from_micros(100));
+        }
+        let _busy = self.work.lock().unwrap_or_else(PoisonError::into_inner);
+        work()
+    }
+
+    /// Do something while nobody gives it any.
+    fn rest<T>(&self, device: &wgpu::Device, then: impl FnOnce() -> T) -> T {
+        self.wanted.store(true, Ordering::Release);
+        let _quiet = self.work.lock().unwrap_or_else(PoisonError::into_inner);
+        self.wanted.store(false, Ordering::Release);
+        if let Err(e) = device.poll(wgpu::PollType::wait_indefinitely()) {
+            eprintln!("[gpu] it does not come to rest: {e}");
+        }
+        then()
+    }
+}
+
 /// The device.
 pub struct Gpu {
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
+    /// Who else draws with the device does it through this.
+    pub quiet: Arc<Quiet>,
     /// The surface's format.
     pub format: wgpu::TextureFormat,
     /// It draws on the processor.
@@ -67,6 +103,7 @@ impl Gpu {
         Ok(Gpu {
             device,
             queue,
+            quiet: Arc::default(),
             format: config.format,
             slow: slow(&adapter),
             surface,
@@ -77,8 +114,13 @@ impl Gpu {
     pub(crate) fn resize(&mut self, size: (u32, u32)) {
         if size.0 > 0 && size.1 > 0 && size != (self.config.width, self.config.height) {
             (self.config.width, self.config.height) = size;
-            self.surface.configure(&self.device, &self.config);
+            self.configure();
         }
+    }
+
+    fn configure(&self) {
+        let set = || self.surface.configure(&self.device, &self.config);
+        self.quiet.rest(&self.device, set);
     }
 
     /// The next picture of the surface; none while the window is hidden.
@@ -87,7 +129,7 @@ impl Gpu {
         match self.surface.get_current_texture() {
             T::Success(t) | T::Suboptimal(t) => Ok(Some(t)),
             T::Outdated => {
-                self.surface.configure(&self.device, &self.config);
+                self.configure();
                 Ok(None)
             }
             T::Timeout | T::Occluded => Ok(None),
