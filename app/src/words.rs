@@ -22,6 +22,7 @@ words! {
     RESOLUTION: "Resolution", "Auflösung", "Résolution", "Resolución", "Risoluzione";
     SMOOTH: "Smooth small textures", "Kleine Texturen glätten", "Lisser les petites textures", "Suavizar texturas pequeñas", "Ammorbidisci texture piccole";
     SPEED: "Show speed", "Tempo anzeigen", "Afficher la vitesse", "Mostrar velocidad", "Mostra velocità";
+    SURROUND: "Surround sound", "Surround sound", "Surround sound", "Surround sound", "Surround sound";
     VOLUME: "Volume", "Lautstärke", "Volume", "Volumen", "Volume";
     BACKGROUND: "In the background", "Im Hintergrund", "En arrière-plan", "En segundo plano", "In secondo piano";
     RUNS: "keep playing", "weiterspielen", "continuer", "seguir", "continua";
@@ -29,9 +30,12 @@ words! {
     PAUSED: "pause", "pausieren", "pause", "pausar", "pausa";
     MOUSE: "Mouse moves the hand", "Maus bewegt die Hand", "La souris guide la main", "El ratón mueve la mano", "Il mouse muove la mano";
     DEAD_ZONE: "Stick dead zone", "Totzone der Sticks", "Zone morte des sticks", "Zona muerta de sticks", "Zona morta degli stick";
-    LANGUAGE: "Language (next start)", "Sprache (nächster Start)", "Langue (au redémarrage)", "Idioma (al reiniciar)", "Lingua (al riavvio)";
+    RUMBLE: "Rumble", "Vibration", "Vibrations", "Vibración", "Vibrazione";
+    LANGUAGE: "Language", "Sprache", "Langue", "Idioma", "Lingua";
+    LANGUAGE_LATER: "Language (from the title on)", "Sprache (ab dem Titelbild)", "Langue (dès l'écran titre)", "Idioma (desde el título)", "Lingua (dal titolo)";
     LIKE_SYSTEM: "system", "System", "système", "sistema", "sistema";
     AUTOMATIC: "automatic", "automatisch", "automatique", "automática", "automatica";
+    BY_WINDOW: "automatic", "automatisch", "automatique", "automático", "automatico";
     ON: "on", "an", "oui", "sí", "sì";
     OFF: "off", "aus", "non", "no", "no";
     KEYBOARD: "Keyboard", "Tastatur", "Clavier", "Teclado", "Tastiera";
@@ -49,7 +53,6 @@ words! {
     QUIT: "Quit", "Beenden", "Quitter", "Salir", "Esci";
     REALLY: "Really quit?", "Wirklich beenden?", "Vraiment quitter ?", "¿Salir de verdad?", "Uscire davvero?";
     UNSAVED: "What is not saved in the game is lost.", "Was im Spiel nicht gespeichert ist, geht verloren.", "Ce qui n'est pas sauvegardé dans le jeu sera perdu.", "Se perderá lo que no esté guardado en el juego.", "Ciò che non è salvato nel gioco andrà perso.";
-    HINT: "Esc or Back: options", "Esc oder Back: Optionen", "Échap ou Back : options", "Esc o Back: opciones", "Esc o Back: opzioni";
 }
 
 #[cfg(test)]

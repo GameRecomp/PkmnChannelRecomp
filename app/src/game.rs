@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: MIT
 //! The game: its disc, its translated code, and the console it runs on.
 
+use crate::own::{self, Own};
 use crate::pointer::{self, Pointer};
 use crate::skip::{self, Skip};
 use crate::wide::{self, Wide};
 use rc_disc::Disc;
-use rc_hw::{boot, Card, Console, Pad};
+use rc_hw::{boot, button, Card, Console, Pad};
 use rc_lift::{blob, Compiler, Target};
 use rc_manifest::Manifest;
 use rc_runtime::{Code, Machine};
@@ -55,6 +56,8 @@ pub struct Patches {
     skip: Option<Rc<RefCell<Skip>>>,
     /// Whether its cameras see a wide picture.
     wide: Option<Rc<Wide>>,
+    /// Its own settings.
+    pub own: Option<Rc<RefCell<Own>>>,
 }
 
 impl Patches {
@@ -86,6 +89,13 @@ impl Patches {
         }
         if let Some(s) = &self.skip {
             held.buttons = s.borrow_mut().buttons(now, held.buttons);
+        }
+        if self
+            .own
+            .as_ref()
+            .is_some_and(|o| o.borrow_mut().leaves(now))
+        {
+            held.buttons |= button::B;
         }
         held
     }
@@ -148,6 +158,10 @@ pub fn start(o: &Options) -> Result<Started, Error> {
         pointer: at.hand.map(|at| pointer::install(&mut machine, at)),
         skip: at.video.map(|at| skip::install(&mut machine, at)),
         wide: wide::install(&mut machine, at),
+        own: at
+            .settings
+            .as_ref()
+            .map(|at| own::install(&mut machine, at)),
     };
     Ok((machine, patches))
 }

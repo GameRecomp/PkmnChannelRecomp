@@ -50,19 +50,23 @@ always. Whoever was used last has the hand: after a button of the controller the
 
 **START held for two seconds ends a video.** A shorter press in a video is given to the game when START is let go.
 
-**Esc**, a gamepad's Back or a fourth finger opens the options menu (`app/src/menu.rs`), and the game stands still. Its settings are in `settings.json` in
+**Esc**, a gamepad's Back or a fourth finger opens the options menu (`app/src/menu.rs`), and the game stands still. So does "Settings" in the options of
+the game's title. Its settings are in `settings.json` in
 the player's folder, written when the menu is closed:
 
 | Setting | What |
 |---|---|
-| `fullscreen`, `wide`, `show_speed` | F11; F10; how fast the game goes, in a corner |
+| `fullscreen`, `show_speed` | F11; how fast the game goes, in a corner |
+| `aspect` | `auto`: what fills more of the window; `4:3`; `16:9`. F10 goes from one of the last two to the other |
 | `resolution` | as `--scale`; 0: 2 with a GPU, else 1 |
 | `smooth_textures` | `false` is `--original` |
 | `volume` | 0 to 100 |
+| `surround` | the game mixes for surround sound |
 | `background` | while another window has the keyboard: `runs`, `silent`, `paused` |
 | `mouse` | whether the mouse, or a finger, is the hand |
 | `dead_zone` | of a gamepad's sticks, 4 to 60 percent |
-| `language` | `system`, `en`, `de`, `fr`, `es`, `it`; from the next start on |
+| `rumble` | whether the game may let a gamepad rumble |
+| `language` | `system`, `en`, `de`, `fr`, `es`, `it`; at once in the title's options, else when they are next opened, or at the next start |
 | `keyboard`, `gamepad` | what does what: keys by SDL's names for an American keyboard, buttons by their places (`south` ...); `""` is none |
 
 What is not understood there is told and left as usual; a file that is no JSON is kept as `settings.broken.json`. Options of the command line go before

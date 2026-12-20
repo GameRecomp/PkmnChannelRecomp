@@ -5,7 +5,7 @@
 //! more than one column.
 
 use crate::pad::{button_name, ACTIONS};
-use crate::settings::{Background, Settings, DEAD_ZONES, SYSTEM};
+use crate::settings::{Aspect, Background, Settings, DEAD_ZONES, SYSTEM};
 use crate::{game::LANGUAGES, words, words::Word};
 use rc_platform::{Button, Event, GamepadAxis, GamepadButton, Key};
 
@@ -34,9 +34,11 @@ pub enum Row {
     Smooth,
     Speed,
     Volume,
+    Surround,
     Background,
     Mouse,
     DeadZone,
+    Rumble,
     Language,
     /// One of `ACTIONS`: its key, its button.
     Action(usize),
@@ -134,9 +136,9 @@ impl Menu {
                 Row::Smooth,
                 Row::Speed,
             ]),
-            Page::Sound => rows.extend([Row::Volume, Row::Background]),
+            Page::Sound => rows.extend([Row::Volume, Row::Surround, Row::Background]),
             Page::Controls => rows.extend((0..ACTIONS.len()).map(Row::Action)),
-            Page::Game => rows.extend([Row::Mouse, Row::DeadZone, Row::Language]),
+            Page::Game => rows.extend([Row::Mouse, Row::DeadZone, Row::Rumble, Row::Language]),
         }
         rows.push(Row::End);
         rows
@@ -387,7 +389,11 @@ impl Menu {
         let number = |now: u32, by: u32| if on { now + by } else { now.saturating_sub(by) };
         match row {
             Row::Fullscreen => s.fullscreen = !s.fullscreen,
-            Row::Shape => s.wide = !s.wide,
+            Row::Shape => {
+                let all = [Aspect::Auto, Aspect::Usual, Aspect::Wide];
+                let now = all.iter().position(|a| *a == s.aspect);
+                s.aspect = all[around(now.unwrap_or(0), all.len())];
+            }
             Row::Resolution => {
                 let now = s.resolution.min(self.finest);
                 s.resolution = around(now as usize, self.finest as usize + 1) as u32;
@@ -395,6 +401,7 @@ impl Menu {
             Row::Smooth => s.smooth_textures = !s.smooth_textures,
             Row::Speed => s.show_speed = !s.show_speed,
             Row::Volume => s.volume = number(s.volume, 5).min(100),
+            Row::Surround => s.surround = !s.surround,
             Row::Background => {
                 let all = [Background::Runs, Background::Silent, Background::Paused];
                 let now = all.iter().position(|b| *b == s.background);
@@ -404,6 +411,7 @@ impl Menu {
             Row::DeadZone => {
                 s.dead_zone = number(s.dead_zone, 4).clamp(*DEAD_ZONES.start(), *DEAD_ZONES.end());
             }
+            Row::Rumble => s.rumble = !s.rumble,
             Row::Language => {
                 let all = [&[SYSTEM][..], &LANGUAGES].concat();
                 let now = all.iter().position(|l| *l == s.language);
@@ -418,14 +426,17 @@ impl Menu {
         let new = Settings::default();
         match self.page {
             Page::Picture => {
-                (s.fullscreen, s.wide) = (new.fullscreen, new.wide);
+                (s.fullscreen, s.aspect) = (new.fullscreen, new.aspect);
                 (s.resolution, s.smooth_textures) = (new.resolution, new.smooth_textures);
                 s.show_speed = new.show_speed;
             }
-            Page::Sound => (s.volume, s.background) = (new.volume, new.background),
+            Page::Sound => {
+                (s.volume, s.surround, s.background) = (new.volume, new.surround, new.background);
+            }
             Page::Controls => (s.keyboard, s.gamepad) = (new.keyboard, new.gamepad),
             Page::Game => {
-                (s.mouse, s.dead_zone, s.language) = (new.mouse, new.dead_zone, new.language);
+                (s.mouse, s.dead_zone) = (new.mouse, new.dead_zone);
+                (s.rumble, s.language) = (new.rumble, new.language);
             }
         }
     }
@@ -532,7 +543,7 @@ mod tests {
         let mut b = Bench::new();
         b.keys(&[Key::ENTER, Key::DOWN, Key::RIGHT, Key::DOWN, Key::LEFT]);
         // (The resolution goes from automatic around to the finest.)
-        assert!(b.1.fullscreen && b.1.wide);
+        assert!(b.1.fullscreen && b.1.aspect == Aspect::Usual);
         assert_eq!(b.1.resolution, 4);
         // The next page: the first row is the pages'.
         b.keys(&[Key::TAB, Key::DOWN, Key::LEFT, Key::LEFT]);
@@ -544,7 +555,8 @@ mod tests {
     fn with_the_mouse() {
         let mut b = Bench::new();
         b.click(Row::Shape, 0, 0.9);
-        assert!(b.1.wide);
+        b.click(Row::Shape, 0, 0.9);
+        assert_eq!(b.1.aspect, Aspect::Wide);
         b.click(Row::Resolution, 0, 0.9);
         b.click(Row::Resolution, 0, 0.9);
         b.click(Row::Resolution, 0, 0.1);

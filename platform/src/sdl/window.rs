@@ -5,6 +5,7 @@ use super::event;
 use super::Audio;
 use crate::{Event, Frame, Gpu, Key, Next, PointerPicture, Stage, WindowOptions};
 use sdl3::event::Event as Sdl;
+use sdl3::gamepad::Gamepad;
 use sdl3::mouse::{Cursor, SystemCursor};
 use sdl3::pixels::PixelFormat;
 use sdl3::surface::Surface;
@@ -19,6 +20,9 @@ pub struct Window {
     sdl: sdl3::Sdl,
     /// Set for as long as it is kept.
     pointer: Option<Cursor>,
+    /// Kept for as long as they are used.
+    pads: Vec<Gamepad>,
+    rumbles: bool,
 }
 
 impl Window {
@@ -34,6 +38,19 @@ impl Window {
     pub fn set_fullscreen(&mut self, on: bool) {
         if let Err(e) = self.inner.set_fullscreen(on) {
             eprintln!("[window] full screen: {e}");
+        }
+    }
+
+    /// Let the gamepads rumble, or not. They stop by themselves if this is not said again soon.
+    pub fn rumble(&mut self, on: bool) {
+        if !on && !self.rumbles {
+            return;
+        }
+        self.rumbles = on;
+        let (strong, long) = if on { (0xc000, 400) } else { (0, 0) };
+        for pad in &mut self.pads {
+            // (Not every one can.)
+            let _ = pad.set_rumble(strong, strong, long);
         }
     }
 
@@ -154,7 +171,6 @@ pub fn run(options: &WindowOptions, stage: &mut dyn Stage) -> Result<(), String>
         .gamepad()
         .map_err(|e| eprintln!("[input] no gamepads: {e}"))
         .ok();
-    let mut opened = Vec::new();
     let mut builder = video.window(&options.title, options.width, options.height);
     builder.position_centered().resizable().high_pixel_density();
     if options.fullscreen {
@@ -165,6 +181,8 @@ pub fn run(options: &WindowOptions, stage: &mut dyn Stage) -> Result<(), String>
         inner,
         sdl: sdl.clone(),
         pointer: None,
+        pads: Vec::new(),
+        rumbles: false,
     };
     let mut gpu = graphics(&window)?;
     let mut pump = sdl
@@ -182,7 +200,7 @@ pub fn run(options: &WindowOptions, stage: &mut dyn Stage) -> Result<(), String>
     loop {
         for e in pump.poll_iter() {
             if let (Sdl::GamepadAdded { which, .. }, Some(pads)) = (&e, &pads) {
-                opened.extend(pads.open(*which).ok());
+                window.pads.extend(pads.open(*which).ok());
             }
             if matches!(e, Sdl::Quit { .. }) {
                 return Ok(());

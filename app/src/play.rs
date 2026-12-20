@@ -7,9 +7,10 @@ use crate::game::{self, Options};
 use crate::headless::{pad, point, Press};
 use crate::menu::{Done, Menu};
 use crate::overlay::{self, Overlay, Scene};
+use crate::own::Wanted;
 use crate::pad::Input;
 use crate::present::{part, Present};
-use crate::settings::{Background, Kept, Settings, FINEST};
+use crate::settings::{Aspect, Background, Kept, Settings, FINEST};
 use crate::sound;
 use crate::wide;
 use rc_gfx::{Hand, Renderer, Screens, Shape};
@@ -35,6 +36,14 @@ struct Shared {
     refused: bool,
     /// The player wants a wide picture.
     wide: bool,
+    /// The game's own settings, as the player wants them; none before they are known.
+    own: Option<Wanted>,
+    /// The settings were chosen in the game's options.
+    chosen: bool,
+    /// Those options are shown: the language can be changed.
+    title: bool,
+    /// The controller's motor turns.
+    rumbles: bool,
     /// The game stands still: for the menu, or as nobody looks.
     paused: bool,
     /// But goes on for so many of its parts, to show what was changed.
@@ -74,19 +83,22 @@ fn lock(s: &Mutex<Shared>) -> MutexGuard<'_, Shared> {
 
 /// So many of the game's parts show what was changed: the picture that was begun, and the next one on the screen.
 const SHOW: u32 = 24;
-/// So long it is said how to get to the menu, at the first start.
-const HINT: Duration = Duration::from_secs(12);
 
 pub fn run(options: &Options, settings: Kept, script: Vec<Press>) -> Result<(), String> {
     let now = &settings.now;
+    let size = if now.aspect == Aspect::Wide {
+        (1280, 720)
+    } else {
+        (960, 720)
+    };
     let shared = Arc::new(Mutex::new(Shared {
-        wide: now.wide,
+        wide: now.wide(size),
         ..Shared::default()
     }));
     let window = WindowOptions {
         title: "Pkmn Channel".into(),
-        width: if now.wide { 1280 } else { 960 },
-        height: 720,
+        width: size.0,
+        height: size.1,
         fullscreen: now.fullscreen,
     };
     let mut stage = Player {
@@ -94,7 +106,6 @@ pub fn run(options: &Options, settings: Kept, script: Vec<Press>) -> Result<(), 
         finest: FINEST,
         fitting: 1,
         used: now.clone(),
-        hint: settings.is_new().then(Instant::now),
         input: Input::new(now),
         settings,
         menu: None,
@@ -106,7 +117,8 @@ pub fn run(options: &Options, settings: Kept, script: Vec<Press>) -> Result<(), 
         script,
         shared: shared.clone(),
         screens: Screens::default(),
-        size: (1, 1),
+        size,
+        language: options.language,
         fingers: 0,
         hand: Hand::default(),
         pointer: Look::Usual,
@@ -159,6 +171,13 @@ fn game(
                 break;
             }
             screens.widen(patches.widen(s.wide, machine.now()));
+            if let Some(own) = &patches.own {
+                let mut own = own.borrow_mut();
+                own.wanted = s.own;
+                s.chosen |= std::mem::take(&mut own.chosen);
+                s.title = own.here;
+            }
+            s.rumbles = machine.devices().rumbles();
             let paused = s.paused;
             if paused && s.parts == 0 {
                 drop(s);
@@ -309,8 +328,8 @@ struct Player {
     finest: u32,
     menu: Option<Menu>,
     overlay: Option<Overlay>,
-    /// Since when it is said how to get to the menu.
-    hint: Option<Instant>,
+    /// The number of the language.
+    language: u8,
     /// How fast it went when that was drawn last.
     speed: Option<(u32, u32)>,
     /// The window is to be as the settings say.
@@ -372,7 +391,10 @@ impl Stage for Player {
 
     fn event(&mut self, event: &Event) {
         match *event {
-            Event::Resized { width, height } => (self.size, self.changed) = ((width, height), true),
+            Event::Resized { width, height } => {
+                self.size = (width, height);
+                self.settle();
+            }
             Event::Focus(on) => {
                 self.away = !on;
                 self.settle();
@@ -391,7 +413,14 @@ impl Stage for Player {
                 down: true,
                 repeat: false,
                 ..
-            } => return self.change(|s| s.wide = !s.wide),
+            } => {
+                let aspect = if self.settings.now.wide(self.size) {
+                    Aspect::Usual
+                } else {
+                    Aspect::Wide
+                };
+                return self.change(|s| s.aspect = aspect);
+            }
             Event::Key {
                 key: Key::ESCAPE,
                 down: true,
@@ -455,29 +484,30 @@ impl Stage for Player {
     }
 
     fn ready(&mut self) -> bool {
+        let chosen = std::mem::take(&mut lock(&self.shared).chosen);
+        if chosen && self.menu.is_none() {
+            self.open();
+        }
         let mut s = lock(&self.shared);
         // (Here, as this is asked all the time.)
         s.pad = self.input.pad();
         let over = std::mem::take(&mut self.changed)
-            || self.settings.now.show_speed && s.speed != self.speed
-            || self.hint.is_some_and(|h| h.elapsed() > HINT);
+            || self.settings.now.show_speed && s.speed != self.speed;
         over || self.screens.is_new() || s.ended.is_some()
     }
 
     fn frame(&mut self, window: &mut Window, frame: &mut Frame<'_>) -> Next {
-        let hand = {
+        let (hand, title, rumbles) = {
             let s = lock(&self.shared);
             if s.ended.is_some() || s.quit {
                 return Next::Quit;
             }
             self.speed = s.speed;
-            s.hand
+            (s.hand, s.title, s.rumbles && !s.paused)
         };
+        window.rumble(rumbles);
         if std::mem::take(&mut self.fullscreen) {
             window.set_fullscreen(self.settings.now.fullscreen);
-        }
-        if self.hint.is_some_and(|h| h.elapsed() > HINT) {
-            self.hint = None;
         }
         // One pointer is enough.
         let shape = self.hand.shape();
@@ -506,12 +536,13 @@ impl Stage for Player {
         let scene = Scene {
             menu: self.menu.as_ref(),
             settings: &self.settings.now,
-            language: self.options.language,
+            language: self.language,
             speed: self.speed.filter(|_| self.settings.now.show_speed),
-            hint: self.hint.is_some(),
+            wide: self.settings.now.wide(self.size),
+            title,
         };
         let overlay = self.overlay.as_mut().expect("made in `enter`");
-        if scene.menu.is_some() || scene.speed.is_some() || scene.hint {
+        if scene.menu.is_some() || scene.speed.is_some() {
             overlay.draw(frame, &scene);
         }
         Next::Stay
@@ -528,7 +559,7 @@ impl Player {
 
     fn open(&mut self) {
         self.menu = Some(Menu::new(self.finest));
-        (self.hint, self.fingers) = (None, 0);
+        self.fingers = 0;
         self.input.forget();
         {
             // What is pressed is let go.
@@ -582,11 +613,22 @@ impl Player {
         if now.fullscreen != self.used.fullscreen {
             self.fullscreen = true;
         }
-        let picture = |s: &Settings| (s.wide, s.resolution, s.smooth_textures);
+        // (What the command line says stays until it is changed.)
+        if now.language != self.used.language {
+            self.language = now.language();
+        }
+        let wide = now.wide(self.size);
+        let picture = |s: &Settings| (s.resolution, s.smooth_textures);
         let mut s = lock(&self.shared);
-        s.wide = now.wide;
+        let other = s.wide != wide || picture(&now) != picture(&self.used);
+        s.wide = wide;
+        s.own = Some(Wanted {
+            rumble: now.rumble,
+            surround: now.surround,
+            language: self.language,
+        });
         s.paused = self.menu.is_some() || self.away && now.background == Background::Paused;
-        if picture(&now) != picture(&self.used) {
+        if other {
             s.parts = SHOW;
         }
         if !now.mouse {

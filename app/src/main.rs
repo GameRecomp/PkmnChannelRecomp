@@ -6,6 +6,7 @@ mod game;
 mod headless;
 mod menu;
 mod overlay;
+mod own;
 mod pad;
 mod play;
 mod pointer;
@@ -17,7 +18,7 @@ mod wide;
 mod words;
 
 use game::{Options, LANGUAGES};
-use settings::Kept;
+use settings::{Aspect, Kept};
 use std::io::IsTerminal;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -161,7 +162,9 @@ fn run(a: &mut Arguments) -> Result<(), Box<dyn std::error::Error>> {
         let mut settings = Kept::open(user.as_deref())?;
         let now = &mut settings.now;
         now.fullscreen |= a.fullscreen;
-        now.wide |= a.options.wide;
+        if a.options.wide {
+            now.aspect = Aspect::Wide;
+        }
         now.smooth_textures &= !a.options.original;
         now.resolution = a.scale.unwrap_or(now.resolution);
         let options = Options {

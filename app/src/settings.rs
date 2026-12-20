@@ -2,7 +2,7 @@
 //! What the player has set, in `settings.json` beside the memory card: to be changed in the menu, or with an editor.
 
 use crate::game::{self, LANGUAGES};
-use crate::pad;
+use crate::{pad, wide};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
@@ -29,23 +29,37 @@ pub enum Background {
     Paused,
 }
 
+/// The picture's sides.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Aspect {
+    /// What fills more of the window.
+    #[serde(rename = "auto")]
+    Auto,
+    #[serde(rename = "4:3")]
+    Usual,
+    #[serde(rename = "16:9")]
+    Wide,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Settings {
     pub fullscreen: bool,
-    /// 16 to 9.
-    pub wide: bool,
+    pub aspect: Aspect,
     /// Pixels for one of the console's each way; 0: what fits the GPU.
     pub resolution: u32,
     pub smooth_textures: bool,
     pub show_speed: bool,
     /// In percent.
     pub volume: u32,
+    /// The game mixes for surround sound.
+    pub surround: bool,
     pub background: Background,
     /// The mouse, or a finger, is the hand.
     pub mouse: bool,
     /// How far a gamepad's stick is moved for nothing, in percent.
     pub dead_zone: u32,
-    /// `system`, or one of the game's. For the next start.
+    pub rumble: bool,
+    /// `system`, or one of the game's.
     pub language: String,
     /// The keys and the gamepad's buttons by what they do (`pad::ACTIONS`); empty: none.
     pub keyboard: BTreeMap<String, String>,
@@ -57,14 +71,16 @@ impl Default for Settings {
         let (keyboard, gamepad) = pad::defaults();
         Settings {
             fullscreen: false,
-            wide: false,
+            aspect: Aspect::Auto,
             resolution: 0,
             smooth_textures: true,
             show_speed: false,
             volume: 100,
+            surround: false,
             background: Background::Runs,
             mouse: true,
             dead_zone: 12,
+            rumble: true,
             language: SYSTEM.into(),
             keyboard,
             gamepad,
@@ -77,6 +93,14 @@ impl Settings {
     pub fn language(&self) -> u8 {
         let known = LANGUAGES.iter().position(|l| self.language == **l);
         known.map_or_else(game::language, |n| n as u8)
+    }
+
+    /// Whether the picture is wide in a window of this size.
+    pub fn wide(&self, (width, height): (u32, u32)) -> bool {
+        match self.aspect {
+            Aspect::Auto => width as f32 > height as f32 * wide::MIDDLE,
+            aspect => aspect == Aspect::Wide,
+        }
     }
 
     fn map(&self) -> Map<String, Value> {
@@ -92,7 +116,12 @@ impl Settings {
             return None;
         };
         let mut settings = Settings::default();
-        for (name, value) in file {
+        for (mut name, mut value) in file {
+            // (As it was first.)
+            if let ("wide", Value::Bool(wide)) = (&*name, &value) {
+                let aspect = if *wide { "16:9" } else { "4:3" };
+                (name, value) = ("aspect".into(), aspect.into());
+            }
             let mut map = settings.map();
             match (map.get_mut(&name), value) {
                 // (One that is missing there is as usual.)
@@ -165,11 +194,6 @@ impl Kept {
         })
     }
 
-    /// There was no file: the program is new here.
-    pub fn is_new(&self) -> bool {
-        self.folder.is_some() && self.written.is_none()
-    }
-
     /// The player has changed them: what is different goes to the file too, what the command line said does not.
     pub fn change(&mut self, new: Settings) {
         let (before, after) = (self.now.map(), new.map());
@@ -211,7 +235,7 @@ mod tests {
     #[test]
     fn there_and_back() {
         let s = Settings {
-            wide: true,
+            aspect: Aspect::Wide,
             background: Background::Paused,
             language: "de".into(),
             ..Settings::default()
@@ -224,11 +248,11 @@ mod tests {
     #[test]
     fn what_is_wrong_is_as_usual() {
         let (s, wrong) = read(
-            r#"{"wide": true, "volume": 300, "resolution": "much", "new": 1, "language": "xx",
+            r#"{"aspect": "16:9", "volume": 300, "resolution": "much", "new": 1, "language": "xx",
                 "keyboard": {"a": "Space", "b": "no key", "jump": "J"}}"#,
         );
         let s = s.unwrap();
-        assert!(s.wide);
+        assert_eq!(s.aspect, Aspect::Wide);
         assert_eq!(
             (s.volume, s.resolution, s.language.as_str()),
             (100, 0, SYSTEM)
@@ -251,34 +275,47 @@ mod tests {
     }
 
     #[test]
+    fn as_wide_as_the_window() {
+        let mut s = Settings::default();
+        let wide =
+            |s: &Settings| [(960, 720), (1280, 720), (2560, 1080), (720, 1280)].map(|w| s.wide(w));
+        assert_eq!(wide(&s), [false, true, true, false]);
+        s.aspect = Aspect::Wide;
+        assert_eq!(wide(&s), [true; 4]);
+        for (text, aspect) in [("true", Aspect::Wide), ("false", Aspect::Usual)] {
+            let (s, wrong) = read(&format!("{{\"wide\": {text}}}"));
+            assert_eq!((s.unwrap().aspect, wrong), (aspect, vec![]));
+        }
+    }
+
+    #[test]
     fn the_command_line_is_not_kept() {
         let mut k = Kept::open(None).unwrap();
-        k.now.wide = true;
+        k.now.aspect = Aspect::Wide;
         let mut new = k.now.clone();
         new.volume = 50;
         k.change(new);
-        assert!(k.now.wide && !k.saved.wide);
+        assert_eq!((k.now.aspect, k.saved.aspect), (Aspect::Wide, Aspect::Auto));
         assert_eq!((k.now.volume, k.saved.volume), (50, 50));
         // Unless it is changed then.
         let mut new = k.now.clone();
-        new.wide = false;
+        new.aspect = Aspect::Usual;
         k.change(new.clone());
-        new.wide = true;
+        new.aspect = Aspect::Wide;
         k.change(new);
-        assert!(k.saved.wide);
+        assert_eq!(k.saved.aspect, Aspect::Wide);
     }
 
     #[test]
     fn a_file() {
         let folder = std::env::temp_dir().join(format!("pkmnchannel-{}", std::process::id()));
         let mut k = Kept::open(Some(&folder)).unwrap();
-        assert!(k.is_new());
         let mut new = k.now.clone();
         new.volume = 5;
         k.change(new.clone());
         k.write();
         let k = Kept::open(Some(&folder)).unwrap();
-        assert!(!k.is_new() && k.now == new);
+        assert!(k.now == new);
         std::fs::write(folder.join(FILE), "nonsense").unwrap();
         let k = Kept::open(Some(&folder)).unwrap();
         assert!(k.now == Settings::default());

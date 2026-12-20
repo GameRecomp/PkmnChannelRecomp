@@ -104,6 +104,10 @@ While the hand is where the mouse is, the system's pointer is the hand: `gfx/src
 keeps what they look like; `cursor.rs` makes a picture of it as large as the hand is in the window, for SDL. If that is not possible, the game's hand
 stays in the picture.
 
+`own.rs`: the game's own settings are in our menu. Where its title's options tell their script that the settings were pressed, that is kept from the
+script, and the menu is opened. What is set there is done by the game's own functions: a hook that sets another address lets the game go on there, and has it
+come back to where it was. Runs without a window leave all that to the game.
+
 `wide.rs`: a camera that is about to be used for the whole picture gets 16 to 9 for its ratio. All that the game makes of it follows: what is drawn at
 the sides, where the hand can go and what it points at. What is flat and does not ask the camera is fitted by `gfx/src/wide.rs`: texts and films stay as
 wide as they were, fades and bars reach the new sides, the wipe's balls wait beside them. Such models are known by their files, which the manifest

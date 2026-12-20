@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
-//! What is drawn over the game's picture: the menu, how fast it goes, and how to get to the menu.
+//! What is drawn over the game's picture: the menu, and how fast it goes.
 
 use crate::menu::{bar, Menu, Page, Rect, Row, PAGES, SIZE};
 use crate::pad::{button_label, ACTIONS};
-use crate::settings::{Background, Settings, SYSTEM};
+use crate::settings::{Aspect, Background, Settings, SYSTEM};
 use crate::words::{self, Word};
 use egui::{pos2, vec2, Align2, Color32, FontId, Painter, Pos2, Stroke};
 use rc_platform::{wgpu, Frame, Gpu, Key};
@@ -23,7 +23,10 @@ pub struct Scene<'a> {
     pub language: u8,
     /// In percent of the console's, and pictures a second.
     pub speed: Option<(u32, u32)>,
-    pub hint: bool,
+    /// The picture is 16 to 9 now.
+    pub wide: bool,
+    /// The game can take another language now.
+    pub title: bool,
 }
 
 pub struct Overlay {
@@ -71,6 +74,8 @@ impl Overlay {
                 painter: ui.ctx().layer_painter(layer),
                 corner: pos2(left, top) / scale,
                 language: usize::from(scene.language),
+                wide: scene.wide,
+                title: scene.title,
             };
             pen.scene(scene, window);
         });
@@ -120,6 +125,8 @@ struct Pen {
     painter: Painter,
     corner: Pos2,
     language: usize,
+    wide: bool,
+    title: bool,
 }
 
 impl Pen {
@@ -161,9 +168,6 @@ impl Pen {
         };
         if let (Some((speed, pictures)), None) = (scene.speed, scene.menu) {
             label(Align2::RIGHT_TOP, format!("{speed} %   {pictures} fps"));
-        }
-        if scene.hint && scene.menu.is_none() {
-            label(Align2::LEFT_BOTTOM, self.word(words::HINT).to_owned());
         }
     }
 
@@ -298,8 +302,13 @@ impl Pen {
         let (name, value) = match row {
             Row::Fullscreen => (words::FULLSCREEN, on(s.fullscreen)),
             Row::Shape => {
-                let shape = if s.wide { "16:9" } else { "4:3" };
-                (words::SHAPE, shape.to_owned())
+                let shape = if self.wide { "16:9" } else { "4:3" };
+                let value = match s.aspect {
+                    Aspect::Auto => format!("{} ({shape})", self.word(words::BY_WINDOW)),
+                    Aspect::Usual => "4:3".to_owned(),
+                    Aspect::Wide => "16:9".to_owned(),
+                };
+                (words::SHAPE, value)
             }
             Row::Resolution => {
                 let value = match s.resolution {
@@ -311,6 +320,7 @@ impl Pen {
             Row::Smooth => (words::SMOOTH, on(s.smooth_textures)),
             Row::Speed => (words::SPEED, on(s.show_speed)),
             Row::Volume => (words::VOLUME, format!("{} %", s.volume)),
+            Row::Surround => (words::SURROUND, on(s.surround)),
             Row::Background => {
                 let value = match s.background {
                     Background::Runs => words::RUNS,
@@ -321,6 +331,7 @@ impl Pen {
             }
             Row::Mouse => (words::MOUSE, on(s.mouse)),
             Row::DeadZone => (words::DEAD_ZONE, format!("{} %", s.dead_zone)),
+            Row::Rumble => (words::RUMBLE, on(s.rumble)),
             Row::Language => {
                 let value = match s.language.as_str() {
                     SYSTEM => self.word(words::LIKE_SYSTEM),
@@ -330,7 +341,12 @@ impl Pen {
                     "es" => "Español",
                     _ => "Italiano",
                 };
-                (words::LANGUAGE, value.to_owned())
+                let name = if self.title {
+                    words::LANGUAGE
+                } else {
+                    words::LANGUAGE_LATER
+                };
+                (name, value.to_owned())
             }
             Row::Pages | Row::Action(_) | Row::End => return,
         };

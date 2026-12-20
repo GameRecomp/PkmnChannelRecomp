@@ -57,6 +57,8 @@ impl Pad {
     }
 }
 
+/// The first half of the command for what the controller does.
+const ASKED: u32 = 0x40;
 /// "A standard controller."
 const KIND: u32 = 0x0900_0000;
 const TRANSFER: u64 = 40_000;
@@ -130,6 +132,12 @@ impl Si {
             BUFFER..0x100 => self.buffer[(reg - BUFFER) as usize / 4] = v,
             _ => {}
         }
+    }
+
+    /// Whether a controller's motor is to turn: the command it is asked with each field says so.
+    pub fn rumbles(&self, c: usize) -> bool {
+        let command = self.channels[c][0];
+        command >> 16 == ASKED && command & 3 == 1
     }
 
     /// Send what is in the buffer to a channel, and put its answer there.
@@ -221,6 +229,11 @@ mod tests {
             assert_eq!(si.read(CONTROL) & FAILED != 0, failed);
             si.write(&mut log, CONTROL, DONE, 0);
             assert!(!si.interrupt());
+        }
+        assert!(!si.rumbles(0));
+        for (command, rumbles) in [(0x0040_0301, true), (0x0040_0302, false)] {
+            si.write(&mut log, 0, command, 0);
+            assert_eq!(si.rumbles(0), rumbles);
         }
         si.write(&mut log, POLL, 0x80, 0);
         si.poll();

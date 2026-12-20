@@ -100,6 +100,11 @@ impl Console {
         self.si.pads = pads;
     }
 
+    /// Whether the first controller's motor turns.
+    pub fn rumbles(&self) -> bool {
+        self.si.rumbles(0)
+    }
+
     /// Note where in memory the files are whose paths begin so: who draws is told (`gx::State::loaded`).
     pub fn watch(&mut self, begin: &str, flat: gx::Flat) {
         let files = self.di.disc().files.iter();

@@ -25,6 +25,8 @@ const WHOLE: f32 = 640.0;
 
 pub const USUAL: f32 = 4.0 / 3.0;
 pub const WIDE: f32 = 16.0 / 9.0;
+/// In a window of this ratio both are as large.
+pub const MIDDLE: f32 = 1.5396;
 
 /// The game is about to use a camera.
 fn used(ram: &Ram, camera: u32, on: bool) {

@@ -87,6 +87,21 @@ It is drawn in two strips with one texture, over everything, with a matrix that 
 texts are drawn at the same distance, so the place alone does not tell it apart; parts of a model may be some way from the hand's place, and it is never quite still. Its models, one for each thing the hand does, are the disc's
 `pch/system_cursor_*.dat`; the textures are in there as the console has them in memory. (`??/pch/system_cursor_win_all.dat` are the words beside the hand.)
 
+## Settings
+
+The title's options are a panel with up to four fields, as is each menu of them. Its script makes it with `0x800a7674` (the title in the sixth
+register, the number of fields in the seventh, their texts in the eighth). When one is pressed the panel calls `0x8007bad0` from `0x800a800c` with the field's number, from 1, and hides itself
+(`0x800a7b88`). `0x80035944` gives a text by its number: 0xb53 is the options' field for the settings, shorter than their title (0xb5b) in some languages.
+
+| Setting | What the game does |
+|---|---|
+| rumble | global flag 524: it is off |
+| surround | `0x80014c10` with 1 or 0, and global flag 618 |
+| language | `0x80035de4` with the console's number for it, which loads the texts; `0x8033bbe0` is not 0 until they are there. `0x8033daf8` is the language now |
+
+The scripts' global flags are bits in variables that are saved with the game, from the ninth on, 32 in each. A variable has five bytes from `0x802b1130` on: a kind (0: a
+whole number) and the value. A controller's motor turns while the lowest two bits of the command for its channel are 1.
+
 ## Cameras
 
 The game has cameras as objects. Its function at `0x800f6fc8` makes one the camera that is used: it sets the viewport, the scissors and the

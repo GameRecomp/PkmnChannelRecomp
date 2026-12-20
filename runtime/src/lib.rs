@@ -244,7 +244,8 @@ fn locked(addr: u32, size: u32) -> Option<std::ops::Range<usize>> {
     (to <= LOCKED_SIZE).then_some(from..to)
 }
 
-/// What a program of ours does when the game comes to an address: before the instruction there.
+/// What a program of ours does when the game comes to an address: before the instruction there. If it sets another address
+/// the game goes on at that one instead.
 pub type Hook = Box<dyn FnMut(&mut Cpu, &Ram)>;
 
 struct Hooked {
@@ -452,6 +453,9 @@ impl<D: Devices> Machine<D> {
             return self.step();
         };
         (h.hook)(&mut self.cpu, &self.host.ram);
+        if self.cpu.pc != pc {
+            return;
+        }
         match h.function {
             Some(f) => self.enter(f),
             None => self.step(),

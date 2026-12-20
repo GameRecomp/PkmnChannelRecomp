@@ -28,6 +28,17 @@ camera = 0x800f6fc8
 painting = 0x800121f4
 covers = ["pch/system_fade_", "pch/system_wipe_hole", "pch/t_system_cinesco", "pch/t_system_n", "pch/system_d"]
 rolls = "pch/t_wipe_ball"
+# docs/RESEARCH.md, "Settings".
+[variant.patches.settings]
+panel = 0x800a7674
+pressed = [0x8007bad0, 0x800a8010]
+hidden = 0x800a7b88
+step = 0x8007ce58
+text = [0x80035944, 0xb53]
+surround = 0x80014c10
+language = 0x80035de4
+variables = 0x802b1130
+state = [0x8033dd28, 0x8033daf8, 0x8033bbe0]
 
 [[variant]]
 id = "us"

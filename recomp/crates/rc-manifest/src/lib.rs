@@ -60,6 +60,30 @@ pub struct Patches {
     #[serde(default)]
     pub covers: Vec<String>,
     pub rolls: Option<String>,
+    pub settings: Option<Settings>,
+}
+
+/// What the game's own settings need.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Settings {
+    /// The function that makes a panel with fields to press.
+    pub panel: u32,
+    /// The one that tells which field was pressed, and where a panel calls it from.
+    pub pressed: [u32; 2],
+    /// The one that hides a panel.
+    pub hidden: u32,
+    /// One that is called once for each of the game's steps, when no script runs.
+    pub step: u32,
+    /// The one that gives a text, and the number of the options' field for the settings.
+    pub text: [u32; 2],
+    /// The ones that set them.
+    pub surround: u32,
+    pub language: u32,
+    /// Where the scripts' variables are that are kept with the game.
+    pub variables: u32,
+    /// Where it stands whether a panel is shown, which language it is, and whether that is being loaded.
+    pub state: [u32; 3],
 }
 
 #[derive(Debug, Clone, Deserialize)]
