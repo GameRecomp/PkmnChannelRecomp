@@ -17,3 +17,4 @@ mod wide;
 
 pub use hand::{Corner, Hand, Image, Shape};
 pub use render::{Pixels, Renderer, Screens, Work};
+pub use transform::WIDTH;

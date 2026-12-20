@@ -23,8 +23,9 @@ words! {
     DISC_VERSION: "Only the European version works so far, and this is another one.", "Bisher geht nur die europäische Version, und das ist eine andere.", "Seule la version européenne fonctionne pour l'instant, et celle-ci en est une autre.", "Por ahora solo funciona la versión europea, y esta es otra.", "Per ora funziona solo la versione europea, e questa è un'altra.";
     DISC_CHANGED: "The game on this disc was changed.", "Das Spiel auf dieser Disc wurde verändert.", "Le jeu de ce disque a été modifié.", "El juego de este disco ha sido modificado.", "Il gioco su questo disco è stato modificato.";
     NOT_TRANSLATED: "The game's code could not be translated.", "Der Code des Spiels konnte nicht übersetzt werden.", "Le code du jeu n'a pas pu être traduit.", "No se pudo traducir el código del juego.", "Non è stato possibile tradurre il codice del gioco.";
+    NO_CODE: "This system lets no program translate the game. Get it from the converter page, with your image in it.", "Dieses System lässt kein Programm das Spiel übersetzen. Hol es dir auf der Konverterseite, mit deinem Abbild darin.", "Ce système n'autorise aucun programme à traduire le jeu. Obtenez-le sur la page du convertisseur, avec votre image dedans.", "Este sistema no permite que un programa traduzca el juego. Consíguelo en la página del conversor, con tu imagen incluida.", "Questo sistema non permette a un programma di tradurre il gioco. Scaricalo dalla pagina del convertitore, con la tua immagine dentro.";
     NO_DIALOG: "There is no dialog to choose a file here: drop it on the window.", "Hier gibt es keinen Dialog zur Auswahl: zieh die Datei auf das Fenster.", "Aucune boîte de dialogue disponible : déposez le fichier sur la fenêtre.", "No hay diálogo para elegir un archivo: arrástralo a la ventana.", "Nessuna finestra per scegliere un file: trascinalo su questa.";
-    TRANSLATING: "The game's code is being translated. This is done once.", "Der Code des Spiels wird übersetzt. Das geschieht nur einmal.", "Le code du jeu est en cours de traduction. Cela n'arrive qu'une fois.", "Se está traduciendo el código del juego. Solo ocurre una vez.", "Il codice del gioco viene tradotto. Succede una volta sola.";
+    TRANSLATING: "The game is being made ready. This is done once.", "Das Spiel wird vorbereitet. Das geschieht nur einmal.", "Le jeu est en cours de préparation. Cela n'arrive qu'une fois.", "Se está preparando el juego. Solo ocurre una vez.", "Il gioco viene preparato. Succede una volta sola.";
     PICTURE: "Picture", "Bild", "Image", "Imagen", "Immagine";
     SOUND: "Sound", "Ton", "Son", "Sonido", "Audio";
     CONTROLS: "Controls", "Steuerung", "Commandes", "Controles", "Comandi";
@@ -34,6 +35,7 @@ words! {
     RESOLUTION: "Resolution", "Auflösung", "Résolution", "Resolución", "Risoluzione";
     SMOOTH: "Smooth small textures", "Kleine Texturen glätten", "Lisser les petites textures", "Suavizar texturas pequeñas", "Ammorbidisci texture piccole";
     SPEED: "Show speed", "Tempo anzeigen", "Afficher la vitesse", "Mostrar velocidad", "Mostra velocità";
+    FPS: "Show FPS", "FPS anzeigen", "Afficher les FPS", "Mostrar los FPS", "Mostra gli FPS";
     SURROUND: "Surround sound", "Surround sound", "Surround sound", "Surround sound", "Surround sound";
     VOLUME: "Volume", "Lautstärke", "Volume", "Volumen", "Volume";
     BACKGROUND: "In the background", "Im Hintergrund", "En arrière-plan", "En segundo plano", "In secondo piano";

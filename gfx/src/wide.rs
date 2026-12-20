@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! What is flat in a wide picture, 16 to 9.
+//! What is flat in a wide picture.
 //!
 //! The game's cameras see more to the sides then, and what they see needs nothing. But what lies flat before the camera
 //! was made for a picture of 4 to 3: texts and films would be drawn too wide, and what was to cover the picture, or to
@@ -8,16 +8,13 @@
 use crate::transform::{Out, WIDTH};
 use rc_hw::gx::{Flat, State, XF};
 
-/// How much wider than the console's the picture is.
-pub const WIDER: f32 = 4.0 / 3.0;
-
 const VIEWPORT: usize = 0x101a;
 const PROJECTION: usize = 0x1020;
 /// The kind of the vertices' places, and where they are in memory.
 const PLACES: (usize, usize) = (0x50, 0xa0);
 
-/// The old picture's side in the wide one's halves, a little less.
-const SIDE: f32 = 0.745;
+/// The old picture's side, a little less, in its halves.
+const SIDE: f32 = 0.993;
 /// The balls of the wipe, in the game's units: how far from the middle they wait beside the old picture, and half their width.
 const WAIT: f32 = 5.0;
 const BALL: f32 = 1.0;
@@ -68,19 +65,20 @@ impl Fit {
         })
     }
 
-    /// `middle`: where the model is, to the right of the camera, in the picture's halves at the distance 1.
-    pub fn apply(self, out: &mut Out, middle: f32) {
+    /// `middle`: where the model is, to the right of the camera, in the picture's halves at the distance 1. `wider`: how much
+    /// wider than the console's the picture is.
+    pub fn apply(self, out: &mut Out, middle: f32, wider: f32) {
         let [x, _, _, w] = &mut out.position;
         // So far the balls go now, to wait just outside.
-        const FARTHER: f32 = (HALF * WIDER + BALL) / WAIT;
+        let farther = (HALF * wider + BALL) / WAIT;
         // (Longer than that: the bands begin behind the balls, and end where the picture does.)
-        const LONGER: f32 = FARTHER * 1.06;
+        let longer = (2.0 * HALF * wider + BALL) / (2.0 * HALF + BALL) * 1.036;
         match self {
-            Fit::Narrow | Fit::Film => *x /= WIDER,
-            Fit::Across if x.abs() >= SIDE * *w => *x *= WIDER,
+            Fit::Narrow | Fit::Film => *x /= wider,
+            Fit::Across if x.abs() * wider >= SIDE * *w => *x *= wider,
             Fit::Across => {}
-            Fit::Ball => *x += middle * (FARTHER - 1.0),
-            Fit::Band => *x = middle * FARTHER + (*x - middle) * LONGER,
+            Fit::Ball => *x += middle * (farther - 1.0),
+            Fit::Band => *x = middle * farther + (*x - middle) * longer,
         }
     }
 }
@@ -108,7 +106,7 @@ mod tests {
             position: [x, 0.0, 0.0, 8.0],
             ..Out::default()
         };
-        fit.apply(&mut out, middle);
+        fit.apply(&mut out, middle, 4.0 / 3.0);
         out.position[0]
     }
 

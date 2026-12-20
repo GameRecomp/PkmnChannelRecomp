@@ -21,7 +21,7 @@ use rc_gfx::{Hand, Renderer, Screens, Shape};
 use rc_hw::{Console, Pad};
 use rc_platform::{
     Audio, Button, Event, Frame, GamepadButton, Gpu, Instant, Key, Next, Stage, Window,
-    WindowOptions,
+    WindowOptions, MOBILE,
 };
 use rc_runtime::{Machine, CLOCK};
 #[cfg(not(target_family = "wasm"))]
@@ -42,8 +42,8 @@ struct Shared {
     hand: Where,
     /// The system does not take the hand's look for its pointer.
     refused: bool,
-    /// The player wants a wide picture.
-    wide: bool,
+    /// How many times its height the picture is to be wide.
+    ratio: f32,
     /// The game's own settings, as the player wants them; none before they are known.
     own: Option<Wanted>,
     /// The settings were chosen in the game's options.
@@ -52,6 +52,8 @@ struct Shared {
     title: bool,
     /// The controller's motor turns.
     rumbles: bool,
+    /// How much of the time is over that ends a video, of 1.
+    skips: Option<f32>,
     /// The game stands still: for the menu, or as nobody looks.
     paused: bool,
     /// But goes on for so many of its parts, to show what was changed.
@@ -150,7 +152,7 @@ fn player(options: &Options, settings: Kept, script: Vec<Press>) -> (WindowOptio
         (960, 720)
     };
     let shared = Arc::new(Mutex::new(Shared {
-        wide: now.wide(size),
+        ratio: now.ratio(size),
         ..Shared::default()
     }));
     let window = WindowOptions {
@@ -162,13 +164,16 @@ fn player(options: &Options, settings: Kept, script: Vec<Press>) -> (WindowOptio
     let stage = Player {
         options: options.clone(),
         finest: FINEST,
-        fitting: 1,
+        drawn: 0,
+        side: 8192,
+        slow: false,
         used: now.clone(),
         input: Input::new(now),
         settings,
         menu: None,
         overlay: None,
         speed: None,
+        skips: None,
         fullscreen: false,
         changed: false,
         away: false,
@@ -178,6 +183,7 @@ fn player(options: &Options, settings: Kept, script: Vec<Press>) -> (WindowOptio
         size,
         language: options.language,
         fingers: 0,
+        touched: cfg!(any(target_os = "android", target_os = "ios")),
         hand: Hand::default(),
         pointer: Look::Usual,
         usual: None,
@@ -206,6 +212,8 @@ struct Runner {
     keep_at: u64,
     speed: Speed,
     pace: Pace,
+    /// It stands still.
+    rests: bool,
 }
 
 /// Leaves out pictures where not all of them can be made in time, so that the game and its sound keep theirs.
@@ -300,6 +308,7 @@ impl Runner {
             keep_at: CLOCK,
             speed: Speed::default(),
             pace: Pace::new(0),
+            rests: false,
         })
     }
 
@@ -307,6 +316,7 @@ impl Runner {
         let Runner {
             machine, patches, ..
         } = self;
+        let all;
         {
             let mut s = lock(&self.shared);
             if s.quit {
@@ -314,7 +324,7 @@ impl Runner {
                 game::keep(machine, self.user.as_deref())?;
                 return Ok(Turn::Over);
             }
-            self.screens.widen(patches.widen(s.wide, machine.now()));
+            self.screens.widen(patches.widen(s.ratio, machine.now()));
             if let Some(own) = &patches.own {
                 let mut own = own.borrow_mut();
                 own.wanted = s.own;
@@ -324,6 +334,11 @@ impl Runner {
             s.rumbles = machine.devices().rumbles();
             let paused = s.paused;
             if paused && s.parts == 0 {
+                // (Nobody knows whether the program will be there again: what is saved is kept now.)
+                if !std::mem::replace(&mut self.rests, true) {
+                    drop(s);
+                    game::keep(machine, self.user.as_deref())?;
+                }
                 // (No time has passed, and none was lost.)
                 let at = Duration::from_secs_f64(machine.now() as f64 / CLOCK as f64);
                 self.began = Instant::now().checked_sub(at).unwrap_or(self.began);
@@ -334,7 +349,9 @@ impl Runner {
                 };
                 return Ok(Turn::After(Duration::from_millis(5)));
             }
+            self.rests = false;
             s.parts = s.parts.saturating_sub(1);
+            all = s.parts > 0;
             let mut held = s.pad;
             let scripted = pad(&self.script, machine.now());
             held.buttons |= scripted.buttons;
@@ -362,6 +379,7 @@ impl Runner {
                 p.drawn.hide(s.hand == Where::AtTheMouse && !s.refused);
             }
             held = patches.pad(machine.now(), held);
+            s.skips = patches.skip.as_ref().and_then(|s| s.borrow().held());
             drop(s);
             machine.devices().set_pads([Some(held), None, None, None]);
         }
@@ -377,11 +395,13 @@ impl Runner {
             game::keep(machine, self.user.as_deref())?;
         }
         let skip = self.pace.worked(machine.now(), worked.elapsed());
-        self.screens.skip(if patches.needs_all(machine.now()) {
-            0
-        } else {
-            skip
-        });
+        // (What was changed is to be seen at once.)
+        self.screens
+            .skip(if all || patches.needs_all(machine.now()) {
+                0
+            } else {
+                skip
+            });
         let shown = machine.devices().gx.counts.shown;
         let speed = &mut self.speed;
         if let Some(now) = speed.tell(machine.now(), shown, worked.elapsed(), self.aloud) {
@@ -491,20 +511,34 @@ impl PartialEq for Look {
     }
 }
 
+/// The console's lines that are shown.
+const LINES: f32 = 480.0;
+
+/// How many pixels each way are drawn for one of the console's, so that a picture so many pixels high has them all.
+fn filling(high: f32) -> u32 {
+    // (A few pixels more are no reason for twice as many.)
+    (high / LINES - 0.05).ceil().max(1.0) as u32
+}
+
 struct Player {
     options: Options,
     settings: Kept,
     /// What of them the program has done already.
     used: Settings,
-    /// Pixels drawn for one of the console's each way: what fits the GPU, and the most it can do.
-    fitting: u32,
+    /// Pixels drawn for one of the console's each way, as it was said last, and the most the GPU can do.
+    drawn: u32,
     finest: u32,
+    /// Its largest picture's side; it is the processor, which needs long for each pixel.
+    side: u32,
+    slow: bool,
     menu: Option<Menu>,
     overlay: Option<Overlay>,
     /// The number of the language.
     language: u8,
     /// How fast it went when that was drawn last.
     speed: Option<(u32, u32)>,
+    /// And how much of the ring around the sign for the end of a video.
+    skips: Option<f32>,
     /// The window is to be as the settings say.
     fullscreen: bool,
     /// What is drawn over the picture is another.
@@ -527,6 +561,8 @@ struct Player {
     /// The window's size in pixels, and the fingers on it.
     size: (u32, u32),
     fingers: u32,
+    /// The player plays with fingers.
+    touched: bool,
     present: Option<Present>,
     /// The sound plays for as long as this is there.
     audio: Option<Audio>,
@@ -544,7 +580,7 @@ impl Stage for Player {
         // (A wide picture has 854 pixels from side to side for the console's 640.)
         let most = gpu.device.limits().max_texture_dimension_2d / 854;
         self.finest = most.clamp(1, FINEST);
-        self.fitting = if gpu.slow { 1 } else { 2 };
+        (self.side, self.slow) = (gpu.device.limits().max_texture_dimension_2d, gpu.slow);
         let (device, queue) = (gpu.device.clone(), gpu.queue.clone());
         let quiet = gpu.quiet.clone();
         let renderer = Renderer::new(
@@ -598,6 +634,16 @@ impl Stage for Player {
             }
             _ => {}
         }
+        // A finger, or a mouse: who plays with fingers gets a button for the menu.
+        let touched = match event {
+            Event::Finger { down: true } => Some(true),
+            Event::PointerMoved { .. } if self.fingers == 0 => Some(false),
+            Event::Key { .. } | Event::GamepadButton { .. } => Some(false),
+            _ => None,
+        };
+        if let Some(touched) = touched.filter(|t| *t != self.touched) {
+            (self.touched, self.changed) = (touched, true);
+        }
         if self.menu.is_some() {
             return self.in_menu(event);
         }
@@ -608,7 +654,7 @@ impl Stage for Player {
                 repeat: false,
                 ..
             } => {
-                let aspect = if self.settings.now.wide(self.size) {
+                let aspect = if self.settings.now.ratio(self.size) > wide::USUAL {
                     Aspect::Usual
                 } else {
                     Aspect::Wide
@@ -626,6 +672,9 @@ impl Stage for Player {
                 down: true,
                 ..
             } => return self.open(),
+            Event::PointerButton {
+                x, y, down: true, ..
+            } if self.touched && overlay::on_button(self.size, x, y) => return self.open(),
             // (Three are the mouse's buttons.)
             Event::Finger { down: true } if self.fingers == 3 => return self.open(),
             _ => {}
@@ -697,17 +746,23 @@ impl Stage for Player {
         // (Here, as this is asked all the time.)
         s.pad = self.input.pad();
         let over = std::mem::take(&mut self.changed)
-            || self.settings.now.show_speed && s.speed != self.speed;
+            || s.skips != self.skips
+            || self.settings.now.counts() && s.speed != self.speed;
         over || self.screens.is_new() || s.ended.is_some()
     }
 
     fn frame(&mut self, window: &mut Window, frame: &mut Frame<'_>) -> Next {
+        // (Whatever the system has told, or not: this is what there is.)
+        if self.size != frame.size {
+            self.size = frame.size;
+            self.settle();
+        }
         let (hand, title, rumbles) = {
             let s = lock(&self.shared);
             if s.ended.is_some() || s.quit {
                 return Next::Quit;
             }
-            self.speed = s.speed;
+            (self.speed, self.skips) = (s.speed, s.skips);
             (s.hand, s.title, s.rumbles && !s.paused)
         };
         window.rumble(rumbles);
@@ -742,12 +797,15 @@ impl Stage for Player {
             menu: self.menu.as_ref(),
             settings: &self.settings.now,
             language: self.language,
-            speed: self.speed.filter(|_| self.settings.now.show_speed),
-            wide: self.settings.now.wide(self.size),
+            speed: self.speed.filter(|_| self.settings.now.counts()),
+            ratio: self.settings.now.ratio(self.size),
+            scale: self.scale(),
             title,
+            button: self.touched && self.menu.is_none(),
+            skips: self.skips.filter(|_| self.menu.is_none()),
         };
         let overlay = self.overlay.as_mut().expect("made in `enter`");
-        if scene.menu.is_some() || scene.speed.is_some() {
+        if scene.menu.is_some() || scene.speed.is_some() || scene.button || scene.skips.is_some() {
             overlay.draw(frame, &scene);
         }
         Next::Stay
@@ -756,10 +814,17 @@ impl Stage for Player {
 
 impl Player {
     fn scale(&self) -> u32 {
-        match self.settings.now.resolution {
-            0 => self.fitting,
-            n => n.min(self.finest),
-        }
+        let scale = match self.settings.now.resolution {
+            0 if self.slow => 1,
+            0 => {
+                let ratio = self.settings.now.ratio(self.size);
+                filling(part(self.size, ratio)[1] * self.size.1 as f32)
+            }
+            n => n,
+        };
+        let wide = rc_gfx::WIDTH * self.settings.now.ratio(self.size) / wide::USUAL;
+        let most = (self.side as f32 / wide) as u32;
+        scale.min(self.finest).min(most).max(1)
     }
 
     #[cfg(not(target_family = "wasm"))]
@@ -825,7 +890,6 @@ impl Player {
         let now = self.settings.now.clone();
         let muted = self.away && now.background != Background::Runs;
         sound::VOLUME.store(if muted { 0 } else { now.volume }, Ordering::Relaxed);
-        self.screens.draw_as(self.scale(), now.smooth_textures);
         self.input.set(&now);
         if now.fullscreen != self.used.fullscreen {
             self.fullscreen = true;
@@ -834,17 +898,18 @@ impl Player {
         if now.language != self.used.language {
             self.language = now.language();
         }
-        let wide = now.wide(self.size);
-        let picture = |s: &Settings| (s.resolution, s.smooth_textures);
+        let (ratio, scale) = (now.ratio(self.size), self.scale());
+        let smooth = now.smooth_textures != self.used.smooth_textures;
         let mut s = lock(&self.shared);
-        let other = s.wide != wide || picture(&now) != picture(&self.used);
-        s.wide = wide;
+        let other = s.ratio != ratio || self.drawn != scale || smooth;
+        s.ratio = ratio;
         s.own = Some(Wanted {
             rumble: now.rumble,
             surround: now.surround,
             language: self.language,
         });
-        s.paused = self.menu.is_some() || self.away && now.background == Background::Paused;
+        let rests = MOBILE || now.background == Background::Paused;
+        s.paused = self.menu.is_some() || self.away && rests;
         if other {
             s.parts = SHOW;
         }
@@ -852,17 +917,15 @@ impl Player {
             s.pointer.push(Pointed::Left);
         }
         drop(s);
+        self.screens.draw_as(scale, now.smooth_textures);
+        self.drawn = scale;
         self.used = now;
         self.changed = true;
     }
 
     /// The picture's sides, the width by the height.
     fn ratio(&self) -> f32 {
-        if self.screens.wide() {
-            wide::WIDE
-        } else {
-            wide::USUAL
-        }
+        self.screens.wider() * wide::USUAL
     }
 
     /// How large the picture is in the window, in pixels.
@@ -898,6 +961,12 @@ impl Player {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn as_many_pixels_as_the_window() {
+        let windows = [240.0, 480.0, 500.0, 720.0, 1080.0, 1440.0, 2160.0];
+        assert_eq!(windows.map(filling), [1, 1, 1, 2, 3, 3, 5]);
+    }
 
     #[test]
     fn pictures_are_left_out_and_come_back() {

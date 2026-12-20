@@ -7,6 +7,7 @@
 //!
 //! Where there is no hand, the game wants the stick or the cross: there the pointer is dragged.
 
+use crate::skip::Touch;
 use crate::wide::USUAL;
 use rc_gfx::Hand;
 use rc_hw::button;
@@ -251,6 +252,14 @@ impl Pointer {
         // Before there ever was a hand the game waits for START, which a finger does not have.
         let first = self.seen.is_none() && self.pressed & button::A != 0;
         self.pressed | if first { button::START } else { 0 }
+    }
+
+    /// What the end of a video must know.
+    pub fn touch(&self) -> Touch {
+        Touch {
+            hand: self.has_hand(),
+            down: self.drag.is_some() || self.held & button::A != 0,
+        }
     }
 
     /// The game is about to see to its hand, which is the object at `hand`.

@@ -3,12 +3,14 @@
 
 use crate::own::{self, Own};
 use crate::pointer::{self, Pointer};
+#[cfg(not(target_family = "wasm"))]
+use crate::shipped;
 use crate::skip::{self, Skip};
 use crate::wide::{self, Wide};
 use rc_disc::Disc;
 use rc_hw::{boot, button, Card, Console, Pad};
 #[cfg(not(target_family = "wasm"))]
-use rc_lift::{blob, Compiler, Target, Told};
+use rc_lift::{blob, Target, Told};
 use rc_manifest::{Manifest, Variant};
 use rc_runtime::{Code, Machine};
 use sha2::{Digest, Sha256};
@@ -54,7 +56,7 @@ pub struct Patches {
     /// The files with the hand's models.
     pub hand_files: Vec<Vec<u8>>,
     /// START ends a video.
-    skip: Option<Rc<RefCell<Skip>>>,
+    pub skip: Option<Rc<RefCell<Skip>>>,
     /// Whether its cameras see a wide picture.
     wide: Option<Rc<Wide>>,
     /// Its own settings.
@@ -62,16 +64,15 @@ pub struct Patches {
 }
 
 impl Patches {
-    /// Whether the picture is wide now, if the player wants it: not every version of the game can, nor does all of it.
-    pub fn widen(&self, on: bool, now: u64) -> bool {
-        let Some(wide) = &self.wide else {
-            return false;
-        };
-        let on = wide.set(on, now);
+    /// The player wants a picture of this ratio; how much wider than the console's it is now: not every version of the game
+    /// can do that, nor does all of it.
+    pub fn widen(&self, ratio: f32, now: u64) -> f32 {
+        let wide = self.wide.as_ref();
+        let ratio = wide.map_or(wide::USUAL, |w| w.set(ratio, now));
         if let Some(p) = &self.pointer {
-            p.borrow_mut().ratio = if on { wide::WIDE } else { wide::USUAL };
+            p.borrow_mut().ratio = ratio;
         }
-        on
+        ratio / wide::USUAL
     }
 
     /// Whether every picture has to be drawn now, as the game looks at them itself.
@@ -94,7 +95,10 @@ impl Patches {
             }
         }
         if let Some(s) = &self.skip {
-            held.buttons = s.borrow_mut().buttons(now, held.buttons);
+            let touch = self.pointer.as_ref().map(|p| p.borrow().touch());
+            held.buttons = s
+                .borrow_mut()
+                .buttons(now, held.buttons, touch.unwrap_or_default());
         }
         if self
             .own
@@ -127,6 +131,9 @@ pub enum Wrong {
     Changed,
     /// The code could not be translated.
     Failed(String),
+    /// This system lets no program make code, and there is none in it.
+    #[cfg_attr(not(feature = "code-in-program"), allow(dead_code))]
+    NoCode,
 }
 
 impl std::fmt::Display for Wrong {
@@ -145,6 +152,9 @@ impl std::fmt::Display for Wrong {
             Wrong::Version(id) => write!(f, "this version of the game ({id}) is not supported yet"),
             Wrong::Changed => f.write_str("the disc's executable was changed"),
             Wrong::Failed(e) => write!(f, "the game's code cannot be translated: {e}"),
+            Wrong::NoCode => f.write_str(
+                "this system lets no program translate the game: the converter page has to do it",
+            ),
         }
     }
 }
@@ -162,8 +172,11 @@ impl From<rc_disc::Error> for Wrong {
 }
 
 /// The disc in a file.
+#[cfg(not(target_family = "wasm"))]
 fn open(path: &Path) -> Result<(Disc, Variant, Vec<u8>), Wrong> {
-    let opened = Disc::open(path).map_err(Wrong::from).and_then(known);
+    let source = shipped::source(path).map_err(rc_disc::Error::from);
+    let disc = source.and_then(|s| Disc::new(rc_disc::Image::new(s)?));
+    let opened = disc.map_err(Wrong::from).and_then(known);
     opened.map_err(|e| match e {
         Wrong::Unreadable(e) => Wrong::Unreadable(format!("{}: {e}", path.display())),
         e => e,
@@ -190,13 +203,56 @@ pub fn known(mut disc: Disc) -> Result<(Disc, Variant, Vec<u8>), Wrong> {
 
 #[cfg(not(target_family = "wasm"))]
 /// Make everything ready that takes long: `told` hears how much of the code is translated.
-pub fn prepare(o: &Options, told: Told<'_>) -> Result<(), Wrong> {
+pub fn prepare(o: &Options, told: Told<'_>) -> Result<PathBuf, Wrong> {
     let (_, variant, file) = open(&o.disc)?;
     if !o.interpret {
-        let made = translated(&folder(o, &variant), &file, told);
-        made.map_err(|e| Wrong::Failed(e.to_string()))?;
+        translated(&folder(o, &variant), &file, told).map_err(|e| {
+            // (What is wrong may be said already.)
+            match e.downcast::<Wrong>() {
+                Ok(wrong) => *wrong,
+                Err(e) => Wrong::Failed(e.to_string()),
+            }
+        })?;
     }
-    Ok(())
+    if cfg!(any(target_os = "android", target_os = "ios")) {
+        return fetched(&o.disc, told).map_err(|e| Wrong::Unreadable(e.to_string()));
+    }
+    Ok(o.disc.clone())
+}
+
+/// On a phone an image the player has chosen is another app's, and may be read only now: it is copied to the player's folder,
+/// where it is found again.
+#[cfg(not(target_family = "wasm"))]
+fn fetched(disc: &Path, told: Told<'_>) -> std::io::Result<PathBuf> {
+    use std::io::{Read, Seek, SeekFrom, Write};
+    let user = user_folder().unwrap_or_default();
+    if disc.starts_with(&user) || shipped::in_the_app().iter().any(|a| a == disc) {
+        return Ok(disc.to_owned());
+    }
+    let mut from = shipped::source(disc)?;
+    let all = from.seek(SeekFrom::End(0))?;
+    from.seek(SeekFrom::Start(0))?;
+    std::fs::create_dir_all(&user)?;
+    let new = user.join("game.new");
+    let mut to = std::fs::File::create(&new)?;
+    let mut block = vec![0; 1 << 20];
+    let (mut done, mut packed) = (0, false);
+    loop {
+        let n = from.read(&mut block)?;
+        if n == 0 {
+            break;
+        }
+        if done == 0 {
+            packed = block.starts_with(&rc_disc::image::GCZ.to_le_bytes());
+        }
+        to.write_all(&block[..n])?;
+        done += n as u64;
+        told((done >> 20) as usize, (all >> 20).max(1) as usize);
+    }
+    to.sync_all()?;
+    let disc = user.join(if packed { "game.gcz" } else { "game.iso" });
+    std::fs::rename(&new, &disc)?;
+    Ok(disc)
 }
 
 /// Where the translated code of a version is.
@@ -261,20 +317,31 @@ pub fn begin(
 
 #[cfg(not(target_family = "wasm"))]
 /// The executable's translated code: what was kept, or came with the program, or made now and kept.
+#[cfg_attr(feature = "code-in-program", allow(unused_variables))]
 fn translated(folder: &Path, file: &[u8], told: Told<'_>) -> Result<Code, Error> {
     let target = Target::host().ok_or("no code can be made for this machine")?;
+    #[cfg(feature = "code-in-program")]
+    {
+        let code = crate::room::code().ok_or(Wrong::NoCode)?;
+        let (entries, start) = blob::look(code, file, target)?;
+        // SAFETY: it is our lifter's, for this machine, and stays in the program.
+        return Ok(unsafe { Code::at_place(&entries, code[start..].as_ptr() as usize)? });
+    }
+    #[cfg(not(feature = "code-in-program"))]
+    made(target, folder, file, told)
+}
+
+#[cfg(not(any(target_family = "wasm", feature = "code-in-program")))]
+fn made(target: Target, folder: &Path, file: &[u8], told: Told<'_>) -> Result<Code, Error> {
     let name = format!("code-{}.blob", target.name());
     let path = folder.join(&name);
-    let there = |path: &Path| {
-        let kept = std::fs::read(path).ok()?;
-        blob::read(&kept, file, target).ok()
-    };
-    let kept = there(&path).or_else(|| there(&beside()?.join(&name)));
+    let whole = |code: Option<Vec<u8>>| blob::read(&code?, file, target).ok();
+    let kept = whole(std::fs::read(&path).ok()).or_else(|| whole(shipped::code(&name)));
     let blob = match kept {
         Some(b) => b,
         None => {
             eprintln!("[code] translating the game");
-            let made = blob::make(file, &Compiler::new(target, false)?, told)?;
+            let made = blob::make(file, &rc_lift::Compiler::new(target, false)?, told)?;
             std::fs::create_dir_all(folder)?;
             // (Whole or not at all, also if the program is ended now.)
             let new = path.with_extension("new");
@@ -341,6 +408,19 @@ pub fn write(user: &Path, name: &str, data: &[u8]) -> Result<(), String> {
 
 /// Where the player's files are if nobody says otherwise.
 pub fn user_folder() -> Option<PathBuf> {
+    #[cfg(target_os = "android")]
+    return Some(rc_platform::android::folder());
+    #[cfg(target_os = "horizon")]
+    return Some(rc_platform::horizon::FOLDER.into());
+    // (What the player sees of it in "Files".)
+    #[cfg(target_os = "ios")]
+    return std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Documents"));
+    #[cfg(not(any(target_os = "android", target_os = "horizon", target_os = "ios")))]
+    folder_of_the_player()
+}
+
+#[cfg(not(any(target_os = "android", target_os = "horizon", target_os = "ios")))]
+fn folder_of_the_player() -> Option<PathBuf> {
     let variable = |name| {
         std::env::var_os(name)
             .filter(|v| !v.is_empty())
@@ -387,15 +467,19 @@ pub fn date(text: &str) -> Option<u32> {
     Some(((days * 24 + hour) * 60 + minute) * 60)
 }
 
-/// The folder the program is in.
-fn beside() -> Option<PathBuf> {
-    let program = std::env::current_exe().ok()?;
-    program.parent().map(Path::to_owned)
-}
-
-/// An image of the disc: beside the program, where it was started, or in the player's folder.
+/// An image of the disc: in the app, beside the program, where it was started, or in the player's folder.
+#[cfg(not(target_family = "wasm"))]
 pub fn find_disc() -> Option<PathBuf> {
-    let folders = [beside(), Some(".".into()), user_folder()];
+    let app = shipped::in_the_app();
+    if let Some(disc) = app.into_iter().find(|p| open(p).is_ok()) {
+        return Some(disc);
+    }
+    let folders = [
+        shipped::beside(),
+        shipped::around(),
+        Some(".".into()),
+        user_folder(),
+    ];
     let is_it = |path: &PathBuf| {
         let end = path.extension().and_then(|e| e.to_str());
         end.is_some_and(|e| ["gcz", "iso", "gcm"].contains(&e.to_lowercase().as_str()))
@@ -410,6 +494,7 @@ pub fn find_disc() -> Option<PathBuf> {
     })
 }
 
+#[cfg(not(target_family = "wasm"))]
 /// Whether the image can be played.
 pub fn look(disc: &Path) -> Result<(), Wrong> {
     if disc.as_os_str().is_empty() {

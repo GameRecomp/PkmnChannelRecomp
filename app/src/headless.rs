@@ -153,11 +153,11 @@ impl Camera {
         film: Option<Film>,
         scale: u32,
         smooth: bool,
-        wide: bool,
+        wider: f32,
     ) -> Result<Camera, String> {
         let (device, queue) = rc_platform::offscreen()?;
         let screens = Screens::default();
-        screens.widen(wide);
+        screens.widen(wider);
         let renderer = Renderer::new(
             device.clone(),
             queue.clone(),
@@ -265,8 +265,8 @@ pub struct Run<'a> {
     /// What was heard, if it is wanted, and how many pairs of samples a second.
     pub heard: Option<Vec<i16>>,
     pub rate: u32,
-    /// The picture is wide where the game can do that.
-    wide: bool,
+    /// The picture's ratio, where the game can do that.
+    ratio: f32,
     began: Instant,
 }
 
@@ -277,7 +277,7 @@ impl<'a> Run<'a> {
         script: Vec<Press>,
         camera: Option<Camera>,
         sound: bool,
-        wide: bool,
+        ratio: f32,
     ) -> Run<'a> {
         Run {
             machine,
@@ -286,7 +286,7 @@ impl<'a> Run<'a> {
             camera,
             heard: sound.then(Vec::new),
             rate: 0,
-            wide,
+            ratio,
             began: Instant::now(),
         }
     }
@@ -300,7 +300,7 @@ impl<'a> Run<'a> {
             let part = left.min(CLOCK / 240);
             let now = machine.now();
             if let Some(c) = &self.camera {
-                c.screens.widen(self.patches.widen(self.wide, now));
+                c.screens.widen(self.patches.widen(self.ratio, now));
             }
             let pad = pad(&self.script, now);
             if let Some(p) = &self.patches.pointer {

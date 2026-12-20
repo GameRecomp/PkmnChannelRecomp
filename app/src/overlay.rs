@@ -30,10 +30,36 @@ pub struct Scene<'a> {
     pub language: u8,
     /// In percent of the console's, and pictures a second.
     pub speed: Option<(u32, u32)>,
-    /// The picture is 16 to 9 now.
-    pub wide: bool,
+    /// The picture's width, of its height; pixels for one of the console's each way.
+    pub ratio: f32,
+    pub scale: u32,
     /// The game can take another language now.
     pub title: bool,
+    /// A button for the menu, for fingers.
+    pub button: bool,
+    /// A video is being ended: how much of the time for that is over, of 1.
+    pub skips: Option<f32>,
+}
+
+/// How large that is, and how far from the window's corner, in parts of the window's shorter side.
+const BUTTON: [f32; 2] = [0.085, 0.02];
+
+/// Whether a place of the window is on it.
+pub fn on_button((width, height): (u32, u32), x: f32, y: f32) -> bool {
+    let side = width.min(height) as f32;
+    // (A finger is not so exact.)
+    let end = side * (BUTTON[0] + 2.0 * BUTTON[1]);
+    x < end && y < end
+}
+
+/// What a picture's ratio is called.
+fn shape(ratio: f32) -> String {
+    let known = [(4, 3), (3, 2), (16, 10), (16, 9), (21, 9), (32, 9)];
+    let near = |&(w, h): &(i32, i32)| (w as f32 / h as f32 - ratio).abs() < 0.01;
+    match known.into_iter().find(near) {
+        Some((w, h)) => format!("{w}:{h}"),
+        None => format!("{ratio:.2}:1"),
+    }
 }
 
 pub struct Overlay {
@@ -70,7 +96,8 @@ impl Overlay {
             painter,
             corner,
             language: usize::from(scene.language),
-            wide: scene.wide,
+            ratio: scene.ratio,
+            scale: scene.scale,
             title: scene.title,
         };
         self.paint(frame, |painter, corner, window| {
@@ -87,7 +114,8 @@ impl Overlay {
                 painter,
                 corner,
                 language,
-                wide: false,
+                ratio: 0.0,
+                scale: 1,
                 title: false,
             };
             if let Some(shown) = shown {
@@ -161,7 +189,8 @@ struct Pen {
     painter: Painter,
     corner: Pos2,
     language: usize,
-    wide: bool,
+    ratio: f32,
+    scale: u32,
     title: bool,
 }
 
@@ -255,9 +284,55 @@ impl Pen {
             self.painter.rect_filled(place.expand(6.0), 5.0, shade);
             self.painter.galley(place.min, laid, TEXT);
         };
-        if let (Some((speed, pictures)), None) = (scene.speed, scene.menu) {
-            label(Align2::RIGHT_TOP, format!("{speed} %   {pictures} fps"));
+        if scene.button {
+            let side = window.width().min(window.height());
+            let [size, gap] = BUTTON.map(|b| b * side);
+            let place = egui::Rect::from_min_size(window.min + vec2(gap, gap), vec2(size, size));
+            let shade = Color32::from_black_alpha(90);
+            self.painter.rect_filled(place, size / 5.0, shade);
+            let bar = Stroke::new(size / 12.0, Color32::from_white_alpha(170));
+            for part in [0.3, 0.5, 0.7] {
+                let y = place.top() + size * part;
+                let x = place.x_range().shrink(size * 0.25);
+                self.painter.hline(x, y, bar);
+            }
         }
+        if let Some(part) = scene.skips {
+            self.skips(part, window);
+        }
+        if let (Some((speed, pictures)), None) = (scene.speed, scene.menu) {
+            let s = scene.settings;
+            let speed = s.show_speed.then(|| format!("{speed} %"));
+            let pictures = s.show_fps.then(|| format!("{pictures} FPS"));
+            let all: Vec<String> = speed.into_iter().chain(pictures).collect();
+            label(Align2::RIGHT_TOP, all.join("   "));
+        }
+    }
+
+    /// A ring that fills, from the top to the right, around the sign for "on to the next".
+    fn skips(&self, part: f32, window: egui::Rect) {
+        let size = window.width().min(window.height()) * 0.045;
+        let middle = window.max - vec2(size, size) * 1.8;
+        let shade = Color32::from_black_alpha(130);
+        self.painter.circle_filled(middle, size * 1.25, shade);
+        let (wide, pale) = (size * 0.17, Color32::from_white_alpha(60));
+        self.painter
+            .circle_stroke(middle, size, Stroke::new(wide, pale));
+        let steps = (part * 64.0).ceil().max(1.0);
+        let ring = (0..=steps as u32).map(|i| {
+            let angle = part * i as f32 / steps * std::f32::consts::TAU;
+            middle + vec2(angle.sin(), -angle.cos()) * size
+        });
+        self.painter
+            .line(ring.collect(), Stroke::new(wide, Color32::WHITE));
+        let at = |x: f32, y: f32| middle + vec2(x, y) * size;
+        for x in [-0.42, -0.02] {
+            let sign = vec![at(x, -0.36), at(x + 0.4, 0.0), at(x, 0.36)];
+            let sign = egui::Shape::convex_polygon(sign, Color32::WHITE, Stroke::NONE);
+            self.painter.add(sign);
+        }
+        let bar = egui::Rect::from_two_pos(at(0.4, -0.36), at(0.5, 0.36));
+        self.painter.rect_filled(bar, 0.0, Color32::WHITE);
     }
 
     fn menu(&self, menu: &Menu, s: &Settings) {
@@ -391,7 +466,7 @@ impl Pen {
         let (name, value) = match row {
             Row::Fullscreen => (words::FULLSCREEN, on(s.fullscreen)),
             Row::Shape => {
-                let shape = if self.wide { "16:9" } else { "4:3" };
+                let shape = shape(self.ratio);
                 let value = match s.aspect {
                     Aspect::Auto => format!("{} ({shape})", self.word(words::BY_WINDOW)),
                     Aspect::Usual => "4:3".to_owned(),
@@ -401,13 +476,14 @@ impl Pen {
             }
             Row::Resolution => {
                 let value = match s.resolution {
-                    0 => self.word(words::AUTOMATIC).to_owned(),
+                    0 => format!("{} ({}×)", self.word(words::AUTOMATIC), self.scale),
                     n => format!("{n}×"),
                 };
                 (words::RESOLUTION, value)
             }
             Row::Smooth => (words::SMOOTH, on(s.smooth_textures)),
             Row::Speed => (words::SPEED, on(s.show_speed)),
+            Row::Fps => (words::FPS, on(s.show_fps)),
             Row::Volume => (words::VOLUME, format!("{} %", s.volume)),
             Row::Surround => (words::SURROUND, on(s.surround)),
             Row::Background => {
@@ -489,6 +565,7 @@ mod tests {
             let (w, h) = (window.0 as f32, window.1 as f32);
             let at = place(window, w / 2.0, h / 2.0);
             assert!((at[0] - middle[0]).abs() < 0.01 && (at[1] - middle[1]).abs() < 0.01);
+            assert!(on_button(window, 5.0, 5.0) && !on_button(window, w / 2.0, 5.0));
             let corner = place(window, 0.0, 0.0);
             assert!(corner[0] <= 0.01 && corner[1] <= 0.01, "{corner:?}");
         }

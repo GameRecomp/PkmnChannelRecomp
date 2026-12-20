@@ -15,7 +15,7 @@ use crate::tev::Key;
 use crate::texture::{smaller, About, Reading};
 use crate::transform::{Matrices, Out, Settings, Transform, HEIGHT, WIDTH};
 use crate::vertex;
-use crate::wide::{self, Fit, WIDER};
+use crate::wide::{self, Fit};
 use rc_hw::gx::{self, Draw, Drawer, State};
 use rc_runtime::Ram;
 use std::cell::RefCell;
@@ -40,7 +40,8 @@ pub struct Screens(Arc<Mutex<Showing>>, Arc<AtomicBool>, Arc<Wanted>);
 /// How the next pictures are to be drawn.
 #[derive(Default)]
 struct Wanted {
-    wide: AtomicBool,
+    /// The number's bits; 0 before somebody has said it.
+    wider: AtomicU32,
     scale: AtomicU32,
     smooth: AtomicBool,
     skip: AtomicU32,
@@ -65,13 +66,13 @@ impl Screens {
         self.1.load(Ordering::Relaxed)
     }
 
-    /// The game's cameras see a wide picture, 16 to 9: it gets as many more pixels.
-    pub fn widen(&self, on: bool) {
-        self.2.wide.store(on, Ordering::Relaxed);
+    /// The game's cameras see a picture that is so many times wider than the console's: it gets as many more pixels.
+    pub fn widen(&self, wider: f32) {
+        self.2.wider.store(wider.to_bits(), Ordering::Relaxed);
     }
 
-    pub fn wide(&self) -> bool {
-        self.2.wide.load(Ordering::Relaxed)
+    pub fn wider(&self) -> f32 {
+        f32::from_bits(self.2.wider.load(Ordering::Relaxed)).max(1.0)
     }
 
     /// So many pixels for one of the console's each way, and whether textures get smaller levels of ours.
@@ -165,7 +166,7 @@ pub struct Renderer {
     smooth: bool,
     /// How many pixels are drawn for one of the console's, each way; in a wide picture there are more from side to side.
     scale: u32,
-    wide: bool,
+    wider: f32,
     screens: Screens,
     hand: Hand,
     batch: Batch,
@@ -184,6 +185,8 @@ pub struct Renderer {
     epoch: u64,
     /// The addresses the screen's pictures were copied to since they were shown last.
     fresh: Vec<u32>,
+    /// Where there is an older picture than the game's, as that was left out.
+    stale: Vec<u32>,
     /// What the screen shows.
     shown: u32,
     /// So many pictures are left out from here on.
@@ -258,11 +261,11 @@ impl Renderer {
         hand: Hand,
         work: Work,
     ) -> Renderer {
-        let wide = screens.wide();
+        let wider = screens.wider();
         screens.draw_as(scale, smooth);
         let (finished, done) = channel();
         let shown = screens.clone();
-        let size = target_size(scale, wide);
+        let size = target_size(scale, wider);
         let painter = if cfg!(target_family = "wasm") {
             let painter = Painter::new(device, queue, size, shown);
             Way::Here(Box::new(RefCell::new(painter)), finished)
@@ -284,7 +287,7 @@ impl Renderer {
         Renderer {
             smooth,
             scale,
-            wide,
+            wider,
             screens,
             hand,
             batch: Batch::default(),
@@ -299,6 +302,7 @@ impl Renderer {
             awaited: Vec::new(),
             epoch: 0,
             fresh: Vec::new(),
+            stale: Vec::new(),
             shown: 0,
             skips: 0,
             painter,
@@ -555,7 +559,7 @@ impl Renderer {
             out.push(match v {
                 Some(v) => {
                     let mut o = transform.vertex(&v);
-                    fit.apply(&mut o, wide::middle(state, v.matrix));
+                    fit.apply(&mut o, wide::middle(state, v.matrix), self.wider);
                     o
                 }
                 None => {
@@ -576,7 +580,7 @@ impl Renderer {
         let shift = if what.primitive == 0xb8 { 8 } else { 0 };
         let width = (state.bp[0x22] >> shift & 0xff) as f32 / 6.0;
         // (As thick from side to side as from top to bottom.)
-        let across = if self.wide { WIDTH * WIDER } else { WIDTH };
+        let across = WIDTH * self.wider;
         for [a, b] in lines(what.primitive, what.count as u32) {
             if let (Some(a), Some(b)) = (&out[a as usize], &out[b as usize]) {
                 let n = self.batch.put(&thick(a, b, width, across));
@@ -604,7 +608,7 @@ impl Renderer {
 
     /// So many of the console's pixels from side to side in the target's.
     fn across(&self, pixels: u32) -> u32 {
-        let [width, _] = target_size(self.scale, self.wide);
+        let [width, _] = target_size(self.scale, self.wider);
         (pixels * width + WIDTH as u32 / 2) / WIDTH as u32
     }
 
@@ -644,7 +648,7 @@ impl Renderer {
             .indices
             .extend([0, 1, 2, 2, 1, 3].map(|i| first + i));
         self.last = None;
-        let [width, height] = target_size(self.scale, self.wide);
+        let [width, height] = target_size(self.scale, self.wider);
         let uniforms = self.batch.uniforms.len() as u32;
         self.batch
             .uniforms
@@ -660,8 +664,7 @@ impl Renderer {
 }
 
 /// The target's width and height in pixels.
-fn target_size(scale: u32, wide: bool) -> [u32; 2] {
-    let wider = if wide { WIDER } else { 1.0 };
+fn target_size(scale: u32, wider: f32) -> [u32; 2] {
     [WIDTH * wider, HEIGHT].map(|v| (v * scale as f32).round() as u32)
 }
 
@@ -768,6 +771,23 @@ fn thick(a: &Out, b: &Out, width: f32, across: f32) -> [Out; 4] {
     ]
 }
 
+impl Renderer {
+    /// The next picture begins: what is wanted now is done from here on.
+    fn begin(&mut self) {
+        let ((scale, smooth), wider) = (self.screens.wanted(), self.screens.wider());
+        if (self.scale, self.wider) != (scale, wider) {
+            (self.scale, self.wider) = (scale, wider);
+            self.order(Order::Size(target_size(scale, wider)));
+        }
+        if self.smooth != smooth {
+            self.smooth = smooth;
+            for old in std::mem::take(&mut self.textures).into_values() {
+                self.forget(old.number);
+            }
+        }
+    }
+}
+
 impl Drawer for Renderer {
     fn draw(&mut self, ram: &Ram, state: &State, what: Draw<'_>) {
         let flat = what.primitive >= 0xa8;
@@ -778,7 +798,11 @@ impl Drawer for Renderer {
         if !flat && self.hand.may_be(state, what.count) && self.is_hand(ram, state, &what) {
             return;
         }
-        let fit = if self.wide { Fit::of(state) } else { None };
+        let fit = if self.wider > 1.0 {
+            Fit::of(state)
+        } else {
+            None
+        };
         if fit == Some(Fit::Film) {
             let look = Look {
                 shader: None,
@@ -824,7 +848,15 @@ impl Drawer for Renderer {
         }
         let shown = control & 1 << 14 != 0;
         if self.skips > 0 {
-            self.skips -= u32::from(shown);
+            if shown {
+                self.skips -= 1;
+                let address = gx::address(state.bp[0x4b]);
+                self.fresh.retain(|&a| a != address);
+                if !self.stale.contains(&address) {
+                    self.stale.push(address);
+                }
+                self.begin();
+            }
             return;
         }
         if shown {
@@ -868,24 +900,14 @@ impl Drawer for Renderer {
         if shown {
             self.hand.drawn();
             self.order(Order::Show { part, address });
+            self.stale.retain(|&a| a != address);
             if !self.fresh.contains(&address) {
                 self.fresh.push(address);
             }
             self.epoch += 1;
             self.pictures += 1;
             self.tidy();
-            // (The next picture begins.)
-            let ((scale, smooth), wide) = (self.screens.wanted(), self.screens.wide());
-            if (self.scale, self.wide) != (scale, wide) {
-                (self.scale, self.wide) = (scale, wide);
-                self.order(Order::Size(target_size(scale, wide)));
-            }
-            if self.smooth != smooth {
-                self.smooth = smooth;
-                for old in std::mem::take(&mut self.textures).into_values() {
-                    self.forget(old.number);
-                }
-            }
+            self.begin();
         } else {
             let format = control >> 4 & 7 | control & 8;
             // The formats that are only copied to are read as the one of their size.
@@ -929,6 +951,10 @@ impl Drawer for Renderer {
         let fresh = self.fresh.iter().position(|&a| a == address);
         if let Some(i) = fresh {
             self.fresh.remove(i);
+        }
+        // (What is on the screen is newer than what was there before.)
+        if self.stale.contains(&address) {
+            return;
         }
         if fresh.is_some() || address != self.shown {
             self.shown = address;

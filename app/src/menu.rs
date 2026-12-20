@@ -33,6 +33,7 @@ pub enum Row {
     Resolution,
     Smooth,
     Speed,
+    Fps,
     Volume,
     Surround,
     Background,
@@ -135,6 +136,7 @@ impl Menu {
                 Row::Resolution,
                 Row::Smooth,
                 Row::Speed,
+                Row::Fps,
             ]),
             Page::Sound => rows.extend([Row::Volume, Row::Surround, Row::Background]),
             Page::Controls => rows.extend((0..ACTIONS.len()).map(Row::Action)),
@@ -400,6 +402,7 @@ impl Menu {
             }
             Row::Smooth => s.smooth_textures = !s.smooth_textures,
             Row::Speed => s.show_speed = !s.show_speed,
+            Row::Fps => s.show_fps = !s.show_fps,
             Row::Volume => s.volume = number(s.volume, 5).min(100),
             Row::Surround => s.surround = !s.surround,
             Row::Background => {
@@ -429,6 +432,7 @@ impl Menu {
                 (s.fullscreen, s.aspect) = (new.fullscreen, new.aspect);
                 (s.resolution, s.smooth_textures) = (new.resolution, new.smooth_textures);
                 s.show_speed = new.show_speed;
+                s.show_fps = new.show_fps;
             }
             Page::Sound => {
                 (s.volume, s.surround, s.background) = (new.volume, new.surround, new.background);

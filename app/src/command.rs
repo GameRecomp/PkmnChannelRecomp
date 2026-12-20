@@ -3,6 +3,7 @@
 
 use crate::game::{self, Options, LANGUAGES};
 use crate::settings::{Aspect, Kept};
+use crate::wide;
 use crate::{headless, play};
 use std::io::IsTerminal;
 use std::path::PathBuf;
@@ -27,7 +28,7 @@ memory card; what is said here goes before that, for this time.
   --draw                       draw every picture of such a run, to measure
   --sound <file>               the sound of such a run as a WAV file
   --film <from:count:folder>   pictures of such a run one after the other, as '12.5:60:target/film'
-  --scale <n>                  draw n times as many pixels each way (in the window 2 with a GPU, else 1)
+  --scale <n>                  draw n times as many pixels each way (in the window as many as that has)
   --interpret                  do not use translated code (slow, for trials)
   --original                   textures as the console reads them: they twinkle where they are small
   --speed                      tell every two seconds how fast it goes (in the window)
@@ -170,6 +171,11 @@ fn run(a: &mut Arguments) -> Result<(), Box<dyn std::error::Error>> {
         game::look(&a.options.disc)?;
     }
     let (mut machine, patches) = game::start(&a.options)?;
+    let ratio = if a.options.wide {
+        wide::WIDE
+    } else {
+        wide::USUAL
+    };
     let camera = if a.shots.is_empty() && !a.steps && !a.draw && a.film.is_none() {
         None
     } else {
@@ -181,7 +187,7 @@ fn run(a: &mut Arguments) -> Result<(), Box<dyn std::error::Error>> {
             a.film.clone(),
             scale,
             !a.options.original,
-            patches.widen(a.options.wide, 0),
+            patches.widen(ratio, 0),
         )?)
     };
     let script = a.script.clone();
@@ -191,7 +197,7 @@ fn run(a: &mut Arguments) -> Result<(), Box<dyn std::error::Error>> {
         script,
         camera,
         a.sound.is_some(),
-        a.options.wide,
+        ratio,
     );
     let ended = run.go(seconds).and_then(|()| {
         if a.steps {

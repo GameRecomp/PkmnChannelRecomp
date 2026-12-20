@@ -4,6 +4,8 @@
 // (A browser has no command line, and no runs without a window.)
 #![cfg_attr(target_family = "wasm", allow(dead_code))]
 
+#[cfg(target_os = "android")]
+mod android;
 #[cfg(not(target_family = "wasm"))]
 mod command;
 mod cursor;
@@ -18,9 +20,15 @@ mod pad;
 mod play;
 mod pointer;
 mod present;
+#[cfg(feature = "code-in-program")]
+mod room;
 mod settings;
+#[cfg(not(target_family = "wasm"))]
+mod shipped;
 mod skip;
 mod sound;
+#[cfg(target_os = "horizon")]
+mod switch;
 #[cfg(target_family = "wasm")]
 pub mod web;
 mod wide;

@@ -39,11 +39,10 @@ enum State {
         quit: bool,
     },
     Work {
-        disc: PathBuf,
         /// How many functions are done, of how many.
         done: Arc<[AtomicUsize; 2]>,
         since: Instant,
-        thread: Option<JoinHandle<Result<(), Wrong>>>,
+        thread: Option<JoinHandle<Result<PathBuf, Wrong>>>,
     },
     Over,
 }
@@ -71,6 +70,7 @@ fn say(wrong: &Wrong) -> Option<(Word, String)> {
         Wrong::Version(id) => (words::DISC_VERSION, id.clone()),
         Wrong::Changed => (words::DISC_CHANGED, String::new()),
         Wrong::Failed(e) => (words::NOT_TRANSLATED, e.clone()),
+        Wrong::NoCode => (words::NO_CODE, String::new()),
     };
     Some((word, detail))
 }
@@ -113,20 +113,23 @@ impl<S: Stage> First<S> {
     /// Look at the image and translate the code, if that was not done.
     fn work(&mut self, disc: PathBuf) {
         let options = Options {
-            disc: disc.clone(),
+            disc,
             ..self.options.clone()
         };
         let done = Arc::new([AtomicUsize::new(0), AtomicUsize::new(1)]);
         let told = done.clone();
         let thread = std::thread::spawn(move || {
             game::prepare(&options, &|n, all| {
-                told[0].fetch_max(n, Ordering::Relaxed);
-                told[1].store(all, Ordering::Relaxed);
+                // (After the translation the image may be copied: that begins anew.)
+                if told[1].swap(all, Ordering::Relaxed) == all {
+                    told[0].fetch_max(n, Ordering::Relaxed);
+                } else {
+                    told[0].store(n, Ordering::Relaxed);
+                }
             })
         });
         self.changed = true;
         self.state = State::Work {
-            disc,
             done,
             since: Instant::now(),
             thread: Some(thread),
@@ -251,11 +254,8 @@ impl<S: Stage> Stage for First<S> {
             _ => None,
         };
         match ended {
-            Some(Ok(())) => {
-                let State::Work { disc, .. } = std::mem::replace(&mut self.state, State::Over)
-                else {
-                    unreachable!("only that has ended");
-                };
+            Some(Ok(disc)) => {
+                self.state = State::Over;
                 self.overlay = None;
                 (self.begin)(&mut self.stage, &disc);
                 self.stage.enter(window, frame.gpu);

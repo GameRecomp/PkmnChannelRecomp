@@ -473,7 +473,7 @@ fn a_copy_for_the_game_itself() {
 #[test]
 fn a_wide_picture() {
     let Some(mut b) = Bench::new() else { return };
-    b.screens.widen(true);
+    b.screens.widen(4.0 / 3.0);
     let mut s = plain();
     b.show(&s);
     // Cameras see more to the sides by themselves: their half is half, with a third more pixels.
@@ -505,7 +505,7 @@ fn a_wide_picture() {
         ([0; 3], [255, 0, 0], [255, 0, 0])
     );
     // And back: the next picture but one is as it was.
-    b.screens.widen(false);
+    b.screens.widen(1.0);
     b.show(&s);
     assert_eq!(b.show(&s).width, 640);
 }
@@ -524,4 +524,38 @@ fn more_pixels_while_it_runs() {
         (at(&p, 959, 719), at(&p, 960, 719), at(&p, 959, 720)),
         ([255, 0, 0], [0; 3], [0; 3])
     );
+}
+
+#[test]
+fn what_was_left_out_shows_nothing_old() {
+    let Some(mut b) = Bench::new() else { return };
+    let other = SHOWN + 0x10_0000;
+    let mut s = plain();
+    // Two places in turn, red in the second one; from then on every other picture is left out: always that place's.
+    b.show(&s);
+    b.quad(&mut s, &quad([-1.0, 1.0, 1.0, -1.0], -0.5, RED, false));
+    s.bp[0x4b] = other >> 5;
+    b.renderer.copy(&b.ram, &s, 1 << 14 | 1 << 11);
+    b.renderer.field(other);
+    b.renderer.finish();
+    let of = |b: &Bench| {
+        let shown = b.screens.take().unwrap();
+        at(
+            &Renderer::pixels(&b.device, &b.queue, &shown).unwrap(),
+            9,
+            9,
+        )
+    };
+    assert_eq!(of(&b), [255, 0, 0]);
+    b.screens.skip(1);
+    for _ in 0..3 {
+        b.quad(&mut s, &quad([-1.0, 1.0, 1.0, -1.0], -0.5, GREEN, false));
+        for place in [SHOWN, other] {
+            s.bp[0x4b] = place >> 5;
+            b.renderer.copy(&b.ram, &s, 1 << 14 | 1 << 11);
+            b.renderer.field(place);
+            b.renderer.finish();
+            assert_eq!(of(&b), [0, 255, 0]);
+        }
+    }
 }

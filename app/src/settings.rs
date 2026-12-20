@@ -47,10 +47,12 @@ pub struct Settings {
     pub disc: String,
     pub fullscreen: bool,
     pub aspect: Aspect,
-    /// Pixels for one of the console's each way; 0: what fits the GPU.
+    /// Pixels for one of the console's each way; 0: as many as the window has.
     pub resolution: u32,
     pub smooth_textures: bool,
+    /// How fast the game goes, and how many pictures a second there are.
     pub show_speed: bool,
+    pub show_fps: bool,
     /// In percent.
     pub volume: u32,
     /// The game mixes for surround sound.
@@ -78,6 +80,7 @@ impl Default for Settings {
             resolution: 0,
             smooth_textures: true,
             show_speed: false,
+            show_fps: false,
             volume: 100,
             surround: false,
             background: Background::Runs,
@@ -98,12 +101,18 @@ impl Settings {
         known.map_or_else(game::language, |n| n as u8)
     }
 
-    /// Whether the picture is wide in a window of this size.
-    pub fn wide(&self, (width, height): (u32, u32)) -> bool {
+    /// How many times its height the picture is wide in a window of this size.
+    pub fn ratio(&self, (width, height): (u32, u32)) -> f32 {
         match self.aspect {
-            Aspect::Auto => width as f32 > height as f32 * wide::MIDDLE,
-            aspect => aspect == Aspect::Wide,
+            Aspect::Auto => wide::within(width as f32 / height.max(1) as f32),
+            Aspect::Usual => wide::USUAL,
+            Aspect::Wide => wide::within(wide::WIDE),
         }
+    }
+
+    /// Something is told about the speed.
+    pub fn counts(&self) -> bool {
+        self.show_speed || self.show_fps
     }
 
     fn map(&self) -> Map<String, Value> {
@@ -280,11 +289,19 @@ mod tests {
     #[test]
     fn as_wide_as_the_window() {
         let mut s = Settings::default();
-        let wide =
-            |s: &Settings| [(960, 720), (1280, 720), (2560, 1080), (720, 1280)].map(|w| s.wide(w));
-        assert_eq!(wide(&s), [false, true, true, false]);
+        let ratio = |s: &Settings| {
+            [
+                (960, 720),
+                (1280, 720),
+                (1280, 800),
+                (2520, 1080),
+                (720, 1280),
+            ]
+            .map(|w| (s.ratio(w) * 1000.0).round())
+        };
+        assert_eq!(ratio(&s), [1333.0, 1778.0, 1600.0, 2333.0, 1333.0]);
         s.aspect = Aspect::Wide;
-        assert_eq!(wide(&s), [true; 4]);
+        assert_eq!(ratio(&s), [1778.0; 5]);
         for (text, aspect) in [("true", Aspect::Wide), ("false", Aspect::Usual)] {
             let (s, wrong) = read(&format!("{{\"wide\": {text}}}"));
             assert_eq!((s.unwrap().aspect, wrong), (aspect, vec![]));

@@ -12,6 +12,8 @@ publish.workspace = true
 default = []
 # SDL3 built from its source into the program instead of the system's.
 bundled-sdl = ["rc-platform/bundled-sdl"]
+# Room in the program for the translated code, for systems that let no program make any.
+code-in-program = []
 
 [lib]
 name = "pkmnchannel_app"
