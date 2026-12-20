@@ -46,7 +46,10 @@ the channels of the first day. Not yet seen: the later days, a real GPU, a sound
   - [x] a memory card as a file, formatted by the game; the clock, from the system's
   - [x] saved and loaded; the settings memory kept; the language is the system's, or an option
 - [ ] **M8 Played through**: by hand, in every language; speed
-- [ ] **M9 Release**: packages, other platforms, the other versions
+- [ ] **M9 Release**
+  - [x] packages for three systems, made by a tag; the image is found beside the program
+  - [ ] tried on Windows, macOS and ARM64, which are only built and tested without the game so far
+  - [ ] the other versions: each needs its disc, for the hashes and the patches' addresses
 
 ### What the lifter leaves for later
 

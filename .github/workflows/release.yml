@@ -1,0 +1,62 @@
+# SPDX-License-Identifier: MIT
+# A release (a tag v*): the program for each desktop system, with README and licence. It has nothing of the game.
+name: release
+on:
+  push:
+    tags: ["v*"]
+  # To try the packages without a release.
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # (The oldest there is: what is built there runs on newer systems too.)
+          - { os: ubuntu-22.04, system: linux-x86_64 }
+          - { os: windows-latest, system: windows-x86_64 }
+          - { os: macos-latest, system: macos-arm64 }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: What SDL3 is built with (Linux)
+        if: runner.os == 'Linux'
+        run: >
+          sudo apt-get update && sudo apt-get install -y libx11-dev libxext-dev libxrandr-dev libxcursor-dev
+          libxfixes-dev libxi-dev libxss-dev libxtst-dev libxkbcommon-dev libwayland-dev wayland-protocols
+          libegl1-mesa-dev libgles2-mesa-dev libasound2-dev libpulse-dev libudev-dev libdbus-1-dev
+      - run: cargo build --release --locked -p pkmnchannel --features bundled-sdl
+      - name: Package
+        shell: bash
+        run: |
+          name=PkmnChannelRecomp-${{ matrix.system }}
+          mkdir "$name"
+          cp README.md LICENSE "$name/"
+          cp target/release/pkmnchannel "$name/" 2>/dev/null || cp target/release/pkmnchannel.exe "$name/"
+          if [[ "$RUNNER_OS" == Windows ]]; then 7z a "$name.zip" "$name"; else tar czf "$name.tar.gz" "$name"; fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.system }}
+          path: PkmnChannelRecomp-*.*
+          if-no-files-found: error
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: PkmnChannelRecomp-*
+          fail_on_unmatched_files: true

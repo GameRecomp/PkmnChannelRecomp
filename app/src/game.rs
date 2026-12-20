@@ -15,6 +15,9 @@ use std::rc::Rc;
 
 type Error = Box<dyn std::error::Error>;
 
+/// The folder for translated code.
+pub const GENERATED: &str = "generated";
+
 /// The languages in the order of the console's settings.
 pub const LANGUAGES: [&str; 5] = ["en", "de", "fr", "es", "it"];
 
@@ -238,6 +241,35 @@ pub fn date(text: &str) -> Option<u32> {
     let years: u32 = (2000..year).map(|y| 365 + u32::from(leap(y))).sum();
     let days = years + (1..month).map(long).sum::<u32>() + day - 1;
     Some(((days * 24 + hour) * 60 + minute) * 60)
+}
+
+/// The game's disc image, if the player said none: beside the program, where it was started, or in the player's folder.
+pub fn find_disc() -> Option<PathBuf> {
+    let program = std::env::current_exe().ok();
+    let beside = program.as_deref().and_then(Path::parent);
+    let folders = [beside.map(Path::to_owned), Some(".".into()), user_folder()];
+    let manifest = Manifest::pkmn_channel();
+    let is_it = |path: &PathBuf| {
+        let end = path.extension().and_then(|e| e.to_str());
+        end.is_some_and(|e| ["gcz", "iso", "gcm"].contains(&e.to_lowercase().as_str()))
+            && Disc::open(path).is_ok_and(|d| manifest.by_disc(&d.id).is_some_and(|v| v.supported))
+    };
+    folders.into_iter().flatten().find_map(|folder| {
+        let files = std::fs::read_dir(folder).ok()?;
+        let mut files: Vec<_> = files.filter_map(|f| Some(f.ok()?.path())).collect();
+        // (The same one each time.)
+        files.sort();
+        files.into_iter().find(is_it)
+    })
+}
+
+/// Where translated code is kept if nobody says: in the project's folder for who works on it, else in the player's.
+pub fn generated_folder() -> PathBuf {
+    let here = PathBuf::from(GENERATED);
+    match user_folder() {
+        Some(user) if !here.is_dir() => user.join(GENERATED),
+        _ => here,
+    }
 }
 
 /// The local time as the console counts it, from 2000 on.

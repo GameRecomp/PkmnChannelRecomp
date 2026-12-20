@@ -12,11 +12,14 @@ mod skip;
 mod sound;
 
 use game::{Options, LANGUAGES};
+use std::io::IsTerminal;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 const USAGE: &str = "\
-usage: pkmnchannel [options] <disc image>
+usage: pkmnchannel [options] [disc image]
+
+Without a disc image the program looks for one beside itself, where it is started, and in the player's folder.
 
   --language <en|de|fr|es|it>  the console's language (the system's; without a window: en)
   --clock <date and time>      what the console's clock says at the start, as 2004-07-01T12:30
@@ -36,14 +39,20 @@ usage: pkmnchannel [options] <disc image>
   --log                        tell what the devices are asked for
   --dump <file>                write the console's memory there when a run without a window ends
   --user <folder>              where the memory card is kept (without a window: nowhere if not given)
-  --generated <folder>         where translated code is kept (generated)
+  --generated <folder>         where translated code is kept (generated; in a window the player's folder if that is not there)
 ";
+
+// (In plain letters: the simplest of the systems' boxes shows no others, and no long lines.)
+const NO_DISC: &str = "There is no image of the game's disc.\n\
+Put yours beside the program, or drag it onto the program:\n\
+the European version (GPAP01), as .iso, .gcm or .gcz.";
 
 struct Arguments {
     options: Options,
     /// None: the system's.
     language: Option<u8>,
     clock: Option<u32>,
+    generated: Option<PathBuf>,
     headless: Option<f64>,
     dump: Option<PathBuf>,
     fullscreen: bool,
@@ -60,7 +69,7 @@ fn arguments() -> Option<Arguments> {
     let mut a = Arguments {
         options: Options {
             disc: Default::default(),
-            generated: "generated".into(),
+            generated: game::GENERATED.into(),
             language: 0,
             interpret: false,
             log: false,
@@ -72,6 +81,7 @@ fn arguments() -> Option<Arguments> {
         },
         language: None,
         clock: None,
+        generated: None,
         headless: None,
         dump: None,
         fullscreen: false,
@@ -111,13 +121,13 @@ fn arguments() -> Option<Arguments> {
             Some("--speed") => a.options.speed = true,
             Some("--log") => a.options.log = true,
             Some("--user") => a.options.user = Some(args.next()?.into()),
-            Some("--generated") => a.options.generated = args.next()?.into(),
+            Some("--generated") => a.generated = Some(args.next()?.into()),
             Some(o) if o.starts_with("--") => return None,
             _ if disc.is_some() => return None,
             _ => disc = Some(arg.into()),
         }
     }
-    a.options.disc = disc?;
+    a.options.disc = disc.unwrap_or_default();
     // (A run without a window depends on nothing but what it is told.)
     if let Some(l) = a.language {
         a.options.language = l;
@@ -125,15 +135,22 @@ fn arguments() -> Option<Arguments> {
     if let Some(c) = a.clock {
         a.options.clock = c;
     }
+    if let Some(g) = &a.generated {
+        a.options.generated = g.clone();
+    }
     Some(a)
 }
 
-fn run(a: &Arguments) -> Result<(), Box<dyn std::error::Error>> {
+fn run(a: &mut Arguments) -> Result<(), Box<dyn std::error::Error>> {
+    if a.options.disc.as_os_str().is_empty() {
+        a.options.disc = game::find_disc().ok_or(NO_DISC)?;
+    }
     let Some(seconds) = a.headless else {
         let options = Options {
             user: a.options.user.clone().or_else(game::user_folder),
             clock: a.clock.unwrap_or_else(game::clock),
             language: a.language.unwrap_or_else(game::language),
+            generated: a.generated.clone().unwrap_or_else(game::generated_folder),
             ..a.options.clone()
         };
         return Ok(play::run(
@@ -176,14 +193,19 @@ fn run(a: &Arguments) -> Result<(), Box<dyn std::error::Error>> {
 }
 
 fn main() -> ExitCode {
-    let Some(arguments) = arguments() else {
+    let Some(mut arguments) = arguments() else {
         eprint!("{USAGE}");
         return ExitCode::from(2);
     };
-    match run(&arguments) {
+    match run(&mut arguments) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("pkmnchannel: {e}");
+            // (Started by a click nobody sees that. In a trial nobody would close the box.)
+            let trial = arguments.headless.is_some() || !arguments.script.is_empty();
+            if !trial && !std::io::stderr().is_terminal() {
+                rc_platform::message("Pkmn Channel", &e.to_string());
+            }
             ExitCode::FAILURE
         }
     }

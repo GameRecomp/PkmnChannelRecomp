@@ -32,7 +32,10 @@ optimised in them too.
 | `--log` | what the devices are asked for |
 | `--interpret` | nothing translated: slow, to tell the lifter's mistakes from others |
 | `--dump <file>` | the console's memory at the end of such a run |
-| `--generated <folder>` | where translated code is kept |
+| `--generated <folder>` | where translated code is kept: `generated`; in a window beside the memory card if there is no such folder |
+
+Without an image it looks for one beside itself, where it was started and in the player's folder. Started without a terminal, it shows what went
+wrong in a box.
 
 In the window the **mouse** is the hand: left is A, right B, the middle button START. At the picture's edge it turns the view, where the game lets
 the hand do that: the nearer to the edge, the faster. A **finger** is the same: a second one is B, a third START. Where the game waits for START before
@@ -88,6 +91,11 @@ cargo run -p rc-cli -- extract orig/GPAP01.gcz target/files pch/scripts
 cargo run -p rc-cli -- code orig/GPAP01.gcz       # functions, and how often each instruction is there
 cargo run -p rc-cli -- lift orig/GPAP01.gcz arm64 # for another machine
 ```
+
+## Releases
+
+A tag `v*` makes one (`.github/workflows/release.yml`): the program for Linux, Windows and macOS with SDL3 built in, README and licence. There
+is nothing of the game in it.
 
 ## Tests
 
