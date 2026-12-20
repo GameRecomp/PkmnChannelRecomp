@@ -244,6 +244,7 @@ pub fn run(options: &WindowOptions, stage: &mut dyn Stage) -> Result<(), String>
     // The window's content is lost: it is drawn again without being asked for.
     let mut lost = true;
     let mut sized = Instant::now();
+    let mut touch = event::Touch::default();
     loop {
         for e in pump.poll_iter() {
             if let (Sdl::GamepadAdded { which, .. }, Some(pads)) = (&e, &pads) {
@@ -254,7 +255,11 @@ pub fn run(options: &WindowOptions, stage: &mut dyn Stage) -> Result<(), String>
             }
             // (Moved, uncovered, another size.)
             lost |= matches!(e, Sdl::Window { .. });
+            let fingers = touch.translate(&e, window.inner.size_in_pixels());
             let Some(e) = event::translate(&e, window.inner.pixel_density()) else {
+                for e in &fingers {
+                    stage.event(e);
+                }
                 continue;
             };
             if let Event::Key {
