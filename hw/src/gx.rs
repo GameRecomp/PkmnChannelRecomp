@@ -5,6 +5,7 @@
 
 use rc_runtime::{physical, Ram};
 use std::collections::BTreeMap;
+use std::ops::Range;
 
 /// Control register of the command processor: read commands; stop at the breakpoint; its interrupt.
 const READING: u16 = 1;
@@ -53,6 +54,17 @@ pub struct State {
     pub version: u64,
     /// Counted up when the transform unit's memory changes: its matrices for places and normals; all the rest of it.
     pub moved: [u64; 2],
+    /// Where in memory the files are that somebody wants to know the draws of.
+    pub loaded: Vec<(Range<u32>, Flat)>,
+}
+
+/// What a flat model is for, whose file is watched.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Flat {
+    /// It covers the picture from one side to the other.
+    Covers,
+    /// The balls of the wipe, which wait beside the picture, and what they draw along.
+    Rolls,
 }
 
 /// The words of the matrices for places and normals end here.
@@ -81,6 +93,7 @@ impl Default for State {
             palettes: vec![0; 512 << 10],
             version: 0,
             moved: [0; 2],
+            loaded: Vec::new(),
         }
     }
 }

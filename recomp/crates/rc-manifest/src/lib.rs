@@ -52,6 +52,14 @@ pub struct Patches {
     pub hand_files: Option<String>,
     /// The one that says whether a video plays.
     pub video: Option<u32>,
+    /// The one that makes a camera the one that is used.
+    pub camera: Option<u32>,
+    /// The one that makes the painting program's picture.
+    pub painting: Option<u32>,
+    /// How the paths of flat models begin that cover the whole picture, and of the one whose balls wait beside it.
+    #[serde(default)]
+    pub covers: Vec<String>,
+    pub rolls: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

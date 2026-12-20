@@ -19,8 +19,15 @@ supported = true
 crc32 = "58ae95aa"
 sha1 = "64dc845f39e971b1c15c0e20622bfc09050b1d75"
 dol = { size = 2745728, sha256 = "21b7eacbe395cda865038902807cb744a4850a6f1cfa86aba321b3d3d638d482" }
-# What they do: docs/RESEARCH.md, "The hand" and "Videos".
-patches = { hand = [0x8001fcf8, 0x8001ee10, 0x8033dac0], video = 0x800237e4, hand_files = "pch/system_cursor_" }
+# What they do: docs/RESEARCH.md, "The hand", "Videos" and "Cameras".
+[variant.patches]
+hand = [0x8001fcf8, 0x8001ee10, 0x8033dac0]
+hand_files = "pch/system_cursor_"
+video = 0x800237e4
+camera = 0x800f6fc8
+painting = 0x800121f4
+covers = ["pch/system_fade_", "pch/system_wipe_hole", "pch/t_system_cinesco", "pch/t_system_n", "pch/system_d"]
+rolls = "pch/t_wipe_ball"
 
 [[variant]]
 id = "us"

@@ -7,6 +7,7 @@
 //!
 //! Where there is no hand, the game wants the stick or the cross: there the pointer is dragged.
 
+use crate::wide::USUAL;
 use rc_gfx::Hand;
 use rc_hw::button;
 use rc_platform::Button;
@@ -23,8 +24,8 @@ const DEPTH: u32 = 0x1c;
 const MARGIN: [u32; 2] = [0x20, 0x24];
 const THERE: u32 = 0x3c;
 const GLIDES: u32 = 0x3e;
-/// How far the picture reaches from its middle in the hand's units.
-const REACH: [f32; 2] = [4.0, 3.0];
+/// How far the picture reaches up from its middle in the hand's units, and as many times its ratio to the side.
+const REACH: f32 = 3.0;
 /// So near to the picture's edge (of 1) the hand is pushed against it, which turns the view where it can be turned.
 const EDGE: f32 = 0.85;
 /// The stick's way where that begins (the game takes no less than an eighth), and at the very edge.
@@ -55,7 +56,6 @@ struct Drag {
 }
 
 /// What the pointer wants, and what became of it.
-#[derive(Default)]
 pub struct Pointer {
     /// From the picture's middle: -1 to 1, right and up.
     at: Option<[f32; 2]>,
@@ -82,8 +82,34 @@ pub struct Pointer {
     /// The stick's pushes, right and up, and since when the first one is on.
     pushes: VecDeque<[i8; 2]>,
     pushed: Option<u64>,
+    /// The picture's sides, the width by the height.
+    pub ratio: f32,
     /// Who draws it is told where it is.
     pub drawn: Hand,
+}
+
+impl Default for Pointer {
+    fn default() -> Pointer {
+        Pointer {
+            at: None,
+            moved: false,
+            held: 0,
+            pressed: 0,
+            until: None,
+            arrived: None,
+            seen: None,
+            now: 0,
+            leads: false,
+            follows: false,
+            turns: false,
+            scene: 0,
+            drag: None,
+            pushes: VecDeque::new(),
+            pushed: None,
+            ratio: USUAL,
+            drawn: Hand::default(),
+        }
+    }
 }
 
 /// The console's button for one of the mouse's.
@@ -230,7 +256,8 @@ impl Pointer {
         if ram.number(hand + GLIDES, 1) != 0 && !self.moved {
             self.leads = false;
         }
-        let at = self.at.map(|at| [at[0] * REACH[0], at[1] * REACH[1]]);
+        let reach = self.reach();
+        let at = self.at.map(|at| [at[0] * reach[0], at[1] * reach[1]]);
         let near = |at: [f32; 2]| (at[0] - x).abs().max((at[1] - y).abs()) < NEAR;
         // (It may have been moved while there was no hand.)
         let leads = self.leads || self.moved;
@@ -261,13 +288,14 @@ impl Pointer {
             }
             return;
         };
+        let reach = self.reach();
         for i in 0..2 {
             let over = (at[i].abs() - EDGE) / (1.0 - EDGE);
             if over <= 0.0 || stick[i] {
                 continue;
             }
             // The view turns when the hand comes over a border from within, so it has to be there first.
-            let border = REACH[i] - f32::from_bits(ram.word(hand + MARGIN[i]));
+            let border = reach[i] - f32::from_bits(ram.word(hand + MARGIN[i]));
             let place = border * 0.999 * at[i].signum();
             ram.set_word(hand + [X, Y][i], place.to_bits());
             let push = f64::from((PUSH[0] + (PUSH[1] - PUSH[0]) * over) * at[i].signum());
@@ -282,6 +310,11 @@ impl Pointer {
         if pushed(cpu) != [false; 2] {
             self.drawn.moves_on();
         }
+    }
+
+    /// How far the picture reaches to the side and up, in the hand's units.
+    fn reach(&self) -> [f32; 2] {
+        [REACH * self.ratio, REACH]
     }
 
     /// Whether the scene lets the hand turn the view.
@@ -380,6 +413,16 @@ mod tests {
     }
 
     #[test]
+    fn as_far_as_the_picture_is_wide() {
+        let (mut p, ram) = (Pointer::default(), Ram::default());
+        ram.set_number(0x1000 + THERE, 1, 1);
+        p.ratio = 2.0;
+        p.moved([1.0, 0.0]);
+        p.hand(&ram, HAND);
+        assert_eq!(place(&ram), [6.0, 3.0]);
+    }
+
+    #[test]
     fn without_a_hand() {
         let (mut p, ram) = (Pointer::default(), Ram::default());
         p.moved([0.5, 0.5]);
@@ -453,6 +496,13 @@ mod tests {
         let x = place(&ram)[0];
         assert!(x < 2.75 && x + cpu.f(1, 0) as f32 * 0.25 > 2.75, "{x}");
         assert!(cpu.f(1, 0) > 0.7 && cpu.f(2, 0) == 0.0);
+        // In a wide picture the border is farther out.
+        p.ratio = crate::wide::WIDE;
+        cpu.set_f(1, 0, 0.0);
+        p.stick(&mut cpu, &ram);
+        let x = place(&ram)[0];
+        assert!(x < 4.084 && x + cpu.f(1, 0) as f32 * 0.25 > 4.084, "{x}");
+        p.ratio = USUAL;
         // Not against the stick itself, and not from outside.
         cpu.set_f(1, 0, -1.0);
         p.stick(&mut cpu, &ram);

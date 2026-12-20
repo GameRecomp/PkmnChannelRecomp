@@ -5,7 +5,6 @@ use crate::batch::Batch;
 use crate::render::{Renderer, Screens};
 use crate::tev::Key;
 use crate::texture::Reading;
-use crate::transform::{HEIGHT, WIDTH};
 use std::collections::HashMap;
 
 const COLOUR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
@@ -78,6 +77,8 @@ pub enum Order {
         size: (u32, u32),
         to: std::sync::mpsc::Sender<Vec<u8>>,
     },
+    /// What is drawn into has another width and height from now on, and is empty.
+    Size([u32; 2]),
     /// The screen shows the picture at this address from now on.
     Field(u32),
 }
@@ -156,20 +157,13 @@ struct Copier {
 }
 
 impl Painter {
-    pub fn new(device: wgpu::Device, queue: wgpu::Queue, scale: u32, screens: Screens) -> Painter {
-        let target = |label, format, usage| {
-            let t = device.create_texture(&wgpu::TextureDescriptor {
-                label: Some(label),
-                size: extent(WIDTH as u32 * scale, HEIGHT as u32 * scale),
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | usage,
-                view_formats: &[],
-            });
-            t.create_view(&Default::default())
-        };
+    /// `size`: of what is drawn into, in pixels.
+    pub fn new(
+        device: wgpu::Device,
+        queue: wgpu::Queue,
+        size: [u32; 2],
+        screens: Screens,
+    ) -> Painter {
         let uniform_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("uniforms"),
             entries: &[wgpu::BindGroupLayoutEntry {
@@ -207,13 +201,12 @@ impl Painter {
             bind_group_layouts: &[Some(&uniform_layout), Some(&texture_layout)],
             immediate_size: 0,
         });
-        let copier = Copier::new(&device, scale);
-        let sampled = wgpu::TextureUsages::TEXTURE_BINDING;
+        let copier = Copier::new(&device, size[1]);
         let threads = std::thread::available_parallelism().map_or(1, |n| n.get() / 2);
         let mut p = Painter {
             threads: threads.clamp(1, 4),
-            target: target("the console's picture", COLOUR, sampled),
-            depth: target("its depth", DEPTH, sampled),
+            target: target(&device, "the console's picture", COLOUR, size),
+            depth: target(&device, "its depth", DEPTH, size),
             device,
             queue,
             screens,
@@ -310,6 +303,10 @@ impl Painter {
                     Ok(p) => drop(to.send(p.rgba)),
                     Err(e) => panic!("{e}"),
                 }
+            }
+            Order::Size(size) => {
+                self.target = target(&self.device, "the console's picture", COLOUR, size);
+                self.depth = target(&self.device, "its depth", DEPTH, size);
             }
             Order::Field(address) => {
                 if let Some(t) = self.shown.get(&address) {
@@ -570,6 +567,26 @@ impl Painter {
     }
 }
 
+/// What is drawn into, and copied from.
+fn target(
+    device: &wgpu::Device,
+    label: &str,
+    format: wgpu::TextureFormat,
+    [width, height]: [u32; 2],
+) -> wgpu::TextureView {
+    let t = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(label),
+        size: extent(width, height),
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+    });
+    t.create_view(&Default::default())
+}
+
 fn extent(width: u32, height: u32) -> wgpu::Extent3d {
     wgpu::Extent3d {
         width,
@@ -648,7 +665,7 @@ fn blend(mode: u32) -> Option<wgpu::BlendState> {
 }
 
 impl Copier {
-    fn new(device: &wgpu::Device, scale: u32) -> Copier {
+    fn new(device: &wgpu::Device, lines: u32) -> Copier {
         let module = device.create_shader_module(wgpu::include_wgsl!("copy.wgsl"));
         let pipeline = |fragment| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -682,7 +699,7 @@ impl Copier {
             ..Default::default()
         });
         Copier {
-            lines: HEIGHT * scale as f32,
+            lines: lines as f32,
             pipeline: pipeline("colour"),
             deep: pipeline("depth"),
             sampler,

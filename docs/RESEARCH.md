@@ -87,6 +87,30 @@ It is drawn in two strips with one texture, over everything, with a matrix that 
 texts are drawn at the same distance, so the place alone does not tell it apart; parts of a model may be some way from the hand's place, and it is never quite still. Its models, one for each thing the hand does, are the disc's
 `pch/system_cursor_*.dat`; the textures are in there as the console has them in memory. (`??/pch/system_cursor_win_all.dat` are the words beside the hand.)
 
+## Cameras
+
+The game has cameras as objects. Its function at `0x800f6fc8` makes one the camera that is used: it sets the viewport, the scissors and the
+projection from it. The drawing of a picture (`0x800371b4`) does so some 20 times.
+
+| Offset | What |
+|---|---|
+| `0x0c` to `0x18` | its part of the picture: left, right, top, low. The whole is 640 wide, the television's picture 448 |
+| `0x38`, `0x3c` | near, far |
+| `0x40`, `0x44` | the angle (41.54°), and the width by the height (4/3, the television's too) |
+| `0x50` | a byte: 1 has an angle and a ratio, 2 and 3 have sides |
+
+Everything asks for the ratio there: what need not be drawn (`0x80016ea4`), what is at a place of the picture (`0x80019c7c`, `0x80019d80`), how far
+the hand goes (3 times the ratio), and what covers the picture far away. So one number makes the game wide. What does not ask:
+
+- Texts (`0x800a6284`), with a projection without depth: 640 units from side to side, 0 in the middle.
+- Films (`0x8002851c`), from -1 to 1. The films are 4 to 3.
+- The painting program (`0x800121f4` for each picture), with 640 units from the left corner.
+- Flat models before the camera, made for 4 to 3, a unit of theirs as one of the hand's: `system_fade_*` and the logos' end at -4 and 4, the film's bars
+  above and below (`t_system_cinesco`) at about -5 and 5. The balls of `t_wipe_ball` wait at -5 and 5 in every picture and roll to the other side, with a
+  black band behind each.
+
+A model's file is read from the disc to where it stays, so the place of a draw's vertices tells which file it is of.
+
 ## Videos
 
 The scripts lead a video with commands of their own (the executable names them: `StartStream`, `GetStreamFrame`, `IsStreamDone` ...). One video

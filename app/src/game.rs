@@ -3,6 +3,7 @@
 
 use crate::pointer::{self, Pointer};
 use crate::skip::{self, Skip};
+use crate::wide::{self, Wide};
 use rc_disc::Disc;
 use rc_hw::{boot, Card, Console, Pad};
 use rc_lift::{blob, Compiler, Target};
@@ -33,6 +34,8 @@ pub struct Options {
     pub log: bool,
     /// Draw as the console does, without what makes it look better.
     pub original: bool,
+    /// The picture is wide, 16 to 9.
+    pub wide: bool,
     /// Tell how fast it goes.
     pub speed: bool,
     /// Where the player's files are; none: nothing is kept.
@@ -50,9 +53,23 @@ pub struct Patches {
     pub hand_files: Vec<Vec<u8>>,
     /// START ends a video.
     skip: Option<Rc<RefCell<Skip>>>,
+    /// Whether its cameras see a wide picture.
+    wide: Option<Rc<Wide>>,
 }
 
 impl Patches {
+    /// Whether the picture is wide now, if the player wants it: not every version of the game can, nor does all of it.
+    pub fn widen(&self, on: bool, now: u64) -> bool {
+        let Some(wide) = &self.wide else {
+            return false;
+        };
+        let on = wide.set(on, now);
+        if let Some(p) = &self.pointer {
+            p.borrow_mut().ratio = if on { wide::WIDE } else { wide::USUAL };
+        }
+        on
+    }
+
     /// What the game gets of what the player does with a controller, and with the pointer.
     pub fn pad(&self, now: u64, mut held: Pad) -> Pad {
         if let Some(p) = &self.pointer {
@@ -130,6 +147,7 @@ pub fn start(o: &Options) -> Result<Started, Error> {
         hand_files,
         pointer: at.hand.map(|at| pointer::install(&mut machine, at)),
         skip: at.video.map(|at| skip::install(&mut machine, at)),
+        wide: wide::install(&mut machine, at),
     };
     Ok((machine, patches))
 }

@@ -154,6 +154,7 @@ mod tests {
             (Key::Z, Scancode::Z),
             (Key::ENTER, Scancode::Return),
             (Key::ESCAPE, Scancode::Escape),
+            (Key::F10, Scancode::F10),
             (Key::F11, Scancode::F11),
             (Key::RIGHT, Scancode::Right),
             (Key::LEFT, Scancode::Left),

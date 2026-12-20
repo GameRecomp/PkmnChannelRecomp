@@ -100,6 +100,17 @@ impl Console {
         self.si.pads = pads;
     }
 
+    /// Note where in memory the files are whose paths begin so: who draws is told (`gx::State::loaded`).
+    pub fn watch(&mut self, begin: &str, flat: gx::Flat) {
+        let files = self.di.disc().files.iter();
+        let files = files.filter(|f| f.path.starts_with(begin)).map(|f| {
+            let from = u64::from(f.offset);
+            (from..from + u64::from(f.size), flat)
+        });
+        let files: Vec<_> = files.collect();
+        self.di.watched.extend(files);
+    }
+
     /// The settings the console keeps: its language, by the order en, de, fr, es, it, nl.
     pub fn set_language(&mut self, language: u8) {
         self.exi.set_language(language);
@@ -256,7 +267,7 @@ impl Devices for Console {
         }
         self.si.advance(now);
         self.exi.advance(now);
-        if let Err(e) = self.di.advance(ram, now) {
+        if let Err(e) = self.di.advance(ram, now, &mut self.gx.state.loaded) {
             self.failure = Some(e);
         }
         self.dsp.advance(ram, &self.ai, &self.log, now);

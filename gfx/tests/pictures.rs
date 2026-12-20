@@ -467,3 +467,43 @@ fn a_copy_for_the_game_itself() {
     b.renderer.copy(&b.ram, &s, 4 << 4);
     assert_eq!(b.renderer.awaited(&b.ram), 1);
 }
+
+#[test]
+fn a_wide_picture() {
+    let Some(mut b) = Bench::new() else { return };
+    b.screens.widen(true);
+    let mut s = plain();
+    b.show(&s);
+    // Cameras see more to the sides by themselves: their half is half, with a third more pixels.
+    let see = |s: &mut State, kind: u32, scale: f32| {
+        s.xf[0x1026] = kind;
+        s.xf[0x1020] = scale.to_bits();
+    };
+    see(&mut s, 0, 1.0);
+    s.bp[0x50] = 0x0000_00ff;
+    b.quad(&mut s, &quad([-1.0, 1.0, 0.0, -1.0], -1.0, RED, false));
+    let p = b.show(&s);
+    assert_eq!((p.width, p.height), (853, 480));
+    assert_eq!([at(&p, 2, 100), at(&p, 420, 100)], [[255, 0, 0]; 2]);
+    assert_eq!(at(&p, 432, 100), [0, 0, 0]);
+    // A film has its width, and black beside it instead of what was there (blue, as it was cleared).
+    see(&mut s, 1, 1.0);
+    b.quad(&mut s, &quad([-1.0, 1.0, 1.0, 0.0], -0.5, GREEN, false));
+    // A text too, with nothing beside it.
+    see(&mut s, 1, 2.0 / 640.0);
+    b.quad(&mut s, &quad([-320.0, 0.0, 320.0, -1.0], -0.5, RED, false));
+    let p = b.show(&s);
+    assert_eq!((at(&p, 50, 100), at(&p, 800, 100)), ([0; 3], [0; 3]));
+    assert_eq!(
+        (at(&p, 112, 100), at(&p, 740, 100)),
+        ([0, 255, 0], [0, 255, 0])
+    );
+    assert_eq!(
+        (at(&p, 50, 300), at(&p, 112, 300), at(&p, 740, 300)),
+        ([0; 3], [255, 0, 0], [255, 0, 0])
+    );
+    // And back: the next picture but one is as it was.
+    b.screens.widen(false);
+    b.show(&s);
+    assert_eq!(b.show(&s).width, 640);
+}

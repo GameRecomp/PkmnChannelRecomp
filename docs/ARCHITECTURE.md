@@ -83,7 +83,7 @@ A copy for the screen goes to `Screens` under its address, where the window find
 
 The window is the main thread's, as SDL demands. The game runs on a thread of its own, no faster than the console: after each
 quarter of a field it takes what the player does and sleeps until that time has come. After each field it hands over the
-picture the video interface shows; `present.wgsl` puts it on the window, 4 to 3. `sound.rs` is between the game's thread and
+picture the video interface shows; `present.wgsl` puts it on the window, 4 to 3, or 16 to 9. `sound.rs` is between the game's thread and
 the sound device. The memory card is written to the player's folder once a second, if the game changed it.
 
 `headless.rs` is the same without a window and without waiting; the player is a script.
@@ -99,5 +99,11 @@ field later, as the game would take it for where the hand was. The rest stays th
 While the hand is where the mouse is, the system's pointer is the hand: `gfx/src/hand.rs` knows the hand's draws, leaves them out of the picture and
 keeps what they look like; `cursor.rs` makes a picture of it as large as the hand is in the window, for SDL. If that is not possible, the game's hand
 stays in the picture.
+
+`wide.rs`: a camera that is about to be used for the whole picture gets 16 to 9 for its ratio. All that the game makes of it follows: what is drawn at
+the sides, where the hand can go and what it points at. What is flat and does not ask the camera is fitted by `gfx/src/wide.rs`: texts and films stay as
+wide as they were, fades and bars reach the new sides, the wipe's balls wait beside them. Such models are known by their files, which the manifest
+names; the disc drive notes where they come to (`gx::State::loaded`). The picture has a third more pixels from side to side then. While the painting program
+runs it is 4 to 3, since that reads back what it draws.
 
 `skip.rs`: where the game asks whether a video plays, the video is marked as done once START was held for two seconds.

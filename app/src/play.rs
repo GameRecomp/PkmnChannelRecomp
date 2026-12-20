@@ -8,9 +8,10 @@ use crate::headless::{pad, point, Press};
 use crate::pad::Input;
 use crate::present::{part, Present};
 use crate::sound;
+use crate::wide;
 use rc_gfx::{Hand, Renderer, Screens, Shape};
 use rc_hw::Pad;
-use rc_platform::{Audio, Button, Event, Frame, Gpu, Next, Stage, Window, WindowOptions};
+use rc_platform::{Audio, Button, Event, Frame, Gpu, Key, Next, Stage, Window, WindowOptions};
 use rc_runtime::CLOCK;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -26,6 +27,8 @@ struct Shared {
     hand: Where,
     /// The system does not take the hand's look for its pointer.
     refused: bool,
+    /// The player wants a wide picture.
+    wide: bool,
     quit: bool,
     /// The game has ended, and why.
     ended: Option<String>,
@@ -61,10 +64,13 @@ pub fn run(
     scale: Option<u32>,
     script: Vec<Press>,
 ) -> Result<(), String> {
-    let shared = Arc::new(Mutex::new(Shared::default()));
+    let shared = Arc::new(Mutex::new(Shared {
+        wide: options.wide,
+        ..Shared::default()
+    }));
     let window = WindowOptions {
         title: "Pkmn Channel".into(),
-        width: 960,
+        width: if options.wide { 1280 } else { 960 },
         height: 720,
         fullscreen,
     };
@@ -103,6 +109,7 @@ fn game(
     renderer: Renderer,
     script: &[Press],
     hand: Hand,
+    screens: &Screens,
 ) -> Result<(), String> {
     let (mut machine, mut patches) = game::start(options).map_err(|e| e.to_string())?;
     hand.files(std::mem::take(&mut patches.hand_files));
@@ -121,6 +128,7 @@ fn game(
             if s.quit {
                 break;
             }
+            screens.widen(patches.widen(s.wide, machine.now()));
             let mut held = s.pad;
             let scripted = pad(script, machine.now());
             held.buttons |= scripted.buttons;
@@ -221,8 +229,8 @@ impl Speed {
 enum Look {
     Usual,
     Hidden,
-    /// As the hand, for this size of the window.
-    Hand(Arc<Shape>, (u32, u32)),
+    /// As the hand, for this size of the picture.
+    Hand(Arc<Shape>, [u32; 2]),
 }
 
 impl PartialEq for Look {
@@ -279,9 +287,9 @@ impl Stage for Player {
         );
         let (options, shared) = (self.options.clone(), self.shared.clone());
         let script = std::mem::take(&mut self.script);
-        let hand = self.hand.clone();
+        let (hand, screens) = (self.hand.clone(), self.screens.clone());
         self.game = Some(std::thread::spawn(move || {
-            let ended = game(&options, &shared, renderer, &script, hand).err();
+            let ended = game(&options, &shared, renderer, &script, hand, &screens).err();
             lock(&shared).ended = Some(ended.unwrap_or_default());
         }));
     }
@@ -290,12 +298,18 @@ impl Stage for Player {
         self.input.event(event);
         // Where the picture is in the window: in its middle, with bars beside or above it.
         let place = |x: f32, y: f32| {
-            let [w, h] = part(self.size);
+            let [w, h] = part(self.size, self.ratio());
             let (x, y) = (x / self.size.0.max(1) as f32, y / self.size.1.max(1) as f32);
             Pointed::Moved([(x - 0.5) / w + 0.5, (y - 0.5) / h + 0.5])
         };
         let mut s = lock(&self.shared);
         match *event {
+            Event::Key {
+                key: Key::F10,
+                down: true,
+                repeat: false,
+                ..
+            } => s.wide = !s.wide,
             Event::Resized { width, height } => self.size = (width, height),
             Event::PointerMoved { x, y } => {
                 s.finger = self.fingers > 0;
@@ -354,45 +368,54 @@ impl Stage for Player {
         let look = match (hand, shape) {
             // In between it does not become another.
             (Where::Nowhere, _) => match &self.usual {
-                Some(shape) => Look::Hand(shape.clone(), self.size),
+                Some(shape) => Look::Hand(shape.clone(), self.shown()),
                 None => Look::Usual,
             },
-            (Where::AtTheMouse, Some(shape)) => Look::Hand(shape, self.size),
+            (Where::AtTheMouse, Some(shape)) => Look::Hand(shape, self.shown()),
             _ => Look::Hidden,
         };
         if self.pointer != look {
             self.point(window, &look);
             self.pointer = look;
         }
+        let ratio = self.ratio();
         let present = self.present.as_mut().expect("made in `enter`");
         if let Some(p) = self.screens.take() {
             present.take(frame.gpu, &p);
         }
-        present.draw(frame.gpu, &frame.view, frame.size);
+        present.draw(frame.gpu, &frame.view, frame.size, ratio);
         Next::Stay
     }
 }
 
 impl Player {
+    /// The picture's sides, the width by the height.
+    fn ratio(&self) -> f32 {
+        if self.screens.wide() {
+            wide::WIDE
+        } else {
+            wide::USUAL
+        }
+    }
+
+    /// How large the picture is in the window, in pixels.
+    fn shown(&self) -> [u32; 2] {
+        let [w, h] = part(self.size, self.ratio());
+        [w * self.size.0 as f32, h * self.size.1 as f32].map(|v| v.round() as u32)
+    }
+
     fn point(&self, window: &mut Window, look: &Look) {
-        let shape = match look {
+        let (shape, size) = match look {
             Look::Usual => {
                 window.usual_pointer();
                 return window.show_pointer(true);
             }
             Look::Hidden => return window.show_pointer(false),
-            Look::Hand(shape, _) => shape,
+            Look::Hand(shape, size) => (shape, size),
         };
         // As large as the hand was in the picture: in the window's units, and in pixels where those are others.
-        let [w, h] = part(self.size);
         let density = window.density();
-        let at = |units: f32| {
-            let size = [
-                w * self.size.0 as f32 / units,
-                h * self.size.1 as f32 / units,
-            ];
-            cursor::picture(shape, size)
-        };
+        let at = |units: f32| cursor::picture(shape, size.map(|v| v as f32 / units));
         let fine = if density > 1.0 { at(1.0) } else { None };
         let set = at(density)
             .ok_or_else(|| "no picture of that size".to_owned())

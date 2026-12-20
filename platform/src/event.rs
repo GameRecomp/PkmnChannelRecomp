@@ -25,6 +25,7 @@ impl Key {
     pub const Z: Key = Key(29);
     pub const ENTER: Key = Key(40);
     pub const ESCAPE: Key = Key(41);
+    pub const F10: Key = Key(67);
     pub const F11: Key = Key(68);
     pub const RIGHT: Key = Key(79);
     pub const LEFT: Key = Key(80);

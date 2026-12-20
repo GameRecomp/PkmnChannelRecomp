@@ -10,7 +10,7 @@ program, the Pkmn mini, the later days; a real GPU, a sound device and a gamepad
 1. **Pkmn Channel's European version runs natively** from the player's own disc image, all five languages.
 2. **Rust and wgpu only**, with SDL3 for the window, input and sound: the one library that is not Rust.
 3. **From PowerPC straight to machine code** with Cranelift. No Rust or other source is made of the game's code.
-4. Later: the other versions, higher resolutions and a wide picture, packages, the other platforms.
+4. Later: the other versions, packages, the other platforms.
 
 ### Not goals
 
@@ -100,3 +100,4 @@ program, the Pkmn mini, the later days; a real GPU, a sound device and a gamepad
 | 2026-12-20 | **The language is the system's** in a window, if `--language` does not say another; the settings memory is a file beside the card. Runs without a window have neither, so that they stay the same everywhere. |
 | 2026-12-20 | **A copy goes to the console's memory too if the game seems to look at it itself**: nothing was drawn with it when the game waits for "all is drawn", and it does not come with every picture. All others stay on the GPU; reading each back took half the speed. |
 | 2026-12-20 | **The game's thread reads vertices, the painter's has them transformed** by up to four more. What memory, matrices and lights were at the time of the draw goes with them, so a run still is the same each time, however many threads there are. |
+| 2026-12-20 | **A wide picture is the game's own** (asked for by the maintainer): its cameras get another ratio, so it draws what is at the sides and the hand goes there. Stretching the projection in the renderer would leave out what the game takes for unseen. What is flat is fitted by the renderer, by its model's file and not by its shape. Films stay 4 to 3. It is an option, not the rule: the game was made for 4 to 3. |

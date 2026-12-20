@@ -10,6 +10,7 @@ mod pointer;
 mod present;
 mod skip;
 mod sound;
+mod wide;
 
 use game::{Options, LANGUAGES};
 use std::io::IsTerminal;
@@ -25,6 +26,7 @@ Without a disc image the program looks for one beside itself, where it is starte
   --clock <date and time>      what the console's clock says at the start, as 2004-07-01T12:30
                                (the system's time; without a window: that day at noon)
   --fullscreen                 (F11 and Alt+Enter switch it)
+  --wide                       a wide picture, 16 to 9 (F10 switches it)
   --headless <seconds>         run without a window for so many seconds of the console's time
   --input <script>             the player in trials, as '5:start 7.5:a 9:click@320,240 12:start*2.5 15:drag@320,240,420,240'
   --screenshot <list>          pictures of such a run, as '5:a.ppm 7.5:b.ppm'
@@ -75,6 +77,7 @@ fn arguments() -> Option<Arguments> {
             log: false,
             speed: false,
             original: false,
+            wide: false,
             user: None,
             // Noon of the first of July 2004, for runs that are the same each time.
             clock: 141_998_400,
@@ -118,6 +121,7 @@ fn arguments() -> Option<Arguments> {
             Some("--fullscreen") => a.fullscreen = true,
             Some("--dump") => a.dump = Some(args.next()?.into()),
             Some("--original") => a.options.original = true,
+            Some("--wide") => a.options.wide = true,
             Some("--speed") => a.options.speed = true,
             Some("--log") => a.options.log = true,
             Some("--user") => a.options.user = Some(args.next()?.into()),
@@ -172,10 +176,18 @@ fn run(a: &mut Arguments) -> Result<(), Box<dyn std::error::Error>> {
             a.film.clone(),
             scale,
             !a.options.original,
+            patches.widen(a.options.wide, 0),
         )?)
     };
     let script = a.script.clone();
-    let mut run = headless::Run::new(&mut machine, &patches, script, camera, a.sound.is_some());
+    let mut run = headless::Run::new(
+        &mut machine,
+        &patches,
+        script,
+        camera,
+        a.sound.is_some(),
+        a.options.wide,
+    );
     let ended = run.go(seconds).and_then(|()| {
         if a.steps {
             let played = run.steps(std::io::stdin().lock(), a.options.user.as_deref())?;

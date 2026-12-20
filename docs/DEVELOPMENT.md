@@ -28,6 +28,7 @@ optimised in them too.
 | `--user <folder>` | where the memory card is; without a window nowhere if not given |
 | `--scale <n>` | n times as many pixels each way (in the window 2 with a GPU, else 1) |
 | `--original` | textures as the console reads them |
+| `--wide` | a wide picture, 16 to 9: more is seen at the sides, nothing is stretched. F10 switches it. Places in a script stay parts of the picture, so others are there |
 | `--fullscreen` | F11 and Alt+Enter switch it |
 | `--log` | what the devices are asked for |
 | `--interpret` | nothing translated: slow, to tell the lifter's mistakes from others |

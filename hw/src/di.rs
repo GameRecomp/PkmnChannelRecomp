@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: MIT
 //! The disc drive. What is asked for is there soon, faster than the drive was.
 
+use crate::gx::Flat;
 use crate::{Log, NEVER};
 use rc_disc::Disc;
-use rc_runtime::{Ram, CLOCK};
+use rc_runtime::{physical, Ram, CLOCK};
+use std::ops::Range;
 
 /// Bytes the drive reads in a second, and cycles before it begins.
 const SPEED: u64 = 16 << 20;
@@ -27,6 +29,8 @@ pub struct Di {
     disc: Disc,
     regs: [u32; 10],
     due: u64,
+    /// Files on the disc: where they come to is noted.
+    pub watched: Vec<(Range<u64>, Flat)>,
 }
 
 impl Di {
@@ -35,6 +39,7 @@ impl Di {
             disc,
             regs: [0; 10],
             due: NEVER,
+            watched: Vec::new(),
         }
     }
 
@@ -98,7 +103,13 @@ impl Di {
         Ok(())
     }
 
-    pub fn advance(&mut self, ram: &Ram, now: u64) -> Result<(), String> {
+    /// `loaded`: where in memory the watched files are.
+    pub fn advance(
+        &mut self,
+        ram: &Ram,
+        now: u64,
+        loaded: &mut Vec<(Range<u32>, Flat)>,
+    ) -> Result<(), String> {
         if now < self.due {
             return Ok(());
         }
@@ -129,6 +140,7 @@ impl Di {
                     at += n as u32;
                 }
                 self.regs[TO as usize / 4] = to + length;
+                self.note(from, physical(to), length, loaded);
             }
             // No error, no stream.
             _ => self.regs[ANSWER as usize / 4] = 0,
@@ -137,6 +149,19 @@ impl Di {
         self.regs[CONTROL as usize / 4] &= !1;
         self.regs[STATUS as usize / 4] |= DONE;
         Ok(())
+    }
+
+    /// So much of the disc is in memory now, instead of what was there.
+    fn note(&self, from: u64, to: u32, length: u32, loaded: &mut Vec<(Range<u32>, Flat)>) {
+        loaded.retain(|(r, _)| r.end <= to || to + length <= r.start);
+        for (file, flat) in &self.watched {
+            let begin = file.start.max(from);
+            let end = file.end.min(from + u64::from(length));
+            if begin < end {
+                let at = |place: u64| to + (place - from) as u32;
+                loaded.push((at(begin)..at(end), *flat));
+            }
+        }
     }
 
     pub fn due(&self) -> u64 {

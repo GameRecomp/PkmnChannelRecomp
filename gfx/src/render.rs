@@ -15,6 +15,7 @@ use crate::tev::Key;
 use crate::texture::{smaller, About, Reading};
 use crate::transform::{Matrices, Out, Settings, Transform, HEIGHT, WIDTH};
 use crate::vertex;
+use crate::wide::{self, Fit, WIDER};
 use rc_hw::gx::{self, Draw, Drawer, State};
 use rc_runtime::Ram;
 use std::collections::HashMap;
@@ -33,7 +34,7 @@ pub struct Pixels {
 /// What is on the screen, for who shows it. The painter puts a picture here when it is painted and its field has come,
 /// in this order: whoever asked by the address alone got the picture that was there before.
 #[derive(Clone, Default)]
-pub struct Screens(Arc<Mutex<Showing>>, Arc<AtomicBool>);
+pub struct Screens(Arc<Mutex<Showing>>, Arc<AtomicBool>, Arc<AtomicBool>);
 
 #[derive(Default)]
 struct Showing {
@@ -52,6 +53,15 @@ impl Screens {
 
     fn ignored(&self) -> bool {
         self.1.load(Ordering::Relaxed)
+    }
+
+    /// The game's cameras see a wide picture, 16 to 9: it gets as many more pixels.
+    pub fn widen(&self, on: bool) {
+        self.2.store(on, Ordering::Relaxed);
+    }
+
+    pub fn wide(&self) -> bool {
+        self.2.load(Ordering::Relaxed)
     }
 
     fn showing(&self) -> MutexGuard<'_, Showing> {
@@ -117,8 +127,9 @@ struct Copied {
 pub struct Renderer {
     /// Textures get smaller levels the game does not have.
     smooth: bool,
-    /// How many pixels are drawn for one of the console's, each way.
+    /// How many pixels are drawn for one of the console's, each way; in a wide picture there are more from side to side.
     scale: u32,
+    wide: bool,
     screens: Screens,
     hand: Hand,
     batch: Batch,
@@ -187,10 +198,11 @@ impl Renderer {
         work: Work,
     ) -> Renderer {
         let (orders, to_do) = channel::<Order>();
+        let wide = screens.wide();
         let (finished, done) = channel();
         let shown = screens.clone();
         let paint = move || {
-            let mut painter = Painter::new(device, queue, scale, shown);
+            let mut painter = Painter::new(device, queue, target_size(scale, wide), shown);
             for order in to_do {
                 let (mut order, mut done) = (Some(order), None);
                 work(&mut || done = order.take().and_then(|o| painter.follow(o)));
@@ -203,6 +215,7 @@ impl Renderer {
         Renderer {
             smooth,
             scale,
+            wide,
             screens,
             hand,
             batch: Batch::default(),
@@ -452,12 +465,40 @@ impl Renderer {
         self.lost.clear();
         let vertices = vertex::read(ram, state, what);
         let first = self.batch.read(state, vertices, &mut self.lost);
+        self.indices(what, first);
+    }
+
+    /// The triangles of vertices that begin with this one, without those that were lost.
+    fn indices(&mut self, what: &Draw<'_>, first: u32) {
         let (lost, indices) = (&self.lost, &mut self.batch.indices);
         triangles(what.primitive, what.count as u32, |t| {
             if lost.is_empty() || !t.iter().any(|i| lost.contains(i)) {
                 indices.extend(t.map(|i| first + i));
             }
         });
+    }
+
+    /// The same, but fitted into a wide picture.
+    fn fitted(&mut self, ram: &Ram, state: &State, what: &Draw<'_>, fit: Fit) {
+        let (matrices, settings) = (Matrices::of(state), Settings::of(state));
+        let transform = Transform::new(&matrices, &settings);
+        self.lost.clear();
+        let mut out = Vec::with_capacity(what.count);
+        for (i, v) in vertex::read(ram, state, what).enumerate() {
+            out.push(match v {
+                Some(v) => {
+                    let mut o = transform.vertex(&v);
+                    fit.apply(&mut o, wide::middle(state, v.matrix));
+                    o
+                }
+                None => {
+                    self.lost.push(i as u32);
+                    Out::default()
+                }
+            });
+        }
+        let first = self.batch.put(&out);
+        self.indices(what, first);
     }
 
     fn lines(&mut self, ram: &Ram, state: &State, what: &Draw<'_>) {
@@ -467,9 +508,11 @@ impl Renderer {
         let out: Vec<Option<Out>> = read.map(|v| v.map(|v| transform.vertex(&v))).collect();
         let shift = if what.primitive == 0xb8 { 8 } else { 0 };
         let width = (state.bp[0x22] >> shift & 0xff) as f32 / 6.0;
+        // (As thick from side to side as from top to bottom.)
+        let across = if self.wide { WIDTH * WIDER } else { WIDTH };
         for [a, b] in lines(what.primitive, what.count as u32) {
             if let (Some(a), Some(b)) = (&out[a as usize], &out[b as usize]) {
-                let n = self.batch.put(&wide(a, b, width));
+                let n = self.batch.put(&thick(a, b, width, across));
                 self.batch.indices.extend([0, 1, 2, 2, 1, 3].map(|i| n + i));
             }
         }
@@ -486,8 +529,16 @@ impl Renderer {
         let top = place(from & 0x7ff, oy, HEIGHT);
         let right = place((to >> 12 & 0x7ff) + 1, ox, WIDTH);
         let low = place((to & 0x7ff) + 1, oy, HEIGHT);
-        (left < right && top < low)
-            .then(|| [left, top, right - left, low - top].map(|v| v * self.scale))
+        (left < right && top < low).then(|| {
+            let (from, to) = (self.across(left), self.across(right));
+            [from, top * self.scale, to - from, (low - top) * self.scale]
+        })
+    }
+
+    /// So many of the console's pixels from side to side in the target's.
+    fn across(&self, pixels: u32) -> u32 {
+        let [width, _] = target_size(self.scale, self.wide);
+        (pixels * width + WIDTH as u32 / 2) / WIDTH as u32
     }
 
     /// Set a part of the picture to the colour and the depth for clearing.
@@ -497,6 +548,19 @@ impl Renderer {
         let alpha = if has_alpha(state) { part(ar >> 8) } else { 1.0 };
         let colour = [part(ar), part(gb >> 8), part(gb), alpha];
         let depth = (state.bp[0x51] & 0xff_ffff) as f32 / 16_777_215.0;
+        let mode = state.bp[0x41];
+        let look = Look {
+            shader: None,
+            cull: 0,
+            blend: 0,
+            depth: 1 | 7 << 1 | state.bp[0x40] & 16,
+            write: [mode & 8 != 0, mode & 16 != 0 || !has_alpha(state)],
+        };
+        self.plain(look, colour, depth, [x, y, w, h]);
+    }
+
+    /// A rectangle of one colour, in the console's pixels.
+    fn plain(&mut self, look: Look, colour: [f32; 4], depth: f32, [x, y, w, h]: [u32; 4]) {
         let corners = [(x, y), (x + w, y), (x, y + h), (x + w, y + h)].map(|(cx, cy)| Out {
             position: [
                 cx as f32 / WIDTH * 2.0 - 1.0,
@@ -513,25 +577,25 @@ impl Renderer {
             .indices
             .extend([0, 1, 2, 2, 1, 3].map(|i| first + i));
         self.last = None;
-        let mode = state.bp[0x41];
+        let [width, height] = target_size(self.scale, self.wide);
         let uniforms = self.batch.uniforms.len() as u32;
         self.batch
             .uniforms
             .resize(self.batch.uniforms.len() + UNIFORMS, 0);
         self.batch.draws.push(Step {
-            look: Look {
-                shader: None,
-                cull: 0,
-                blend: 0,
-                depth: 1 | 7 << 1 | state.bp[0x40] & 16,
-                write: [mode & 8 != 0, mode & 16 != 0 || !has_alpha(state)],
-            },
+            look,
             bound: [(0, USUAL); 8],
             uniforms,
             indices: from..from + 6,
-            scissor: [0, 0, WIDTH as u32 * self.scale, HEIGHT as u32 * self.scale],
+            scissor: [0, 0, width, height],
         });
     }
+}
+
+/// The target's width and height in pixels.
+fn target_size(scale: u32, wide: bool) -> [u32; 2] {
+    let wider = if wide { WIDER } else { 1.0 };
+    [WIDTH * wider, HEIGHT].map(|v| (v * scale as f32).round() as u32)
 }
 
 /// The size in texels that is set for a texture coordinate.
@@ -599,8 +663,8 @@ fn lines(primitive: u8, count: u32) -> Vec<[u32; 2]> {
     }
 }
 
-/// A line as four corners, so wide in pixels.
-fn wide(a: &Out, b: &Out, width: f32) -> [Out; 4] {
+/// A line as four corners, so wide in pixels, of which there are `across` from side to side.
+fn thick(a: &Out, b: &Out, width: f32, across: f32) -> [Out; 4] {
     let pixel = |o: &Out| {
         let w = if o.position[3] == 0.0 {
             1.0
@@ -608,7 +672,7 @@ fn wide(a: &Out, b: &Out, width: f32) -> [Out; 4] {
             o.position[3]
         };
         [
-            o.position[0] / w * WIDTH / 2.0,
+            o.position[0] / w * across / 2.0,
             o.position[1] / w * HEIGHT / 2.0,
         ]
     };
@@ -625,7 +689,7 @@ fn wide(a: &Out, b: &Out, width: f32) -> [Out; 4] {
         let x = along[0] * end * ahead - along[1] * side;
         let y = along[1] * end * ahead + along[0] * side;
         let mut o = *o;
-        o.position[0] += x / (WIDTH / 2.0) * o.position[3];
+        o.position[0] += x / (across / 2.0) * o.position[3];
         o.position[1] += y / (HEIGHT / 2.0) * o.position[3];
         o
     };
@@ -647,6 +711,18 @@ impl Drawer for Renderer {
         if !flat && self.hand.may_be(state, what.count) && self.is_hand(ram, state, &what) {
             return;
         }
+        let fit = if self.wide { Fit::of(state) } else { None };
+        if fit == Some(Fit::Film) {
+            let look = Look {
+                shader: None,
+                cull: 0,
+                blend: 0,
+                depth: 0,
+                write: [true, false],
+            };
+            let whole = [0, 0, WIDTH as u32, HEIGHT as u32];
+            self.plain(look, [0.0, 0.0, 0.0, 1.0], 0.0, whole);
+        }
         let now = Last {
             version: state.version,
             epoch: self.epoch,
@@ -661,6 +737,8 @@ impl Drawer for Renderer {
         }
         if flat {
             self.lines(ram, state, &what);
+        } else if let Some(fit) = fit {
+            self.fitted(ram, state, &what, fit);
         } else {
             self.triangles(ram, state, &what);
         }
@@ -708,7 +786,7 @@ impl Drawer for Renderer {
                 w as f32 / WIDTH,
                 h as f32 / HEIGHT,
             ],
-            size: (width * self.scale, height * self.scale),
+            size: (self.across(width).max(1), height * self.scale),
             how,
             depth,
             lines: lines_of(state),
@@ -722,6 +800,11 @@ impl Drawer for Renderer {
             self.epoch += 1;
             self.pictures += 1;
             self.tidy();
+            // (The next picture begins.)
+            if self.wide != self.screens.wide() {
+                self.wide = !self.wide;
+                self.order(Order::Size(target_size(self.scale, self.wide)));
+            }
         } else {
             let format = control >> 4 & 7 | control & 8;
             // The formats that are only copied to are read as the one of their size.
