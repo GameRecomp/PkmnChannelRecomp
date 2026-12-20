@@ -131,11 +131,12 @@ system's libraries, OpenGL ES, no SDL), `web.rs` for the browser (no threads: `R
 | AppImage | in it, mounted as files | in it, or beside it |
 | macOS | in the app's `Resources` | there, or beside the app |
 | Android | in the APK, as it is | in the APK; or chosen, and copied to the app's folder |
-| iOS, Switch | in the program: `room.rs` keeps room for it, which the converter page fills | in the app's folder |
+| iOS | in the program: `room.rs` keeps room for it, which the converter page fills | in the app's folder |
+| Switch | the same | in the program: the file system behind it, `romfs:` |
 | browser | made by the page, kept in its storage | the file the player chose |
 
 `shipped.rs` finds them. The page makes each package without unpacking anything: `web/src/zip.rs`, `apk.rs` (Android's signature), `appimage.rs` (a file system
-image, not compressed), `room.rs`.
+image, not compressed), `room.rs` and `nro.rs` (the Switch's program with its file system).
 
 `headless.rs` is the same without a window and without waiting; the player is a script.
 

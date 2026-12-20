@@ -4,6 +4,7 @@
 
 mod apk;
 pub mod appimage;
+mod nro;
 #[cfg(target_family = "wasm")]
 mod play;
 mod room;
@@ -235,6 +236,19 @@ pub fn around_appimage(
             }),
     );
     let made = appimage::around(runtime, files).ok_or("the AppImage gets too large")?;
+    Ok(array(&made))
+}
+
+/// The same for a program for the Switch: the code goes into it, the player's file between the two parts.
+#[wasm_bindgen]
+pub fn around_nro(
+    mut program: Vec<u8>,
+    name: &str,
+    size: f64,
+    code: &[u8],
+) -> Result<Array, String> {
+    room::fill_program(&mut program, code)?;
+    let made = nro::around(&program, name, size as u64).ok_or("this is no program of ours")?;
     Ok(array(&made))
 }
 

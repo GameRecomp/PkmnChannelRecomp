@@ -17,7 +17,7 @@ mod window;
 pub use audio::Audio;
 pub use window::{run, Window};
 
-use std::ffi::{c_int, c_long, c_void};
+use std::ffi::{c_char, c_int, c_long, c_void};
 
 unsafe extern "C" {
     /// libnx: fills `buf` from the kernel's random source.
@@ -28,6 +28,8 @@ unsafe extern "C" {
     fn setInitialize() -> u32;
     fn setGetSystemLanguage(code: *mut u64) -> u32;
     fn setExit();
+    /// libnx: the file system within the program, from here on under this name.
+    fn romfsMountSelf(name: *const c_char) -> u32;
 }
 
 /// std's random numbers (the keys of `HashMap`): the kernel's.
@@ -154,7 +156,7 @@ pub fn message(title: &str, text: &str) {
 }
 
 /// Before anything else: the folder made, what is printed written to `log.txt` there (a homebrew
-/// program has no console), the environment read from `env.txt`.
+/// program has no console), the files within the program found as `romfs:`, the environment read from `env.txt`.
 pub fn start() {
     use std::os::fd::IntoRawFd;
     let _ = std::fs::create_dir_all(FOLDER);
@@ -169,6 +171,11 @@ pub fn start() {
     // Threads get little room for their stacks here unless it is said: as much as elsewhere.
     // SAFETY: before any other thread starts, nothing reads the environment meanwhile.
     unsafe { std::env::set_var("RUST_MIN_STACK", "4194304") };
+    // SAFETY: a plain call into libnx, before any other thread starts.
+    let within = unsafe { romfsMountSelf(c"romfs".as_ptr()) };
+    if within != 0 {
+        eprintln!("switch: no files in the program ({within:#x})");
+    }
     environment();
     clock::boost();
 }

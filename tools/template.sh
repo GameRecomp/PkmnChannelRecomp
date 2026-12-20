@@ -7,7 +7,7 @@
 # SYSTEM: windows, windows-arm64: the program, for a ZIP. linux, linux-arm64: an AppImage (RUNTIME: the AppImage project's
 # runtime for that machine, else it is downloaded for this one). macos: the program, for an app in a ZIP. android: the .apk of
 # tools/build-android.sh. ios: the program built with code-in-program, for an IPA (ICONS: a folder with AppIcon*.png).
-# switch: the .nro of tools/build-switch.sh, for a ZIP to be unpacked on the SD card.
+# switch: the .nro of tools/build-switch.sh.
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 if [[ "${2:-}" == linux* ]]; then
@@ -30,9 +30,9 @@ from pathlib import Path
 
 program, system, out = Path(sys.argv[1]), sys.argv[2], Path(sys.argv[3])
 out.mkdir(parents=True, exist_ok=True)
-end = {'android': 'apk', 'ios': 'ipa'}.get(system, 'zip')
+end = {'android': 'apk', 'ios': 'ipa', 'switch': 'nro'}.get(system, 'zip')
 out = out / f'PkmnChannelRecomp-{system}.{end}'
-if system == 'android':
+if system in ('android', 'switch'):
     shutil.copy(program, out)
     sys.exit(print(f'template: {out}'))
 
@@ -85,13 +85,11 @@ elif system == 'macos':
     folder, name = 'PkmnChannel.app/Contents', 'MacOS/pkmnchannel'
     about = both | {'CFBundleIconFile': 'icon', 'LSMinimumSystemVersion': '11.0', 'NSHighResolutionCapable': True}
     files = [('Info.plist', plistlib.dumps(about)), ('Resources/icon.icns', icon)]
-elif system == 'switch':
-    folder, name = 'switch/pkmnchannelrecomp', 'pkmnchannelrecomp.nro'
 else:
     folder, name = 'PkmnChannelRecomp', program.name
     files = [(f, Path(f).read_bytes()) for f in ('README.md', 'LICENSE')]
-# (The page writes the translated code into these two: they stand there as they are.)
-if system in ('ios', 'switch'):
+# (The page writes the translated code into the program: it stands there as it is.)
+if system == 'ios':
     packed = zipfile.ZIP_STORED
 with zipfile.ZipFile(out, 'w', compresslevel=9) as z:
     for path, data, rights, how in [(name, program.read_bytes(), 0o755, packed),

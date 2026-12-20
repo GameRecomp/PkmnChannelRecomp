@@ -18,7 +18,7 @@ const PROGRAMS = {
   macos: { machines: ['arm64-apple', 'x86_64-sysv'], folder: 'PkmnChannel.app/Contents/Resources' },
   android: { machines: ['arm64', 'x86_64-sysv'], folder: 'assets', how: 'app', end: 'apk' },
   ios: { machines: ['arm64-apple'], folder: 'Payload/PkmnChannel.app', how: 'room', end: 'ipa', never: true },
-  switch: { machines: ['arm64'], folder: 'switch/pkmnchannelrecomp', how: 'room', never: true },
+  switch: { machines: ['arm64'], how: 'nro', end: 'nro', never: true },
 };
 const fileOf = (b) => `${NAME}-${b}.${PROGRAMS[b].end || 'zip'}`;
 

@@ -1,31 +1,38 @@
 // SPDX-License-Identifier: MIT
 //! Translated code put into a program that has room for it, for systems that let no program make code (`app/src/room.rs`).
-//! The program stands in an archive as it is, not packed, so the room is found in there.
+//! In an archive the program stands as it is, not packed, so the room is found in there.
 
 const EMPTY: &[u8; 8] = b"RCSPACE\0";
 const FILLED: &[u8; 8] = b"RCCODES\0";
 /// Where the code begins in the room.
 const CODE: usize = 64;
+const NO_ROOM: &str = "the program has no room for the code";
 
 /// Put `code` into the room in `archive`, and set right what the archive says of the program's checksum. The error says what
 /// is wrong.
 pub fn fill(archive: &mut [u8], code: &[u8]) -> Result<(), &'static str> {
-    let file = files(archive)
-        .into_iter()
-        .find_map(|f| Some((room(&archive[f.data.clone()])? + f.data.start, f)));
-    let (at, file) = file.ok_or("the program has no room for the code")?;
-    let size = u32::from_le_bytes(archive[at + 8..at + 12].try_into().expect("four")) as usize;
-    if CODE + code.len() > size || at + size > file.data.end {
-        return Err("the code is larger than the room for it");
-    }
-    archive[at..at + 8].copy_from_slice(FILLED);
-    archive[at + 8..at + 12].copy_from_slice(&(code.len() as u32).to_le_bytes());
-    archive[at + CODE..at + CODE + code.len()].copy_from_slice(code);
+    let mut files = files(archive).into_iter();
+    let file = files.find(|f| room(&archive[f.data.clone()]).is_some());
+    let file = file.ok_or(NO_ROOM)?;
+    fill_program(&mut archive[file.data.clone()], code)?;
     let mut sum = flate2::Crc::new();
     sum.update(&archive[file.data]);
     for place in file.sums {
         archive[place..place + 4].copy_from_slice(&sum.sum().to_le_bytes());
     }
+    Ok(())
+}
+
+/// The same for a program that is in no archive.
+pub fn fill_program(program: &mut [u8], code: &[u8]) -> Result<(), &'static str> {
+    let at = room(program).ok_or(NO_ROOM)?;
+    let size = u32::from_le_bytes(program[at + 8..at + 12].try_into().expect("four")) as usize;
+    if CODE + code.len() > size {
+        return Err("the code is larger than the room for it");
+    }
+    program[at..at + 8].copy_from_slice(FILLED);
+    program[at + 8..at + 12].copy_from_slice(&(code.len() as u32).to_le_bytes());
+    program[at + CODE..at + CODE + code.len()].copy_from_slice(code);
     Ok(())
 }
 

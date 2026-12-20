@@ -51,7 +51,7 @@ On the [converter page](https://gamerecomp.github.io/PkmnChannelRecomp/) there a
   | macOS | a ZIP with an app |
   | Android | an APK to install |
   | iOS | an IPA, to be signed and installed with a tool as AltStore or Sideloadly |
-  | Nintendo Switch | a ZIP for the SD card, for a console that runs homebrew |
+  | Nintendo Switch | one `.nro` with everything in it, for the folder `switch` on the SD card of a console that runs homebrew |
   | Browser | nothing: the game starts in the page |
 
 - **Program only:** a small download with nothing of the game in it. It asks for your image when it starts, or finds it beside

@@ -104,6 +104,7 @@ program, the Pkmn mini, the later days; a real GPU, a sound device and a gamepad
 | 2026-12-20 | **A picture that was left out is never shown**: at its address there is an older one, and with every second one left out it was always the same old one. |
 | 2026-12-20 | **Linux gets an AppImage** (asked for by the maintainer, as TechnoMageRecomp): one file. The page writes the file system image itself, not compressed, so that the player's image goes into it as it is. |
 | 2026-12-20 | **On iOS and the Switch the code is part of the program**: neither lets a program make code. The program is built with room for it, and the page fills that. |
+| 2026-12-20 | **The Switch gets one `.nro`** (asked for by the maintainer), with the image in the file system such a program can have behind it. Settings and saved games stay in `switch/pkmnchannelrecomp` on the SD card. |
 | 2026-12-20 | **The system's pointer has the look of the game's hand** (asked for by the maintainer), instead of the hand in the picture, which comes a picture or two after the mouse. The hand is known by its place and by its texture being in the disc's files for it, not by an address: menus at the same place are never left out. |
 | 2026-12-20 | **Without a hand the pointer is dragged** (the maintainer's idea), in steps, each a push of the stick: those scenes are menus that go on by one for a push. |
 | 2026-12-20 | **The system's pointer is changed only for another look**, not for the hand's slight movement: it was made anew four times a second, which flickered. |

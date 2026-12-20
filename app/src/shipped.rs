@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! What came with the program, if the converter page has put it there: the player's image and the translated code. They are
-//! beside the program, or in the app itself (Android), or the code in the program (iOS, the Switch: [`crate::room`]).
+//! beside the program, or in the app itself (Android, the Switch), or the code in the program (iOS, the Switch:
+//! [`crate::room`]).
 
 use rc_disc::image::Source;
 use std::path::{Path, PathBuf};
@@ -44,6 +45,9 @@ pub fn in_the_app() -> Vec<PathBuf> {
     if let Some(app) = rc_platform::android::app() {
         let name = |end: &str| format!("{}{WITHIN}assets/game.{end}", app.display()).into();
         return vec![name("gcz"), name("iso")];
+    }
+    if cfg!(target_os = "horizon") {
+        return vec!["romfs:/game.gcz".into(), "romfs:/game.iso".into()];
     }
     Vec::new()
 }

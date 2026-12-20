@@ -355,11 +355,11 @@ const TEXTS = {
     'Installalo con uno strumento di sideloading (AltStore, Sideloadly), che lo firma con il tuo ID Apple.',
   ],
   after_switch: [
-    'Unpack it onto the SD card, so that the folder switch there gets a folder pkmnchannelrecomp. Start it from the homebrew menu opened over a game (hold R while starting one): it needs the whole memory.',
-    'Auf die SD-Karte entpacken, sodass dort im Ordner switch ein Ordner pkmnchannelrecomp liegt. Aus dem Homebrew-Menü starten, das über einem Spiel geöffnet wurde (beim Starten eines Spiels R halten): es braucht den ganzen Speicher.',
-    'Décompressez-le sur la carte SD, de sorte que son dossier switch contienne un dossier pkmnchannelrecomp. Lancez-le depuis le menu homebrew ouvert par-dessus un jeu (maintenez R en lançant un jeu) : il lui faut toute la mémoire.',
-    'Descomprímelo en la tarjeta SD, de modo que su carpeta switch contenga una carpeta pkmnchannelrecomp. Inícialo desde el menú homebrew abierto sobre un juego (mantén R al iniciar uno): necesita toda la memoria.',
-    'Estrailo sulla scheda SD, in modo che la sua cartella switch contenga una cartella pkmnchannelrecomp. Avvialo dal menu homebrew aperto sopra un gioco (tieni premuto R avviandone uno): gli serve tutta la memoria.',
+    'One file with everything in it. Copy it into the folder switch of the SD card. Start it from the homebrew menu opened over a game (hold R while starting one): it needs the whole memory.',
+    'Eine einzige Datei mit allem darin. In den Ordner switch der SD-Karte kopieren. Aus dem Homebrew-Menü starten, das über einem Spiel geöffnet wurde (beim Starten eines Spiels R halten): es braucht den ganzen Speicher.',
+    'Un seul fichier contenant tout. Copiez-le dans le dossier switch de la carte SD. Lancez-le depuis le menu homebrew ouvert par-dessus un jeu (maintenez R en lançant un jeu) : il lui faut toute la mémoire.',
+    'Un solo archivo con todo dentro. Cópialo en la carpeta switch de la tarjeta SD. Inícialo desde el menú homebrew abierto sobre un juego (mantén R al iniciar uno): necesita toda la memoria.',
+    'Un unico file con tutto dentro. Copialo nella cartella switch della scheda SD. Avvialo dal menu homebrew aperto sopra un gioco (tieni premuto R avviandone uno): gli serve tutta la memoria.',
   ],
 };
 

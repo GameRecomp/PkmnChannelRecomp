@@ -36,7 +36,7 @@ from pathlib import Path
 site, templates = Path(sys.argv[1]), Path(sys.argv[2] or '/nonexistent')
 on = json.loads(Path('platforms.json').read_text())
 for system in [s for s in on if s != 'web']:
-    end = {'android': 'apk', 'ios': 'ipa', 'linux': 'AppImage', 'linux-arm64': 'AppImage'}.get(system, 'zip')
+    end = {'android': 'apk', 'ios': 'ipa', 'linux': 'AppImage', 'linux-arm64': 'AppImage', 'switch': 'nro'}.get(system, 'zip')
     template = templates / f'PkmnChannelRecomp-{system}.{end}'
     if on[system] and template.is_file():
         shutil.copy(template, site / 'templates')
