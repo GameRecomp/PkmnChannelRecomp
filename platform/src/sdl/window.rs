@@ -134,7 +134,7 @@ pub fn run(options: &WindowOptions, stage: &mut dyn Stage) -> Result<(), String>
             }
             // (Moved, uncovered, another size.)
             lost |= matches!(e, Sdl::Window { .. });
-            let Some(e) = event::translate(&e) else {
+            let Some(e) = event::translate(&e, window.inner.pixel_density()) else {
                 continue;
             };
             if let Event::Key {

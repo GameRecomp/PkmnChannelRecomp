@@ -244,8 +244,19 @@ fn locked(addr: u32, size: u32) -> Option<std::ops::Range<usize>> {
     (to <= LOCKED_SIZE).then_some(from..to)
 }
 
+/// What a program of ours does when the game comes to an address: before the instruction there.
+pub type Hook = Box<dyn FnMut(&mut Cpu, &Ram)>;
+
+struct Hooked {
+    pc: u32,
+    hook: Hook,
+    /// The translated function that begins there.
+    function: Option<Lifted>,
+}
+
 pub struct Machine<D> {
     cpu: Box<Cpu>,
+    hooks: Vec<Hooked>,
     host: Box<Host<D>>,
     code: Code,
     /// The state points to it.
@@ -332,6 +343,7 @@ impl<D: Devices> Machine<D> {
         });
         Machine {
             cpu,
+            hooks: Vec::new(),
             host,
             code,
             _helpers: helpers,
@@ -377,7 +389,7 @@ impl<D: Devices> Machine<D> {
                         _ => self.host.schedule(&mut self.cpu),
                     }
                 }
-                None => self.step(),
+                None => self.hooked(),
             }
         }
     }
@@ -420,6 +432,30 @@ impl<D: Devices> Machine<D> {
         // SAFETY: `code` gives functions for their own entries only; the state is this machine's, `host` is set, and the
         // memory has the size the code expects (`Ram`).
         unsafe { f(cpu, ram) };
+    }
+
+    /// Call `hook` each time the game comes to `pc`, where a function must begin: only those are come to by way of
+    /// the dispatcher. It costs nothing elsewhere.
+    pub fn hook(&mut self, pc: u32, hook: Hook) {
+        let function = self.code.take(pc);
+        self.hooks.push(Hooked { pc, hook, function });
+    }
+
+    /// There is no translated code: a hook has it, or it is interpreted.
+    fn hooked(&mut self) {
+        let pc = self.cpu.pc;
+        let Some(h) = self
+            .hooks
+            .iter_mut()
+            .find(|h| physical(h.pc) == physical(pc))
+        else {
+            return self.step();
+        };
+        (h.hook)(&mut self.cpu, &self.host.ram);
+        match h.function {
+            Some(f) => self.enter(f),
+            None => self.step(),
+        }
     }
 
     /// A loop only looks whether something changed. If that is memory, nothing does before something is due:

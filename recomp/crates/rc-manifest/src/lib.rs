@@ -36,6 +36,17 @@ pub struct Variant {
     pub sha1: String,
     /// The executable, once it was looked at.
     pub dol: Option<File>,
+    /// Where our patches take hold in it.
+    #[serde(default)]
+    pub patches: Patches,
+}
+
+/// Addresses in the executable. One that is missing leaves its patch out.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Patches {
+    /// The two functions that move the hand: the one for everything, and the one for the stick.
+    pub hand: Option<[u32; 2]>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

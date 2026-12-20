@@ -3,13 +3,13 @@
 //! picture and tells it what the player does.
 
 use crate::game::{self, Options};
-use crate::headless::{pad, Press};
+use crate::headless::{pad, point, Press};
 use crate::pad::Input;
-use crate::present::Present;
+use crate::present::{part, Present};
 use crate::sound;
 use rc_gfx::{Renderer, Screens};
 use rc_hw::Pad;
-use rc_platform::{Audio, Event, Frame, Gpu, Next, Stage, Window, WindowOptions};
+use rc_platform::{Audio, Button, Event, Frame, Gpu, Next, Stage, Window, WindowOptions};
 use rc_runtime::CLOCK;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -18,9 +18,22 @@ use std::time::{Duration, Instant};
 #[derive(Default)]
 struct Shared {
     pad: Pad,
+    /// What the mouse did since the game's thread looked last, in its order.
+    pointer: Vec<Pointed>,
+    /// The hand in the game follows it.
+    hand: bool,
     quit: bool,
     /// The game has ended, and why.
     ended: Option<String>,
+}
+
+/// The mouse, or a finger.
+#[derive(Debug, Clone, Copy)]
+enum Pointed {
+    /// In parts of the picture.
+    Moved([f32; 2]),
+    Button(Button, bool),
+    Left,
 }
 
 fn lock(s: &Mutex<Shared>) -> MutexGuard<'_, Shared> {
@@ -48,6 +61,9 @@ pub fn run(
         shared: shared.clone(),
         screens: Screens::default(),
         input: Input::default(),
+        size: (1, 1),
+        fingers: 0,
+        shown: true,
         present: None,
         audio: None,
         game: None,
@@ -71,7 +87,7 @@ fn game(
     renderer: Renderer,
     script: &[Press],
 ) -> Result<(), String> {
-    let mut machine = game::start(options).map_err(|e| e.to_string())?;
+    let (mut machine, pointer) = game::start(options).map_err(|e| e.to_string())?;
     machine.devices().gx.drawer = Some(Box::new(renderer));
     // A quarter of a field: so often the player is asked.
     const PART: u64 = CLOCK / 240;
@@ -80,7 +96,7 @@ fn game(
     let mut speed = options.speed.then(Speed::default);
     loop {
         {
-            let s = lock(shared);
+            let mut s = lock(shared);
             if s.quit {
                 break;
             }
@@ -90,6 +106,21 @@ fn game(
             if scripted.stick != Pad::default().stick {
                 held.stick = scripted.stick;
             }
+            let pointed = std::mem::take(&mut s.pointer);
+            if let Some(p) = &pointer {
+                let (p, now) = (&mut *p.borrow_mut(), machine.now());
+                for what in pointed {
+                    match what {
+                        Pointed::Moved(at) => p.moved(at),
+                        Pointed::Button(b, down) => p.button(b, down),
+                        Pointed::Left => p.left(),
+                    }
+                }
+                point(script, now, now + PART, p);
+                held.buttons |= p.buttons(now);
+                s.hand = p.has_hand();
+            }
+            drop(s);
             machine.devices().set_pads([Some(held), None, None, None]);
         }
         let worked = Instant::now();
@@ -168,6 +199,10 @@ struct Player {
     shared: Arc<Mutex<Shared>>,
     screens: Screens,
     input: Input,
+    /// The window's size in pixels, the fingers on it, and whether the system's pointer is shown.
+    size: (u32, u32),
+    fingers: u32,
+    shown: bool,
     present: Option<Present>,
     /// The sound plays for as long as this is there.
     audio: Option<Audio>,
@@ -200,6 +235,47 @@ impl Stage for Player {
 
     fn event(&mut self, event: &Event) {
         self.input.event(event);
+        // Where the picture is in the window: in its middle, with bars beside or above it.
+        let place = |x: f32, y: f32| {
+            let [w, h] = part(self.size);
+            let (x, y) = (x / self.size.0.max(1) as f32, y / self.size.1.max(1) as f32);
+            Pointed::Moved([(x - 0.5) / w + 0.5, (y - 0.5) / h + 0.5])
+        };
+        let mut s = lock(&self.shared);
+        match *event {
+            Event::Resized { width, height } => self.size = (width, height),
+            Event::PointerMoved { x, y } => {
+                let place = place(x, y);
+                // (A fast mouse tells a thousand times a second.)
+                match s.pointer.last_mut() {
+                    Some(last @ Pointed::Moved(_)) => *last = place,
+                    _ => s.pointer.push(place),
+                }
+            }
+            Event::PointerButton { x, y, button, down } => {
+                s.pointer
+                    .extend([place(x, y), Pointed::Button(button, down)]);
+                // A finger that is lifted is nowhere: it must not go on pushing.
+                if self.fingers > 0 && !down {
+                    s.pointer.push(Pointed::Left);
+                }
+            }
+            Event::PointerLeft | Event::Focus(false) => s.pointer.push(Pointed::Left),
+            // With one finger down a second one is the right button, a third the middle one.
+            Event::Finger { down } => {
+                let before = self.fingers;
+                self.fingers = if down {
+                    before + 1
+                } else {
+                    before.saturating_sub(1)
+                };
+                let more = [(2, Button::Right), (3, Button::Middle)];
+                for (n, button) in more.into_iter().filter(|m| m.0 == before.max(self.fingers)) {
+                    s.pointer.push(Pointed::Button(button, self.fingers >= n));
+                }
+            }
+            _ => {}
+        }
     }
 
     fn ready(&mut self) -> bool {
@@ -209,9 +285,18 @@ impl Stage for Player {
         self.screens.is_new() || s.ended.is_some()
     }
 
-    fn frame(&mut self, _: &mut Window, frame: &mut Frame<'_>) -> Next {
-        if lock(&self.shared).ended.is_some() {
-            return Next::Quit;
+    fn frame(&mut self, window: &mut Window, frame: &mut Frame<'_>) -> Next {
+        let hand = {
+            let s = lock(&self.shared);
+            if s.ended.is_some() {
+                return Next::Quit;
+            }
+            s.hand
+        };
+        // Where the hand follows, one pointer is enough.
+        if self.shown == hand {
+            self.shown = !hand;
+            window.show_pointer(self.shown);
         }
         let present = self.present.as_mut().expect("made in `enter`");
         if let Some(p) = self.screens.take() {

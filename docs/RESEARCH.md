@@ -59,6 +59,20 @@ drawn" after each picture.
   indirect textures were not seen up to the title.
 - **Addresses in the chip's registers have 21 bits** (in units of 32 bytes); the game leaves others above them for palettes.
 
+## The hand
+
+The hand the player points with is one object for all scenes. Each picture the main loop calls `0x8001fcf8` with it, which calls `0x8001ee10`
+with the stick's way (the first two floating-point registers) unless the hand glides to a button by itself.
+
+| Offset | What |
+|---|---|
+| `0x08`, `0x0c` | where it is: -4 to 4 to the right, -3 to 3 up, over the whole picture |
+| `0x18`, `0x1c` | the camera's angle, and how far before it the hand is drawn for that |
+| `0x3c` | a byte: there is a hand now |
+| `0x3e` | a byte: it glides to a button; pushing the stick ends that |
+
+The stick's way times 0.25 is added to the place. What goes over the edge turns the view, in scenes where it can be turned.
+
 ## The player's way
 
 **(open)** In the title's demo the partner jumps at 34.7 s and stands upright in the next picture, with nothing in between. The same in each run; whether

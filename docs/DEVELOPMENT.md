@@ -19,19 +19,23 @@ optimised in them too.
 |---|---|
 | `--language en\|de\|fr\|es\|it` | the console's language |
 | `--headless <seconds>` | no window: so many seconds of the console's time, as fast as it goes, then what was counted |
-| `--input '5:start 7.5:a'` | what the player does, in a window too: seconds and buttons (or `stick-left` and so on), each held for 0.2 s |
+| `--input '5:start 7.5:a'` | what the player does, in a window too: seconds and buttons (or `stick-left` and so on, or `click@320,240` and `move@320,240` in a picture of 640 by 480), each held for 0.2 s |
 | `--screenshot '5:a.ppm 7.5:b.ppm'` | pictures of such a run; only what is near one is drawn |
 | `--film 12.5:60:folder` | every field from then on, so many, as pictures with numbers: to look for what flickers |
 | `--sound <file>` | its sound as a WAV file |
 | `--user <folder>` | where the memory card is; without a window nowhere if not given |
 | `--scale <n>` | n times as many pixels each way (in the window 2 with a GPU, else 1) |
+| `--original` | textures as the console reads them |
 | `--fullscreen` | F11 and Alt+Enter switch it |
 | `--log` | what the devices are asked for |
 | `--interpret` | nothing translated: slow, to tell the lifter's mistakes from others |
 | `--dump <file>` | the console's memory at the end of such a run |
 | `--generated <folder>` | where translated code is kept |
 
-In the window, with a gamepad by its buttons' places (A is the lowest), or the keyboard:
+In the window the **mouse** is the hand: left is A, right B, the middle button START; at the picture's edge it pushes, which turns the
+view. A **finger** is the same: a second one is B, a third START. Where the game waits for START before there was a hand, a click is that too.
+
+With a gamepad by its buttons' places (A is the lowest), or the keyboard:
 
 | Controller | Keys |
 |---|---|

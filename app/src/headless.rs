@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: MIT
 //! A run without a window, for trials: so many seconds of the console's time, as fast as it goes.
 
+use crate::pointer::Pointer;
 use crate::sound::wav;
 use rc_gfx::{Renderer, Screens};
 use rc_hw::{button, Console, Pad};
-use rc_platform::wgpu;
+use rc_platform::{wgpu, Button};
 use rc_runtime::{Machine, CLOCK};
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -16,6 +18,9 @@ pub struct Press {
     buttons: u16,
     /// Which way the stick is pushed: right and up.
     stick: (i8, i8),
+    /// Where the pointer goes, in parts of the picture.
+    point: Option<[f32; 2]>,
+    click: bool,
 }
 
 /// How long a button is held.
@@ -25,6 +30,26 @@ const HELD: u64 = CLOCK / 5;
 pub fn script(text: &str) -> Option<Vec<Press>> {
     let press = |word: &str| {
         let (at, name) = word.split_once(':')?;
+        let at = at.parse::<f64>().ok().filter(|t| *t >= 0.0)?;
+        let at = (at * CLOCK as f64) as u64;
+        // The pointer, in a picture of 640 by 480.
+        if let Some((what, place)) = name.split_once('@') {
+            let (x, y) = place.split_once(',')?;
+            return Some(Press {
+                at,
+                buttons: 0,
+                stick: (0, 0),
+                point: Some([
+                    x.parse::<f32>().ok()? / 640.0,
+                    y.parse::<f32>().ok()? / 480.0,
+                ]),
+                click: match what {
+                    "click" => true,
+                    "move" => false,
+                    _ => return None,
+                },
+            });
+        }
         let stick = match name {
             "stick-left" => (-100, 0),
             "stick-right" => (100, 0),
@@ -48,9 +73,13 @@ pub fn script(text: &str) -> Option<Vec<Press>> {
             "right" => button::RIGHT,
             _ => return None,
         };
-        let at = at.parse::<f64>().ok().filter(|t| *t >= 0.0)?;
-        let at = (at * CLOCK as f64) as u64;
-        Some(Press { at, buttons, stick })
+        Some(Press {
+            at,
+            buttons,
+            stick,
+            point: None,
+            click: false,
+        })
     };
     text.split_whitespace().map(press).collect()
 }
@@ -184,8 +213,25 @@ pub fn pad(script: &[Press], now: u64) -> Pad {
     pad
 }
 
+/// What the script's pointer does between two times.
+pub fn point(script: &[Press], from: u64, to: u64, pointer: &mut Pointer) {
+    for p in script {
+        let Some(at) = p.point else { continue };
+        if (from..to).contains(&p.at) {
+            pointer.moved(at);
+            if p.click {
+                pointer.button(Button::Left, true);
+            }
+        }
+        if p.click && (from..to).contains(&(p.at + HELD)) {
+            pointer.button(Button::Left, false);
+        }
+    }
+}
+
 pub fn run(
     machine: &mut Machine<Console>,
+    pointer: Option<&RefCell<Pointer>>,
     seconds: f64,
     script: &[Press],
     mut camera: Option<Camera>,
@@ -197,7 +243,13 @@ pub fn run(
     while left > 0 {
         // (Four times in a field: none is missed.)
         let part = left.min(CLOCK / 240);
-        let pad = pad(script, machine.now());
+        let now = machine.now();
+        let mut pad = pad(script, now);
+        if let Some(p) = pointer {
+            let p = &mut *p.borrow_mut();
+            point(script, now, now + part, p);
+            pad.buttons |= p.buttons(now);
+        }
         machine.devices().set_pads([Some(pad), None, None, None]);
         if let Err(fault) = machine.run(part) {
             report(machine, began);

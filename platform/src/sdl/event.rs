@@ -1,16 +1,19 @@
 // SPDX-License-Identifier: MIT
 //! SDL's events as ours.
 
-use crate::{Event, GamepadAxis, GamepadButton, Key, Modifiers};
+use crate::{Button, Event, GamepadAxis, GamepadButton, Key, Modifiers};
 use sdl3::event::{Event as Sdl, WindowEvent};
 use sdl3::gamepad::{Axis as SdlAxis, Button as SdlPad};
 use sdl3::keyboard::{Mod, Scancode};
+use sdl3::mouse::MouseButton;
 
-pub(crate) fn translate(e: &Sdl) -> Option<Event> {
+/// `density`: the surface's pixels for one of the window's units.
+pub(crate) fn translate(e: &Sdl, density: f32) -> Option<Event> {
     Some(match e {
         Sdl::Window { win_event, .. } => match win_event {
             WindowEvent::FocusGained => Event::Focus(true),
             WindowEvent::FocusLost => Event::Focus(false),
+            WindowEvent::MouseLeave => Event::PointerLeft,
             _ => return None,
         },
         Sdl::KeyDown {
@@ -24,6 +27,29 @@ pub(crate) fn translate(e: &Sdl) -> Option<Event> {
             keymod,
             ..
         } => key(*s, false, false, *keymod),
+        // (SDL makes these of the first finger too.)
+        Sdl::MouseMotion { x, y, .. } => Event::PointerMoved {
+            x: x * density,
+            y: y * density,
+        },
+        Sdl::MouseButtonDown {
+            mouse_btn, x, y, ..
+        } => Event::PointerButton {
+            x: x * density,
+            y: y * density,
+            button: mouse_button(*mouse_btn)?,
+            down: true,
+        },
+        Sdl::MouseButtonUp {
+            mouse_btn, x, y, ..
+        } => Event::PointerButton {
+            x: x * density,
+            y: y * density,
+            button: mouse_button(*mouse_btn)?,
+            down: false,
+        },
+        Sdl::FingerDown { .. } => Event::Finger { down: true },
+        Sdl::FingerUp { .. } | Sdl::FingerCanceled { .. } => Event::Finger { down: false },
         Sdl::GamepadButtonDown { which, button, .. } => Event::GamepadButton {
             pad: (*which).into(),
             button: pad_button(*button)?,
@@ -59,6 +85,15 @@ fn key(s: Scancode, down: bool, repeat: bool, m: Mod) -> Event {
             gui: m.intersects(Mod::LGUIMOD | Mod::RGUIMOD),
         },
     }
+}
+
+fn mouse_button(b: MouseButton) -> Option<Button> {
+    Some(match b {
+        MouseButton::Left => Button::Left,
+        MouseButton::Middle => Button::Middle,
+        MouseButton::Right => Button::Right,
+        _ => return None,
+    })
 }
 
 fn pad_button(b: SdlPad) -> Option<GamepadButton> {

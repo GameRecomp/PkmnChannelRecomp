@@ -13,6 +13,8 @@ replacement for the GameCube's hardware, written in Rust: wgpu for the picture, 
 **Early.** The game starts, with graphics and sound, and was run by a script through the title, the menu, the opening and the first
 episode. Nobody has played it by hand yet, and saving is not tried. What works and what comes next: [docs/PLAN.md](docs/PLAN.md).
 
+The mouse or a finger is the hand in the game; a gamepad and the keyboard work too.
+
 It takes the European version (`GPAP01`), as `.iso` or `.gcz`.
 
 ## For developers

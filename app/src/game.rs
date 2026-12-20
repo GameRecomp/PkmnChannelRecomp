@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: MIT
 //! The game: its disc, its translated code, and the console it runs on.
 
+use crate::pointer::{self, Pointer};
 use rc_disc::Disc;
 use rc_hw::{boot, Card, Console, Pad};
 use rc_lift::{blob, Compiler, Target};
 use rc_manifest::Manifest;
 use rc_runtime::{Code, Machine};
 use sha2::{Digest, Sha256};
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 type Error = Box<dyn std::error::Error>;
 
@@ -34,7 +37,10 @@ pub struct Options {
     pub clock: u32,
 }
 
-pub fn start(o: &Options) -> Result<Machine<Console>, Error> {
+/// The game, ready to run, and what the mouse can do in it (none: this version of the game has no patch for it).
+pub type Started = (Machine<Console>, Option<Rc<RefCell<Pointer>>>);
+
+pub fn start(o: &Options) -> Result<Started, Error> {
     let mut disc = Disc::open(&o.disc).map_err(|e| format!("{}: {e}", o.disc.display()))?;
     let manifest = Manifest::pkmn_channel();
     let title = &manifest.game.title;
@@ -69,7 +75,11 @@ pub fn start(o: &Options) -> Result<Machine<Console>, Error> {
     console.insert(Card::new(kept)?);
     let mut machine = Machine::new(console, code);
     boot::boot(&mut machine, &file, variant.region == "pal", o.clock)?;
-    Ok(machine)
+    let pointer = variant
+        .patches
+        .hand
+        .map(|at| pointer::install(&mut machine, at));
+    Ok((machine, pointer))
 }
 
 /// The executable's translated code: what was kept, or made now and kept.

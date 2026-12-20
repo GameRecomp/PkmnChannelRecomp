@@ -14,7 +14,7 @@ pub struct Present {
 const ASPECT: f32 = 4.0 / 3.0;
 
 /// The picture's part of a window's width and height.
-fn part((width, height): (u32, u32)) -> [f32; 2] {
+pub fn part((width, height): (u32, u32)) -> [f32; 2] {
     let window = width as f32 / height.max(1) as f32;
     if window > ASPECT {
         [ASPECT / window, 1.0]

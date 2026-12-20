@@ -41,6 +41,14 @@ pub struct Modifiers {
     pub gui: bool,
 }
 
+/// The mouse's, or a finger's: the first one on the screen is the left button.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Button {
+    Left,
+    Middle,
+    Right,
+}
+
 /// A gamepad's buttons by their place, not by what is printed on them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum GamepadButton {
@@ -83,6 +91,23 @@ pub enum Event {
         down: bool,
         repeat: bool,
         modifiers: Modifiers,
+    },
+    /// In pixels of the window's surface.
+    PointerMoved {
+        x: f32,
+        y: f32,
+    },
+    PointerButton {
+        x: f32,
+        y: f32,
+        button: Button,
+        down: bool,
+    },
+    /// The pointer is not over the window any more.
+    PointerLeft,
+    /// One more finger is on the screen, or one less.
+    Finger {
+        down: bool,
     },
     GamepadButton {
         pad: u32,

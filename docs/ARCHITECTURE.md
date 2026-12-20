@@ -86,3 +86,11 @@ picture the video interface shows; `present.wgsl` puts it on the window, 4 to 3.
 the sound device. The memory card is written to the player's folder once a second, if the game changed it.
 
 `headless.rs` is the same without a window and without waiting; the player is a script.
+
+### Patches
+
+`Machine::hook` calls something of ours when the game comes to a function: the function is taken out of the dispatcher's table, so nothing else
+gets slower. The addresses are in the manifest, for each version of the game.
+
+`pointer.rs` is the only one so far: where the game is about to move its hand, the hand is put where the mouse or the finger is. The button comes a
+field later, as the game would take it for where the hand was. The rest stays the game's.

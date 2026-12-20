@@ -48,6 +48,12 @@ impl Code {
         })
     }
 
+    /// Take a function out: from now on there is none at this address.
+    pub fn take(&mut self, pc: u32) -> Option<Lifted> {
+        let i = physical(pc).wrapping_sub(self.base) / 4;
+        self.table.get_mut(i as usize)?.take()
+    }
+
     #[inline]
     pub fn at(&self, pc: u32) -> Option<Lifted> {
         let i = physical(pc).wrapping_sub(self.base) / 4;

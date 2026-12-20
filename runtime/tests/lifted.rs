@@ -512,3 +512,21 @@ fn allowing_an_interrupt_takes_no_time() {
     assert_eq!(fault, Fault::Stop(Stop::Trap(0x900)));
     assert!((5_000..5_020).contains(&m.now()), "{}", m.now());
 }
+
+#[test]
+fn a_hook_comes_before_the_function() {
+    let Some(target) = Target::host() else { return };
+    let compiler = Compiler::new(target, true).unwrap();
+    // bl to the second function and stop; there: addi r3, r3, 1; blr.
+    let words = [0x4800_0009, TRAP, 0x3863_0001, 0x4e80_0020];
+    for code in [lift(&compiler, &words), Code::default()] {
+        let mut m = Machine::new(Log::default(), code);
+        for (i, w) in words.into_iter().enumerate() {
+            m.ram().set_word(0x3000 + 4 * i as u32, w);
+        }
+        m.hook(CODE + 8, Box::new(|cpu, _| cpu.gpr[3] = 41));
+        m.cpu().pc = CODE;
+        assert_eq!(m.run(1_000).unwrap_err(), Fault::Stop(Stop::Trap(CODE + 4)));
+        assert_eq!(m.cpu().gpr[3], 42);
+    }
+}
