@@ -32,6 +32,8 @@ pub enum Row {
     Shape,
     Resolution,
     Smooth,
+    Anisotropic,
+    Antialiasing,
     Rate,
     Speed,
     Fps,
@@ -136,6 +138,8 @@ impl Menu {
                 Row::Shape,
                 Row::Resolution,
                 Row::Smooth,
+                Row::Anisotropic,
+                Row::Antialiasing,
                 Row::Rate,
                 Row::Speed,
                 Row::Fps,
@@ -403,6 +407,8 @@ impl Menu {
                 s.resolution = around(now as usize, self.finest as usize + 1) as u32;
             }
             Row::Smooth => s.smooth_textures = !s.smooth_textures,
+            Row::Anisotropic => s.anisotropic_filtering = !s.anisotropic_filtering,
+            Row::Antialiasing => s.antialiasing = !s.antialiasing,
             Row::Rate => {
                 let now = Rate::ALL.iter().position(|r| *r == s.fps);
                 s.fps = Rate::ALL[around(now.unwrap_or(0), Rate::ALL.len())];
@@ -438,6 +444,8 @@ impl Menu {
                 (s.fullscreen, s.aspect) = (new.fullscreen, new.aspect);
                 (s.resolution, s.smooth_textures) = (new.resolution, new.smooth_textures);
                 (s.fps, s.show_speed, s.show_fps) = (new.fps, new.show_speed, new.show_fps);
+                (s.anisotropic_filtering, s.antialiasing) =
+                    (new.anisotropic_filtering, new.antialiasing);
             }
             Page::Sound => {
                 (s.volume, s.surround, s.background) = (new.volume, new.surround, new.background);

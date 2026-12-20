@@ -3,7 +3,7 @@
 
 use crate::batch::{Batch, Few, More};
 use crate::quick::Map;
-use crate::render::{target_size, Coming, Renderer, Screens};
+use crate::render::{target_size, Coming, Refined, Renderer, Screens};
 use crate::tev::Key;
 use crate::texture::Reading;
 use crate::wire::{Asked, Reader};
@@ -88,6 +88,8 @@ pub enum Order {
     Field(u32),
     /// The pictures are so many times wider than the console's: for a painter that is not told otherwise ([`Away`]).
     Wider(f32),
+    /// Draw this finely from now on.
+    Refine(Refined),
 }
 
 /// A buffer that is used again for each batch, and made anew when it is too small.
@@ -156,6 +158,11 @@ pub struct Painter {
     copier: Copier,
     /// How many of the target's pixels are drawn to: it is a part of one larger at most.
     extent: [f32; 2],
+    /// Textures seen from the side are filtered anisotropically.
+    anisotropic: bool,
+    /// So many samples for each pixel; with more than one, what is drawn into, whose colours end in `target` after each batch.
+    samples: u32,
+    many: Option<(wgpu::TextureView, wgpu::TextureView)>,
     /// Pictures on their way from the GPU, and who wants them.
     coming: Vec<(Coming, Sender<Vec<u8>>)>,
 }
@@ -164,8 +171,9 @@ struct Copier {
     /// How many there are in the picture.
     lines: f32,
     pipeline: wgpu::RenderPipeline,
-    /// The same for depth.
+    /// The same for depth, and for depth with several samples for each pixel.
     deep: wgpu::RenderPipeline,
+    deep_many: Option<wgpu::RenderPipeline>,
     sampler: wgpu::Sampler,
 }
 
@@ -195,8 +203,8 @@ impl Painter {
         let threads = std::thread::available_parallelism().map_or(1, |n| n.get() / 2);
         let mut p = Painter {
             threads: threads.clamp(1, 4),
-            target: target(&device, "the console's picture", COLOUR, size),
-            depth: target(&device, "its depth", DEPTH, size),
+            target: target(&device, "the console's picture", COLOUR, size, 1),
+            depth: target(&device, "its depth", DEPTH, size, 1),
             device,
             queue,
             screens,
@@ -217,10 +225,25 @@ impl Painter {
             spare: Vec::new(),
             copier,
             extent,
+            anisotropic: true,
+            samples: 1,
+            many: None,
             coming: Vec::new(),
         };
         p.texture(0, (1, 1), &[vec![255; 4]]);
         p
+    }
+
+    /// What is drawn into where there are several samples for each pixel.
+    fn many(&self, size: [u32; 2]) -> Option<(wgpu::TextureView, wgpu::TextureView)> {
+        let samples = self.samples;
+        (samples > 1).then(|| {
+            let colours = target(&self.device, "its samples", COLOUR, size, samples);
+            (
+                colours,
+                target(&self.device, "their depth", DEPTH, size, samples),
+            )
+        })
     }
 
     /// The same part, of the whole target.
@@ -260,10 +283,10 @@ impl Painter {
                         .insert(number, texture.create_view(&Default::default()));
                     self.copies.insert(number, part.size);
                 }
-                let from = if part.depth {
-                    &self.depth
-                } else {
-                    &self.target
+                let from = match (&self.many, part.depth) {
+                    (Some((_, depth)), true) => From::Samples(depth),
+                    (None, true) => From::Depth(&self.depth),
+                    (_, false) => From::Colours(&self.target),
                 };
                 let to = &self.views[&number];
                 let part = self.within(part);
@@ -280,8 +303,9 @@ impl Painter {
                 };
                 let view = texture.create_view(&Default::default());
                 let part = self.within(part);
+                let from = From::Colours(&self.target);
                 self.copier
-                    .copy(&self.device, &self.queue, &self.target, &view, &part);
+                    .copy(&self.device, &self.queue, from, &view, &part);
                 // (A game has two or three places.)
                 if self.shown.len() > 8 {
                     self.shown.clear();
@@ -298,7 +322,7 @@ impl Painter {
                     lines: [0.0, 1.0, 0.0],
                 };
                 let view = texture.create_view(&Default::default());
-                let from = &self.views[&number];
+                let from = From::Colours(&self.views[&number]);
                 self.copier
                     .copy(&self.device, &self.queue, from, &view, &all);
                 if cfg!(target_family = "wasm") {
@@ -316,9 +340,28 @@ impl Painter {
             Order::Size(extent) => {
                 self.extent = extent;
                 let size = target_size(extent);
-                self.target = target(&self.device, "the console's picture", COLOUR, size);
-                self.depth = target(&self.device, "its depth", DEPTH, size);
+                self.target = target(&self.device, "the console's picture", COLOUR, size, 1);
+                self.depth = target(&self.device, "its depth", DEPTH, size, 1);
                 self.copier.lines = size[1] as f32;
+                self.many = self.many(size);
+            }
+            Order::Refine(r) => {
+                if r.anisotropic != self.anisotropic {
+                    self.anisotropic = r.anisotropic;
+                    self.samplers.clear();
+                    self.groups.clear();
+                }
+                // (OpenGL cannot read the depth of samples.)
+                let gl = self.device.adapter_info().backend == wgpu::Backend::Gl;
+                let samples = if r.edges && !gl { SAMPLES } else { 1 };
+                if samples != self.samples {
+                    self.samples = samples;
+                    if samples > 1 {
+                        self.copier.for_samples(&self.device);
+                    }
+                    self.pipelines.clear();
+                    self.many = self.many(target_size(self.extent));
+                }
             }
             Order::Wider(wider) => self.screens.widen(wider),
             Order::Field(address) => {
@@ -427,10 +470,11 @@ impl Painter {
             return g.clone();
         }
         for i in read(units) {
-            let (device, reading) = (&self.device, bound[i as usize].1);
+            let (device, reading, anisotropic) =
+                (&self.device, bound[i as usize].1, self.anisotropic);
             self.samplers
                 .entry(reading)
-                .or_insert_with(|| sampler(device, &reading));
+                .or_insert_with(|| sampler(device, &reading, anisotropic));
         }
         let layout = self.layout(units).0.clone();
         let entries: Vec<_> = read(units)
@@ -552,7 +596,10 @@ impl Painter {
                 stencil: Default::default(),
                 bias: Default::default(),
             }),
-            multisample: Default::default(),
+            multisample: wgpu::MultisampleState {
+                count: self.samples,
+                ..Default::default()
+            },
             fragment: Some(wgpu::FragmentState {
                 module,
                 entry_point: Some(fragment),
@@ -615,19 +662,24 @@ impl Painter {
         let mut encoder = self.device.create_command_encoder(&Default::default());
         {
             let keep = wgpu::StoreOp::Store;
+            // (The samples are kept for the next batch, and what they make is in the target after each.)
+            let (view, resolve_target, depth) = match &self.many {
+                Some((colours, depth)) => (colours, Some(&self.target), depth),
+                None => (&self.target, None, &self.depth),
+            };
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("draws"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &self.target,
+                    view,
                     depth_slice: None,
-                    resolve_target: None,
+                    resolve_target,
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Load,
                         store: keep,
                     },
                 })],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &self.depth,
+                    view: depth,
                     depth_ops: Some(wgpu::Operations {
                         load: wgpu::LoadOp::Load,
                         store: keep,
@@ -689,12 +741,13 @@ fn target(
     label: &str,
     format: wgpu::TextureFormat,
     [width, height]: [u32; 2],
+    samples: u32,
 ) -> wgpu::TextureView {
     let t = device.create_texture(&wgpu::TextureDescriptor {
         label: Some(label),
         size: extent(width, height),
         mip_level_count: 1,
-        sample_count: 1,
+        sample_count: samples,
         dimension: wgpu::TextureDimension::D2,
         format,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
@@ -711,7 +764,7 @@ fn extent(width: u32, height: u32) -> wgpu::Extent3d {
     }
 }
 
-fn sampler(device: &wgpu::Device, r: &Reading) -> wgpu::Sampler {
+fn sampler(device: &wgpu::Device, r: &Reading, anisotropic: bool) -> wgpu::Sampler {
     let wrap = |w: u32| match w {
         1 => wgpu::AddressMode::Repeat,
         2 => wgpu::AddressMode::MirrorRepeat,
@@ -735,8 +788,17 @@ fn sampler(device: &wgpu::Device, r: &Reading) -> wgpu::Sampler {
             wgpu::MipmapFilterMode::Nearest
         },
         lod_max_clamp: if r.levels { 32.0 } else { 0.0 },
-        // What is seen from the side is not only made soft. (wgpu leaves it out where the GPU cannot.)
-        anisotropy_clamp: if r.ours && r.smooth { 4 } else { 1 },
+        // What is seen from the side is not only made soft. (Only where all is smooth; wgpu leaves it out where the GPU
+        // cannot.)
+        anisotropy_clamp: if anisotropic
+            && r.smooth
+            && r.smooth_small
+            && (r.smooth_levels && r.levels)
+        {
+            16
+        } else {
+            1
+        },
         ..Default::default()
     })
 }
@@ -839,35 +901,53 @@ impl Away {
     }
 }
 
+/// A pipeline that copies with this function of the module.
+fn copying(
+    device: &wgpu::Device,
+    module: &wgpu::ShaderModule,
+    fragment: &str,
+) -> wgpu::RenderPipeline {
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("copy"),
+        layout: None,
+        vertex: wgpu::VertexState {
+            module,
+            entry_point: Some("corner"),
+            compilation_options: Default::default(),
+            buffers: &[],
+        },
+        primitive: wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::TriangleStrip,
+            ..Default::default()
+        },
+        depth_stencil: None,
+        multisample: Default::default(),
+        fragment: Some(wgpu::FragmentState {
+            module,
+            entry_point: Some(fragment),
+            compilation_options: Default::default(),
+            targets: &[Some(COLOUR.into())],
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
+/// What is copied.
+#[derive(Clone, Copy)]
+enum From<'a> {
+    Colours(&'a wgpu::TextureView),
+    Depth(&'a wgpu::TextureView),
+    /// Depth with several samples for each pixel: the first is taken.
+    Samples(&'a wgpu::TextureView),
+}
+
+/// So many for each pixel where edges are made smooth: what every GPU has.
+const SAMPLES: u32 = 4;
+
 impl Copier {
     fn new(device: &wgpu::Device, lines: u32) -> Copier {
         let module = device.create_shader_module(wgpu::include_wgsl!("copy.wgsl"));
-        let pipeline = |fragment| {
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("copy"),
-                layout: None,
-                vertex: wgpu::VertexState {
-                    module: &module,
-                    entry_point: Some("corner"),
-                    compilation_options: Default::default(),
-                    buffers: &[],
-                },
-                primitive: wgpu::PrimitiveState {
-                    topology: wgpu::PrimitiveTopology::TriangleStrip,
-                    ..Default::default()
-                },
-                depth_stencil: None,
-                multisample: Default::default(),
-                fragment: Some(wgpu::FragmentState {
-                    module: &module,
-                    entry_point: Some(fragment),
-                    compilation_options: Default::default(),
-                    targets: &[Some(COLOUR.into())],
-                }),
-                multiview_mask: None,
-                cache: None,
-            })
-        };
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
@@ -875,9 +955,22 @@ impl Copier {
         });
         Copier {
             lines: lines as f32,
-            pipeline: pipeline("colour"),
-            deep: pipeline("depth"),
+            pipeline: copying(device, &module, "colour"),
+            deep: copying(device, &module, "depth"),
+            deep_many: None,
             sampler,
+        }
+    }
+
+    /// Ready for depth with several samples for each pixel.
+    fn for_samples(&mut self, device: &wgpu::Device) {
+        if self.deep_many.is_none() {
+            let source = [include_str!("copy.wgsl"), include_str!("samples.wgsl")].concat();
+            let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("copy of samples"),
+                source: wgpu::ShaderSource::Wgsl(source.into()),
+            });
+            self.deep_many = Some(copying(device, &module, "depth_of_samples"));
         }
     }
 
@@ -885,7 +978,7 @@ impl Copier {
         &self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        from: &wgpu::TextureView,
+        from: From<'_>,
         to: &wgpu::TextureView,
         part: &Part,
     ) {
@@ -904,15 +997,22 @@ impl Copier {
         let bytes: Vec<u8> = numbers.flat_map(u32::to_le_bytes).collect();
         queue.write_buffer(&uniforms, 0, &bytes);
         let entry = |binding, resource| wgpu::BindGroupEntry { binding, resource };
-        let from = wgpu::BindingResource::TextureView(from);
+        let view = wgpu::BindingResource::TextureView;
         let mut entries = vec![entry(0, uniforms.as_entire_binding())];
-        let pipeline = if part.depth {
-            entries.push(entry(3, from));
-            &self.deep
-        } else {
-            entries.push(entry(1, from));
-            entries.push(entry(2, wgpu::BindingResource::Sampler(&self.sampler)));
-            &self.pipeline
+        let pipeline = match from {
+            From::Depth(depth) => {
+                entries.push(entry(3, view(depth)));
+                &self.deep
+            }
+            From::Samples(depth) => {
+                entries.push(entry(4, view(depth)));
+                self.deep_many.as_ref().expect("made with the samples")
+            }
+            From::Colours(colours) => {
+                entries.push(entry(1, view(colours)));
+                entries.push(entry(2, wgpu::BindingResource::Sampler(&self.sampler)));
+                &self.pipeline
+            }
         };
         let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: None,

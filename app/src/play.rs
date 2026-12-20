@@ -114,6 +114,7 @@ pub struct Wish {
     /// How pictures are to be drawn.
     scale: [f32; 2],
     smooth: bool,
+    refined: [bool; 2],
 }
 
 #[cfg(any(target_family = "wasm", test))]
@@ -133,6 +134,7 @@ impl Shared {
     /// What happened since the last time is in it once.
     fn wish(&mut self, screens: &Screens) -> Wish {
         let (scale, smooth) = screens.drawn_as();
+        let refined = screens.refined();
         Wish {
             buttons: self.pad.buttons,
             sticks: [self.pad.stick, self.pad.c_stick, self.pad.triggers],
@@ -148,6 +150,7 @@ impl Shared {
             volume: sound::VOLUME.load(Ordering::Relaxed),
             scale,
             smooth,
+            refined: [refined.anisotropic, refined.edges],
         }
     }
 
@@ -167,6 +170,7 @@ impl Shared {
         self.sparse = wish.sparse;
         sound::VOLUME.store(wish.volume, Ordering::Relaxed);
         screens.draw_as(wish.scale, wish.smooth);
+        screens.refine(wish.refined[0], wish.refined[1]);
     }
 
     fn told(&mut self) -> Told {
@@ -391,6 +395,7 @@ fn player(options: &Options, settings: Kept, script: Vec<Press>) -> (WindowOptio
         fullscreen: false,
         changed: false,
         away: false,
+        samples: false,
         script,
         shared,
         screens: Screens::default(),
@@ -864,6 +869,8 @@ struct Player {
     changed: bool,
     /// Another window has the keyboard.
     away: bool,
+    /// The GPU can make edges smooth.
+    samples: bool,
     /// For trials: what is pressed beside what the player presses.
     script: Vec<Press>,
     make: Option<Make>,
@@ -902,6 +909,8 @@ impl Stage for Player {
         let most = gpu.device.limits().max_texture_dimension_2d / 854;
         self.finest = most.clamp(1, FINEST);
         (self.side, self.slow) = (gpu.device.limits().max_texture_dimension_2d, gpu.slow);
+        self.samples = gpu.samples;
+        self.settle();
         // (There the game is in another worker, and the sound is the game's.)
         #[cfg(target_family = "wasm")]
         self.painter.replace(Some(Away::new(
@@ -1274,6 +1283,8 @@ impl Player {
         }
         drop(s);
         self.screens.draw_as(scale, now.smooth_textures);
+        let edges = now.antialiasing && self.samples;
+        self.screens.refine(now.anisotropic_filtering, edges);
         self.drawn = scale;
         self.used = now;
         self.changed = true;

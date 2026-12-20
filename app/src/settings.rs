@@ -91,6 +91,10 @@ pub struct Settings {
     /// Pixels for one of the console's each way; 0: as many as the window has.
     pub resolution: u32,
     pub smooth_textures: bool,
+    /// Textures seen from the side stay sharp.
+    pub anisotropic_filtering: bool,
+    /// Edges are made smooth (MSAA, four samples).
+    pub antialiasing: bool,
     pub fps: Rate,
     /// How fast the game goes, and how many pictures a second there are.
     pub show_speed: bool,
@@ -121,6 +125,8 @@ impl Default for Settings {
             aspect: Aspect::Auto,
             resolution: 0,
             smooth_textures: true,
+            anisotropic_filtering: true,
+            antialiasing: true,
             fps: Rate::Unlimited,
             show_speed: false,
             show_fps: false,

@@ -28,6 +28,7 @@ memory card; what is said here goes before that, for this time.
   --draw                       draw every picture of such a run, to measure
   --sound <file>               the sound of such a run as a WAV file
   --film <from:count:folder>   pictures of such a run one after the other, as '12.5:60:target/film'
+  --antialiasing               edges made smooth (in a window as the settings say)
   --leave-out <n>              so many pictures are left out after each, as where the GPU is too slow
   --scale <n>                  draw n times as many pixels each way (in the window as many as that has); <w>x<h>: as a window of so many pixels
   --interpret                  do not use translated code (slow, for trials)
@@ -56,6 +57,7 @@ struct Arguments {
     window: Option<(u32, u32)>,
     /// So many pictures are left out after each, as for a slow GPU.
     leave_out: u32,
+    antialiasing: bool,
     sound: Option<PathBuf>,
     draw: bool,
     steps: bool,
@@ -88,6 +90,7 @@ fn arguments() -> Option<Arguments> {
         scale: None,
         window: None,
         leave_out: 0,
+        antialiasing: false,
         sound: None,
         draw: false,
         steps: false,
@@ -109,6 +112,7 @@ fn arguments() -> Option<Arguments> {
             Some("--film") => a.film = Some(headless::film(args.next()?.to_str()?)?),
             Some("--steps") => a.steps = true,
             Some("--draw") => a.draw = true,
+            Some("--antialiasing") => a.antialiasing = true,
             Some("--leave-out") => a.leave_out = args.next()?.to_str()?.parse().ok()?,
             Some("--sound") => a.sound = Some(args.next()?.into()),
             Some("--scale") => {
@@ -209,6 +213,7 @@ fn run(a: &mut Arguments) -> Result<(), Box<dyn std::error::Error>> {
     };
     if let Some(c) = &camera {
         c.leave_out(a.leave_out);
+        c.antialiasing(a.antialiasing);
     }
     let script = a.script.clone();
     let mut run = headless::Run::new(

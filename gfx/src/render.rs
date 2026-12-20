@@ -38,6 +38,13 @@ pub struct Pixels {
 #[derive(Clone, Default)]
 pub struct Screens(Arc<Mutex<Showing>>, Arc<AtomicBool>, Arc<Wanted>);
 
+/// What makes pictures finer than the console's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Refined {
+    pub anisotropic: bool,
+    pub edges: bool,
+}
+
 /// How the next pictures are to be drawn.
 #[derive(Default)]
 struct Wanted {
@@ -47,6 +54,9 @@ struct Wanted {
     scale: [AtomicU32; 2],
     whole: AtomicBool,
     smooth: AtomicBool,
+    /// No anisotropic filtering (it is on unless said otherwise), and edges made smooth.
+    rough: AtomicBool,
+    edges: AtomicBool,
     skip: AtomicU32,
 }
 
@@ -87,6 +97,19 @@ impl Screens {
             to.store(n.to_bits(), Ordering::Relaxed);
         }
         self.2.smooth.store(smooth, Ordering::Relaxed);
+    }
+
+    /// Textures seen from the side are filtered anisotropically; edges are made smooth (MSAA), if the GPU can.
+    pub fn refine(&self, anisotropic: bool, edges: bool) {
+        self.2.rough.store(!anisotropic, Ordering::Relaxed);
+        self.2.edges.store(edges, Ordering::Relaxed);
+    }
+
+    pub fn refined(&self) -> Refined {
+        Refined {
+            anisotropic: !self.2.rough.load(Ordering::Relaxed),
+            edges: self.2.edges.load(Ordering::Relaxed),
+        }
     }
 
     /// So many pictures are left out after each that is drawn, from the next one on: for who is too slow for all of them.
@@ -205,6 +228,7 @@ struct Awaited {
 }
 
 pub struct Renderer {
+    refined: Refined,
     /// Textures get smaller levels the game does not have.
     smooth: bool,
     /// How many pixels are drawn for one of the console's, each way; in a wide picture there are more from side to side.
@@ -420,7 +444,10 @@ impl Renderer {
         screens: Screens,
         hand: Hand,
     ) -> Renderer {
+        let refined = screens.refined();
+        painter.order(Order::Refine(refined));
         Renderer {
+            refined,
             smooth,
             scale,
             wider,
@@ -920,6 +947,11 @@ fn thick(a: &Out, b: &Out, width: f32, across: f32) -> [Out; 4] {
 impl Renderer {
     /// The next picture begins: what is wanted now is done from here on.
     fn begin(&mut self) {
+        let refined = self.screens.refined();
+        if refined != self.refined {
+            self.refined = refined;
+            self.order(Order::Refine(refined));
+        }
         let ((scale, smooth), wider) = (self.screens.wanted(), self.screens.wider());
         if (self.scale, self.wider) != (scale, wider) {
             if let (Way::Post(..), true) = (&self.painter, self.wider != wider) {

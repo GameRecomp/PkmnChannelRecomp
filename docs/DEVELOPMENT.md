@@ -27,6 +27,7 @@ optimised in them too.
 | `--sound <file>` | its sound as a WAV file |
 | `--user <folder>` | where the saved game is; without a window nowhere if not given |
 | `--scale <n>` | n times as many pixels each way (in the window as many as it has); `--scale 1920x1080`: as many as in a window of that size |
+| `--antialiasing` | edges are made smooth (in a window as the settings say) |
 | `--leave-out <n>` | so many pictures are left out after each, as where the GPU is too slow for all |
 | `--original` | textures as the console reads them |
 | `--wide` | a wide picture, 16 to 9: more is seen at the sides, nothing is stretched. F10 switches it. Places in a script stay parts of the picture, so others are there |
@@ -60,6 +61,8 @@ the player's folder, written when the menu is closed:
 | Setting | What |
 |---|---|
 | `fullscreen` | F11 |
+| `anisotropic_filtering` | textures seen from the side stay sharp (16 times) |
+| `antialiasing` | edges are made smooth: four samples for each pixel (MSAA). Not with OpenGL and in a browser: those cannot read the samples' depth, which the game copies |
 | `fps` | how many pictures a second the window shows: `unlimited` (each at once), `30`, `50`, `60`, `120`, or `vsync` (as the display takes them). The game makes 60 |
 | `show_speed`, `show_fps` | in a corner: how fast the game goes, in percent; how many pictures a second it shows |
 | `aspect` | `auto`: as wide as the window, from 4:3 to 32:9; `4:3`; `16:9`. F10 goes from one of the last two to the other |

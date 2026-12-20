@@ -183,6 +183,11 @@ impl Camera {
         self.screens.skip(pictures);
     }
 
+    /// Edges are made smooth.
+    pub fn antialiasing(&self, on: bool) {
+        self.screens.refine(true, on);
+    }
+
     /// Write the pictures whose time has come, as PPM.
     fn look(&mut self, machine: &mut Machine<Console>) -> Result<(), String> {
         let now = machine.now();

@@ -59,7 +59,11 @@ fn colour(in: Corner) -> @location(0) vec4<f32> {
 @fragment
 fn depth(in: Corner) -> @location(0) vec4<f32> {
   let size = vec2<f32>(textureDimensions(depths));
-  let z = u32(round(textureLoad(depths, vec2<i32>(in.uv * size), 0).r * 16777215.0));
+  return depth_as_bytes(textureLoad(depths, vec2<i32>(in.uv * size), 0).r);
+}
+
+fn depth_as_bytes(depth: f32) -> vec4<f32> {
+  let z = u32(round(depth * 16777215.0));
   let b = vec3<f32>(f32(z >> 16u), f32((z >> 8u) & 255u), f32(z & 255u)) / 255.0;
   switch copy.how.x {
     case 1u: { return vec4<f32>(b.x); }

@@ -45,6 +45,8 @@ pub struct Gpu {
     pub format: wgpu::TextureFormat,
     /// It draws on the processor.
     pub slow: bool,
+    /// It can draw with several samples for each pixel, and read their depth in a shader: OpenGL cannot.
+    pub samples: bool,
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
     /// How pictures come to the display without waiting for it.
@@ -116,6 +118,8 @@ impl Gpu {
             quiet: Arc::default(),
             format: config.format,
             slow: slow(&adapter),
+            samples: adapter.get_info().backend != wgpu::Backend::Gl
+                && adapter.get_downlevel_capabilities().shader_model >= wgpu::ShaderModel::Sm5,
             surface,
             config,
             at_once,

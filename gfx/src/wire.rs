@@ -8,7 +8,7 @@
 use crate::batch::{Batch, Piece};
 use crate::paint::{Look, Order, Part, Step, UNIFORMS};
 use crate::quick::Map;
-use crate::render::USUAL;
+use crate::render::{Refined, USUAL};
 use crate::texture::Reading;
 use crate::transform::{Matrices, Out, Settings};
 use crate::vertex::Vertex;
@@ -186,6 +186,9 @@ impl Writer {
             }
             Order::Field(address) => self.out.extend([8, *address]),
             Order::Wider(wider) => self.out.extend([9, wider.to_bits()]),
+            Order::Refine(r) => self
+                .out
+                .extend([10, u32::from(r.anisotropic) | u32::from(r.edges) << 1]),
         }
         None
     }
@@ -389,6 +392,13 @@ impl Reader {
                 7 => Order::Size(w.three::<2>().map(f32::from_bits)),
                 8 => Order::Field(w.one()),
                 9 => Order::Wider(f32::from_bits(w.one())),
+                10 => {
+                    let bits = w.one();
+                    Order::Refine(Refined {
+                        anisotropic: bits & 1 != 0,
+                        edges: bits & 2 != 0,
+                    })
+                }
                 n => unreachable!("{n} is no order"),
             };
             then(order, asked);

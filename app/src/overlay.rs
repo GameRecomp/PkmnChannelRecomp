@@ -485,6 +485,8 @@ impl Pen {
                 (words::RESOLUTION, value)
             }
             Row::Smooth => (words::SMOOTH, on(s.smooth_textures)),
+            Row::Anisotropic => (words::ANISOTROPIC, on(s.anisotropic_filtering)),
+            Row::Antialiasing => (words::ANTIALIASING, on(s.antialiasing)),
             Row::Rate => {
                 let value = match (s.fps, s.fps.most()) {
                     (_, Some(most)) => most.to_string(),

@@ -34,6 +34,8 @@ words! {
     SHAPE: "Format", "Format", "Format", "Formato", "Formato";
     RESOLUTION: "Resolution", "Auflösung", "Résolution", "Resolución", "Risoluzione";
     SMOOTH: "Smooth small textures", "Kleine Texturen glätten", "Lisser les petites textures", "Suavizar texturas pequeñas", "Ammorbidisci texture piccole";
+    ANISOTROPIC: "Anisotropic filtering", "Anisotrope Filterung", "Filtrage anisotrope", "Filtrado anisotrópico", "Filtro anisotropico";
+    ANTIALIASING: "Antialiasing", "Kantenglättung", "Anticrénelage", "Antialiasing", "Antialiasing";
     RATE: "Pictures a second", "Bilder pro Sekunde", "Images par seconde", "Imágenes por segundo", "Immagini al secondo";
     UNLIMITED: "unlimited", "unbegrenzt", "illimité", "sin límite", "illimitate";
     VSYNC: "VSync", "VSync", "VSync", "VSync", "VSync";
