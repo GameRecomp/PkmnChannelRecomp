@@ -1,9 +1,9 @@
 # Plan
 
-**Where it stands (2026-12-19):** M0 to M4 are done, M5 to M7 work as far as the game was played. With graphics, sound, the memory
-card and the clock it was run, by a script, from the logos through the title, the menu, formatting the card, the opening and the professor to the
-end of the first episode, and from there, step by step, through the report, saving it and loading it again, into the room with the partner and to
-the channels of the first day. Not yet seen: the later days, a real GPU, a sound device, a gamepad.
+**Where it stands (2026-12-20):** M0 to M4 are done, and of M5 to M7 everything that is known to be needed. Played step by step, without a window: the
+logos, the title, formatting the card, the opening, the professor's tutorial, the room with the partner, its wishes, the Pkmn pad, reports saved and
+loaded, the channels of the first two days, among them shopping and the quiz. No fault so far. Not yet seen: the places outside, the painting
+program, the Pkmn mini, the later days; a real GPU, a sound device and a gamepad. Next: playing on, by hand.
 
 ## Goals
 
@@ -45,7 +45,9 @@ the channels of the first day. Not yet seen: the later days, a real GPU, a sound
 - [ ] **M7 Saving**
   - [x] a memory card as a file, formatted by the game; the clock, from the system's
   - [x] saved and loaded; the settings memory kept; the language is the system's, or an option
-- [ ] **M8 Played through**: by hand, in every language; speed
+- [ ] **M8 Played through**: by hand, in every language
+  - [x] German up to the title's menu, English into the second day
+  - [ ] the rest of the game; French, Spanish, Italian
 - [ ] **M9 Release**
   - [x] packages for three systems, made by a tag; the image is found beside the program
   - [ ] tried on Windows, macOS and ARM64, which are only built and tested without the game so far

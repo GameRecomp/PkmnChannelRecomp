@@ -12,6 +12,8 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  # (Line numbers are for who develops: they are nine tenths of the file.)
+  CARGO_PROFILE_RELEASE_STRIP: debuginfo
 
 jobs:
   package:
