@@ -22,6 +22,7 @@ optimised in them too.
 | `--input '5:start 7.5:a'` | what the player does, in a window too: seconds and buttons (or `stick-left` and so on, or `click@320,240` and `move@320,240` in a picture of 640 by 480), each held for 0.2 s, or as long as `146:start*2.5` says; `31:drag@200,240,400,240*0.5` drags the pointer |
 | `--screenshot '5:a.ppm 7.5:b.ppm'` | pictures of such a run; only what is near one is drawn |
 | `--film 12.5:60:folder` | every field from then on, so many, as pictures with numbers: to look for what flickers |
+| `--steps` | after `--headless <seconds>` the run goes on by lines of the standard input, below |
 | `--sound <file>` | its sound as a WAV file |
 | `--user <folder>` | where the memory card is; without a window nowhere if not given |
 | `--scale <n>` | n times as many pixels each way (in the window 2 with a GPU, else 1) |
@@ -62,6 +63,12 @@ In the window the card is `memory-card-a.raw` in `~/.local/share/pkmnchannelreco
 Use `--user target/try` for trials.
 
 Translated code is made again by itself when the lifter's sources change.
+
+**Played step by step**: with `--steps` each line says what is pressed now, how many seconds then pass, and where a picture of the end
+goes: `click@320,240 a*0.5 2.5 target/a.ppm`. `end`, or the end of the input, ends the run, which then tells the same play as a script for
+`--input`. The card is kept after each line. A pipe (`mkfifo`) as the input lets somebody look at a picture before the next line.
+
+**What a scene needs** of what games seldom use (fog, indirect textures, copies of depth ...) is told at the end of a run: `seldom used`.
 
 A run without a window is the same each time, so two of them can be compared by their dumps.
 

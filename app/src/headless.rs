@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: MIT
 //! A run without a window, for trials: so many seconds of the console's time, as fast as it goes.
 
-use crate::game::Patches;
+use crate::game::{keep_card, Patches};
 use crate::pointer::Pointer;
 use crate::sound::wav;
 use rc_gfx::{Hand, Renderer, Screens};
 use rc_hw::{button, Console, Pad};
 use rc_platform::{wgpu, Button};
 use rc_runtime::{Machine, CLOCK};
+use std::io::BufRead;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -253,48 +254,124 @@ pub fn point(script: &[Press], from: u64, to: u64, pointer: &mut Pointer) {
     }
 }
 
-pub fn run(
-    machine: &mut Machine<Console>,
-    patches: &Patches,
-    seconds: f64,
-    script: &[Press],
-    mut camera: Option<Camera>,
-    sound: Option<&Path>,
-) -> Result<(), String> {
-    let began = Instant::now();
-    let (mut heard, mut rate) = (Vec::new(), 0);
-    let mut left = (seconds * CLOCK as f64) as u64;
-    while left > 0 {
-        // (Four times in a field: none is missed.)
-        let part = left.min(CLOCK / 240);
-        let now = machine.now();
-        let pad = pad(script, now);
-        if let Some(p) = &patches.pointer {
-            point(script, now, now + part, &mut p.borrow_mut());
-        }
-        machine
-            .devices()
-            .set_pads([Some(patches.pad(now, pad)), None, None, None]);
-        if let Err(fault) = machine.run(part) {
-            report(machine, began);
-            return Err(format!("{fault}{}", registers(machine)));
-        }
-        left -= part;
-        // (Taken in any case, or it would be kept for nothing.)
-        let (samples, now) = machine.devices().take_sound();
-        if sound.is_some() {
-            heard.extend(samples);
-            rate = now;
-        }
-        if let Some(c) = &mut camera {
-            c.look(machine)?;
+/// A run without a window, as far as it has come.
+pub struct Run<'a> {
+    pub machine: &'a mut Machine<Console>,
+    pub patches: &'a Patches,
+    pub script: Vec<Press>,
+    pub camera: Option<Camera>,
+    /// What was heard, if it is wanted, and how many pairs of samples a second.
+    pub heard: Option<Vec<i16>>,
+    pub rate: u32,
+    began: Instant,
+}
+
+impl<'a> Run<'a> {
+    pub fn new(
+        machine: &'a mut Machine<Console>,
+        patches: &'a Patches,
+        script: Vec<Press>,
+        camera: Option<Camera>,
+        sound: bool,
+    ) -> Run<'a> {
+        Run {
+            machine,
+            patches,
+            script,
+            camera,
+            heard: sound.then(Vec::new),
+            rate: 0,
+            began: Instant::now(),
         }
     }
-    if let Some(path) = sound {
-        std::fs::write(path, wav(&heard, rate)).map_err(|e| format!("{}: {e}", path.display()))?;
+
+    /// So many seconds of the console's time.
+    pub fn go(&mut self, seconds: f64) -> Result<(), String> {
+        let machine = &mut *self.machine;
+        let mut left = (seconds * CLOCK as f64) as u64;
+        while left > 0 {
+            // (Four times in a field: none is missed.)
+            let part = left.min(CLOCK / 240);
+            let now = machine.now();
+            let pad = pad(&self.script, now);
+            if let Some(p) = &self.patches.pointer {
+                point(&self.script, now, now + part, &mut p.borrow_mut());
+            }
+            let pad = self.patches.pad(now, pad);
+            machine.devices().set_pads([Some(pad), None, None, None]);
+            if let Err(fault) = machine.run(part) {
+                report(machine, self.began);
+                return Err(format!("{fault}{}", registers(machine)));
+            }
+            left -= part;
+            // (Taken in any case, or it would be kept for nothing.)
+            let (samples, now) = machine.devices().take_sound();
+            if let Some(heard) = &mut self.heard {
+                heard.extend(samples);
+                self.rate = now;
+            }
+            if let Some(c) = &mut self.camera {
+                c.look(machine)?;
+            }
+        }
+        Ok(())
     }
-    report(machine, began);
-    Ok(())
+
+    /// Played step by step: each line of `lines` has what is pressed from now on, how many seconds then pass, and where
+    /// a picture of the end goes: `click@320,240 2.5 a.ppm`. `end` is the last one. The card is kept after each in `user`.
+    /// What was played is given back as a script for `--input`.
+    pub fn steps(&mut self, lines: impl BufRead, user: Option<&Path>) -> Result<String, String> {
+        let mut played = String::new();
+        for line in lines.lines() {
+            let line = line.map_err(|e| e.to_string())?;
+            if line.trim() == "end" {
+                break;
+            }
+            let now = self.machine.now();
+            // (Rounded up, as it is written: what is in the past is not pressed.)
+            let at = (now as f64 / CLOCK as f64 * 1000.0).ceil() / 1000.0;
+            let Some((presses, seconds, picture)) = step(&line, at) else {
+                eprintln!("[step] not understood: {line}");
+                continue;
+            };
+            self.script = script(&presses).expect("`step` has looked");
+            played.push_str(&presses);
+            if let (Some(path), Some(c)) = (picture, &mut self.camera) {
+                let end = now + (seconds * CLOCK as f64) as u64;
+                c.shots.push((end, path));
+            }
+            self.go(seconds)?;
+            keep_card(self.machine, user)?;
+            let at = self.machine.now() as f64 / CLOCK as f64;
+            eprintln!("[step] {at:.2} s");
+        }
+        Ok(played)
+    }
+
+    pub fn end(&mut self, sound: Option<&Path>) -> Result<(), String> {
+        if let (Some(path), Some(heard)) = (sound, &self.heard) {
+            std::fs::write(path, wav(heard, self.rate))
+                .map_err(|e| format!("{}: {e}", path.display()))?;
+        }
+        report(self.machine, self.began);
+        Ok(())
+    }
+}
+
+/// A line of [`Run::steps`] at this time: the script, the seconds, the picture.
+fn step(line: &str, at: f64) -> Option<(String, f64, Option<PathBuf>)> {
+    let mut presses = String::new();
+    let mut words = line.split_whitespace();
+    let seconds = loop {
+        let word = words.next()?;
+        match word.parse::<f64>() {
+            Ok(s) => break s,
+            Err(_) => presses.push_str(&format!("{at:.3}:{word} ")),
+        }
+    };
+    let picture = words.next().map(PathBuf::from);
+    let whole = words.next().is_none() && (0.0..=3600.0).contains(&seconds);
+    (whole && script(&presses).is_some()).then_some((presses, seconds, picture))
 }
 
 fn report(machine: &mut Machine<Console>, began: Instant) {
@@ -312,6 +389,9 @@ fn report(machine: &mut Machine<Console>, began: Instant) {
         c.draws,
         c.vertices
     );
+    if !console.gx.seldom.is_empty() {
+        eprintln!("seldom used: {:?}", console.gx.seldom);
+    }
     eprintln!("graphics commands: {}", console.gx.state());
     eprintln!("on the screen: {:?}", console.picture());
 }
@@ -361,5 +441,14 @@ mod tests {
         assert_eq!(pad(&s, CLOCK).stick, [28, 228]);
         assert!(script("1:nothing").is_none());
         assert!(script("-1:a").is_none());
+    }
+
+    #[test]
+    fn a_step_is_read() {
+        let (presses, seconds, picture) = step("a*0.5 click@3,4 2.5 b.ppm", 7.0).unwrap();
+        assert_eq!(presses, "7.000:a*0.5 7.000:click@3,4 ");
+        assert_eq!((seconds, picture), (2.5, Some("b.ppm".into())));
+        assert!(step("1", 0.0).is_some());
+        assert!(step("a", 0.0).is_none() && step("what 1", 0.0).is_none());
     }
 }

@@ -23,6 +23,7 @@ usage: pkmnchannel [options] <disc image>
   --headless <seconds>         run without a window for so many seconds of the console's time
   --input <script>             the player in trials, as '5:start 7.5:a 9:click@320,240 12:start*2.5 15:drag@320,240,420,240'
   --screenshot <list>          pictures of such a run, as '5:a.ppm 7.5:b.ppm'
+  --steps                      then play on by lines of the input, as 'click@320,240 2.5 a.ppm'
   --draw                       draw every picture of such a run, to measure
   --sound <file>               the sound of such a run as a WAV file
   --film <from:count:folder>   pictures of such a run one after the other, as '12.5:60:target/film'
@@ -46,6 +47,7 @@ struct Arguments {
     scale: Option<u32>,
     sound: Option<PathBuf>,
     draw: bool,
+    steps: bool,
     film: Option<headless::Film>,
 }
 
@@ -71,6 +73,7 @@ fn arguments() -> Option<Arguments> {
         scale: None,
         sound: None,
         draw: false,
+        steps: false,
         film: None,
     };
     let mut args = std::env::args_os().skip(1);
@@ -86,6 +89,7 @@ fn arguments() -> Option<Arguments> {
             Some("--input") => a.script = headless::script(args.next()?.to_str()?)?,
             Some("--screenshot") => a.shots = headless::shots(args.next()?.to_str()?)?,
             Some("--film") => a.film = Some(headless::film(args.next()?.to_str()?)?),
+            Some("--steps") => a.steps = true,
             Some("--draw") => a.draw = true,
             Some("--sound") => a.sound = Some(args.next()?.into()),
             Some("--scale") => {
@@ -124,7 +128,7 @@ fn run(a: &Arguments) -> Result<(), Box<dyn std::error::Error>> {
         )?);
     };
     let (mut machine, patches) = game::start(&a.options)?;
-    let camera = if a.shots.is_empty() && !a.draw && a.film.is_none() {
+    let camera = if a.shots.is_empty() && !a.steps && !a.draw && a.film.is_none() {
         None
     } else {
         let (shots, scale) = (a.shots.clone(), a.scale.unwrap_or(1));
@@ -137,14 +141,15 @@ fn run(a: &Arguments) -> Result<(), Box<dyn std::error::Error>> {
             !a.options.original,
         )?)
     };
-    let ended = headless::run(
-        &mut machine,
-        &patches,
-        seconds,
-        &a.script,
-        camera,
-        a.sound.as_deref(),
-    );
+    let script = a.script.clone();
+    let mut run = headless::Run::new(&mut machine, &patches, script, camera, a.sound.is_some());
+    let ended = run.go(seconds).and_then(|()| {
+        if a.steps {
+            let played = run.steps(std::io::stdin().lock(), a.options.user.as_deref())?;
+            eprintln!("played: {played}");
+        }
+        run.end(a.sound.as_deref())
+    });
     game::keep_card(&mut machine, a.options.user.as_deref())?;
     if let Some(path) = &a.dump {
         let mut memory = vec![0; rc_runtime::RAM_SIZE as usize];

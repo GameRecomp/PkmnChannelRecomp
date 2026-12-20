@@ -4,6 +4,7 @@
 //! the game waits for (tokens, "all is drawn") is answered as soon as it is read.
 
 use rc_runtime::{physical, Ram};
+use std::collections::BTreeMap;
 
 /// Control register of the command processor: read commands; stop at the breakpoint; its interrupt.
 const READING: u16 = 1;
@@ -102,6 +103,8 @@ pub struct Gx {
     pub state: State,
     pub drawer: Option<Box<dyn Drawer>>,
     pub counts: Counts,
+    /// What was used that games seldom do, and how often: for who looks what a scene needs.
+    pub seldom: BTreeMap<&'static str, u32>,
     control: u16,
     stopped: bool,
     regs: [u16; 0x40],
@@ -120,6 +123,7 @@ impl Default for Gx {
             state: State::default(),
             drawer: None,
             counts: Counts::default(),
+            seldom: BTreeMap::new(),
             control: 0,
             stopped: false,
             regs: [0; 0x40],
@@ -347,6 +351,7 @@ impl Gx {
                 }
                 self.counts.draws += 1;
                 self.counts.vertices += count;
+                self.notice();
                 if let Some(d) = self.drawer.as_mut().filter(|_| count > 0) {
                     let what = Draw {
                         primitive: b[0] & 0xf8,
@@ -420,11 +425,37 @@ impl Gx {
             }
             0x52 => {
                 self.counts.copied += 1;
+                if self.state.bp[0x43] & 7 == 3 {
+                    *self.seldom.entry("copies of depth").or_default() += 1;
+                }
                 if let Some(d) = &mut self.drawer {
                     d.copy(ram, &self.state, v);
                 }
             }
             _ => {}
+        }
+    }
+
+    /// Look whether a draw uses something that is seldom used.
+    fn notice(&mut self) {
+        let bp = &self.state.bp;
+        let stages = (bp[0] >> 10 & 15) as usize + 1;
+        for (what, used) in [
+            ("fog", bp[0xf1] >> 21 & 7 != 0),
+            (
+                "indirect textures",
+                bp[0] >> 16 & 7 != 0 && bp[0x10..0x10 + stages].iter().any(|s| *s != 0),
+            ),
+            ("depth from a texture", bp[0xf5] >> 2 & 3 != 0),
+            ("a constant alpha", bp[0x42] & 0x100 != 0),
+            (
+                "logical operations",
+                bp[0x41] & 3 == 2 && !matches!(bp[0x41] >> 12 & 15, 0 | 3 | 5),
+            ),
+        ] {
+            if used {
+                *self.seldom.entry(what).or_default() += 1;
+            }
         }
     }
 
