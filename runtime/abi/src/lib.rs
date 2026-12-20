@@ -145,10 +145,13 @@ pub struct Cpu {
     pub pipe: *mut Pipe,
 }
 
-/// Where the fields are, for code that is made.
+/// Where the fields are, for code that is made. That runs where a pointer has 64 bits; where it is made one may have 32, in
+/// a browser, so what comes after a pointer is counted here.
 pub mod at {
-    use super::{Cpu, Pipe};
-    use std::mem::offset_of;
+    use super::{Cpu, Helpers, Pipe};
+    use std::mem::{offset_of, size_of};
+
+    const POINTER: i32 = 8;
 
     pub const GPR: i32 = offset_of!(Cpu, gpr) as i32;
     pub const FPR: i32 = offset_of!(Cpu, fpr) as i32;
@@ -158,7 +161,7 @@ pub mod at {
     pub const CTR: i32 = offset_of!(Cpu, ctr) as i32;
     pub const MSR: i32 = offset_of!(Cpu, msr) as i32;
     pub const PENDING: i32 = offset_of!(Cpu, pending) as i32;
-    pub const PIPE: i32 = offset_of!(Cpu, pipe) as i32;
+    pub const PIPE: i32 = HELPERS + 2 * POINTER;
     pub const PIPE_COUNT: i32 = offset_of!(Pipe, count) as i32;
     pub const PIPE_BYTES: i32 = offset_of!(Pipe, bytes) as i32;
     pub const CA: i32 = offset_of!(Cpu, ca) as i32;
@@ -166,7 +169,25 @@ pub mod at {
     pub const CYCLES: i32 = offset_of!(Cpu, cycles) as i32;
     pub const ASKS: i32 = offset_of!(Cpu, asks) as i32;
     pub const SPR: i32 = offset_of!(Cpu, spr) as i32;
-    pub const HELPERS: i32 = offset_of!(Cpu, helpers) as i32;
+    pub const HELPERS: i32 = (SPR + 4 * 1024 + POINTER - 1) / POINTER * POINTER;
+    /// Of the helpers.
+    pub const READ: i32 = 0;
+    pub const WRITE: i32 = POINTER;
+    pub const PIPE_FULL: i32 = 2 * POINTER;
+    pub const FUSED: i32 = 3 * POINTER;
+    pub const INTERPRET: i32 = 4 * POINTER;
+
+    // Wherever such code can run it is as the compiler has it.
+    const _: () = assert!(
+        size_of::<usize>() != POINTER as usize
+            || offset_of!(Cpu, helpers) == HELPERS as usize
+                && offset_of!(Cpu, pipe) == PIPE as usize
+                && offset_of!(Helpers, read) == READ as usize
+                && offset_of!(Helpers, write) == WRITE as usize
+                && offset_of!(Helpers, pipe) == PIPE_FULL as usize
+                && offset_of!(Helpers, fused) == FUSED as usize
+                && offset_of!(Helpers, interpret) == INTERPRET as usize
+    );
 }
 
 impl Default for Cpu {

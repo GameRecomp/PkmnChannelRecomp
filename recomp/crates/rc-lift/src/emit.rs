@@ -6,11 +6,10 @@ use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{types, AbiParam, Block, InstBuilder, SigRef, Signature, Value};
 use cranelift_codegen::isa::CallConv;
 use cranelift_frontend::{FunctionBuilder, Switch};
-use rc_abi::{asks, at, msr, spr, Helpers};
+use rc_abi::{asks, at, msr, spr};
 use rc_discover::{flow, Function};
 use rc_ppc::{Ins, Op};
 use std::collections::{BTreeSet, HashMap};
-use std::mem::offset_of;
 
 pub struct Emitter<'a, 'b> {
     pub b: &'a mut FunctionBuilder<'b>,
@@ -417,11 +416,9 @@ impl Emitter<'_, '_> {
         }
     }
 
-    fn helper(&mut self, offset: usize) -> Value {
+    fn helper(&mut self, offset: i32) -> Value {
         let table = self.load_state(types::I64, at::HELPERS);
-        self.b
-            .ins()
-            .load(types::I64, trusted(), table, offset as i32)
+        self.b.ins().load(types::I64, trusted(), table, offset)
     }
 
     /// Let the interpreter do it. Afterwards nothing is known.
@@ -435,7 +432,7 @@ impl Emitter<'_, '_> {
     pub fn call_interpreter(&mut self, i: Ins, pc: u32) {
         let pc = self.number(pc);
         self.store_state(pc, at::PC);
-        let f = self.helper(offset_of!(Helpers, interpret));
+        let f = self.helper(at::INTERPRET);
         let word = self.number(i.0);
         let args = [self.cpu, word];
         self.b
@@ -444,7 +441,7 @@ impl Emitter<'_, '_> {
     }
 
     pub fn call_read(&mut self, addr: Value, size: u32) -> Value {
-        let f = self.helper(offset_of!(Helpers, read));
+        let f = self.helper(at::READ);
         let size = self.number(size);
         let args = [self.cpu, addr, size];
         let call = self.b.ins().call_indirect(self.signatures.read, f, &args);
@@ -452,21 +449,21 @@ impl Emitter<'_, '_> {
     }
 
     pub fn call_write(&mut self, addr: Value, size: u32, v: Value) {
-        let f = self.helper(offset_of!(Helpers, write));
+        let f = self.helper(at::WRITE);
         let size = self.number(size);
         let args = [self.cpu, addr, size, v];
         self.b.ins().call_indirect(self.signatures.write, f, &args);
     }
 
     pub fn call_pipe(&mut self) {
-        let f = self.helper(offset_of!(Helpers, pipe));
+        let f = self.helper(at::PIPE_FULL);
         let args = [self.cpu];
         self.b.ins().call_indirect(self.signatures.pipe, f, &args);
     }
 
     /// `x * y + z` of doubles, rounded once.
     pub fn call_fused(&mut self, args: [Value; 3]) -> Value {
-        let f = self.helper(offset_of!(Helpers, fused));
+        let f = self.helper(at::FUSED);
         let call = self.b.ins().call_indirect(self.signatures.fused, f, &args);
         self.b.inst_results(call)[0]
     }
