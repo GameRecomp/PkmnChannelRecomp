@@ -130,6 +130,25 @@ fn single_results_are_in_both_halves() {
 }
 
 #[test]
+fn nothing_left_over_is_negated_too() {
+    let (mut c, mut m) = machine();
+    c.set_f(1, 0, 1.0);
+    c.set_f(3, 0, 1.0);
+    // fnmsub and fnmsubs f6 = -(f1 * f3 - f2), fnmadd and fnmadds f6 = -(f1 * f3 + f2)
+    for (b, word) in [
+        (1.0, 0xfcc1_10fc),
+        (1.0, 0xecc1_10fc),
+        (-1.0, 0xfcc1_10fe),
+        (-1.0, 0xecc1_10fe),
+    ] {
+        c.set_f(2, 0, b);
+        c.set_f(6, 0, 5.0);
+        run_all(&mut c, &mut m, &[word]);
+        assert_eq!(c.f(6, 0).to_bits(), (-0f64).to_bits(), "{word:08x}");
+    }
+}
+
+#[test]
 fn conversion_to_integers() {
     let (mut c, mut m) = machine();
     for (v, want) in [

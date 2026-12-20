@@ -5,6 +5,12 @@ use crate::Bus;
 use rc_abi::{cr, spr, Cpu};
 use rc_ppc::{Ins, Op};
 
+/// The sign is changed after the rounding. The compiler must not see both at once: for ARM it makes one instruction
+/// of them that changes the signs before, and then nothing left over is 0 instead of -0.
+fn negated(v: f64) -> f64 {
+    -std::hint::black_box(v)
+}
+
 /// Run `i` if it is one of these.
 pub fn run(cpu: &mut Cpu, bus: &mut dyn Bus, i: Ins, op: Op) -> bool {
     use Op::*;
@@ -32,8 +38,8 @@ pub fn run(cpu: &mut Cpu, bus: &mut dyn Bus, i: Ins, op: Op) -> bool {
         Fdiv => [a0 / b0, a1_of(cpu, d)],
         Fmadd => [a0.mul_add(c0, b0), a1_of(cpu, d)],
         Fmsub => [a0.mul_add(c0, -b0), a1_of(cpu, d)],
-        Fnmadd => [-a0.mul_add(c0, b0), a1_of(cpu, d)],
-        Fnmsub => [-a0.mul_add(c0, -b0), a1_of(cpu, d)],
+        Fnmadd => [negated(a0.mul_add(c0, b0)), a1_of(cpu, d)],
+        Fnmsub => [negated(a0.mul_add(c0, -b0)), a1_of(cpu, d)],
         Frsqrte => [1.0 / b0.sqrt(), a1_of(cpu, d)],
         PsAdd => both(a0 + b0, a1 + b1),
         PsSub => both(a0 - b0, a1 - b1),
