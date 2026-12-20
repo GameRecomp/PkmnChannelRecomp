@@ -14,6 +14,7 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 flate2.workspace = true
 js-sys.workspace = true
+p256 = { version = "0.13", default-features = false, features = ["ecdsa"] }
 rc-disc.workspace = true
 rc-lift.workspace = true
 rc-manifest.workspace = true

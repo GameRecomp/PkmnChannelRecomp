@@ -117,6 +117,24 @@ impl Gpu {
         })
     }
 
+    /// The window has another surface (an Android app that was away gets a new one).
+    ///
+    /// # Safety
+    /// As for [`Gpu::new`].
+    #[cfg(target_os = "android")]
+    pub(crate) unsafe fn renew(
+        &mut self,
+        instance: &wgpu::Instance,
+        window: wgpu::SurfaceTargetUnsafe,
+    ) -> Result<(), String> {
+        // SAFETY: the window outlives the surface (the caller's promise).
+        let surface = unsafe { instance.create_surface_unsafe(window) };
+        self.surface = surface.map_err(|e| format!("the window's surface: {e}"))?;
+        self.configure();
+        Ok(())
+    }
+
+    #[cfg(not(target_os = "horizon"))]
     pub(crate) fn resize(&mut self, size: (u32, u32)) {
         if size.0 > 0 && size.1 > 0 && size != (self.config.width, self.config.height) {
             (self.config.width, self.config.height) = size;
@@ -139,6 +157,8 @@ impl Gpu {
                 Ok(None)
             }
             T::Timeout | T::Occluded => Ok(None),
+            // (It comes back with `renew`.)
+            T::Lost if cfg!(target_os = "android") => Ok(None),
             T::Lost => Err("the window's surface was lost".into()),
             T::Validation => Err("the window's surface is not valid".into()),
         }
@@ -156,6 +176,8 @@ impl Gpu {
 pub(crate) fn ways() -> Vec<wgpu::Backends> {
     match wgpu::Backends::from_env() {
         Some(chosen) => vec![chosen],
+        // An Android window takes one way at a time: OpenGL ES fails where Vulkan has only been tried.
+        None if cfg!(target_os = "android") => vec![wgpu::Backends::VULKAN, wgpu::Backends::GL],
         None if cfg!(debug_assertions) => vec![wgpu::Backends::GL, wgpu::Backends::all()],
         None => vec![wgpu::Backends::all()],
     }

@@ -116,9 +116,12 @@ impl Manifest {
     }
 
     /// Pkmn Channel's.
-    pub fn pkmn_channel() -> Manifest {
-        Manifest::parse(include_str!("../../../../games/pkmnchannel/game.toml"))
-            .expect("the manifest in the repository (a test reads it)")
+    pub fn pkmn_channel() -> &'static Manifest {
+        static READ: std::sync::OnceLock<Manifest> = std::sync::OnceLock::new();
+        READ.get_or_init(|| {
+            Manifest::parse(include_str!("../../../../games/pkmnchannel/game.toml"))
+                .expect("the manifest in the repository (a test reads it)")
+        })
     }
 
     /// The version with these letters on its disc.

@@ -12,7 +12,7 @@ publish.workspace = true
 rc-abi.workspace = true
 rc-interp.workspace = true
 
-[target.'cfg(not(target_family = "wasm"))'.dependencies]
+[target.'cfg(not(any(target_family = "wasm", target_os = "horizon")))'.dependencies]
 memmap2.workspace = true
 
 [dev-dependencies]

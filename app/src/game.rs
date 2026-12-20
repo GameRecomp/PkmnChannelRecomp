@@ -201,7 +201,7 @@ pub fn prepare(o: &Options, told: Told<'_>) -> Result<(), Wrong> {
 
 /// Where the translated code of a version is.
 fn folder(o: &Options, variant: &Variant) -> PathBuf {
-    let game = Manifest::pkmn_channel().game.id;
+    let game = &Manifest::pkmn_channel().game.id;
     o.generated.join(game).join(&variant.id)
 }
 

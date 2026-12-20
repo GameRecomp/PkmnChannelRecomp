@@ -178,7 +178,7 @@ fn display(window: &Window) -> Option<Box<dyn WgpuHasDisplayHandle>> {
 }
 
 /// The device for a window, by the first way that has one.
-fn graphics(window: &Window) -> Result<Gpu, String> {
+fn graphics(window: &Window) -> Result<(wgpu::Instance, Gpu), String> {
     let mut failed = String::new();
     for way in crate::gpu::ways() {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
@@ -193,7 +193,7 @@ fn graphics(window: &Window) -> Result<Gpu, String> {
                 .and_then(|t| Gpu::new(&instance, t, window.inner.size_in_pixels()))
         };
         match gpu {
-            Ok(gpu) => return Ok(gpu),
+            Ok(gpu) => return Ok((instance, gpu)),
             Err(e) => failed = e,
         }
     }
@@ -202,6 +202,11 @@ fn graphics(window: &Window) -> Result<Gpu, String> {
 
 /// Open the window and show `stage` until it ends or the player closes the window.
 pub fn run(options: &WindowOptions, stage: &mut dyn Stage) -> Result<(), String> {
+    if crate::MOBILE {
+        // The button "back" is a key, and the screen stays on its side.
+        sdl3::hint::set("SDL_ANDROID_TRAP_BACK_BUTTON", "1");
+        sdl3::hint::set("SDL_ORIENTATIONS", "LandscapeLeft LandscapeRight");
+    }
     let sdl = sdl3::init().map_err(|e| format!("SDL3: {e}"))?;
     let video = sdl.video().map_err(|e| format!("SDL3's video: {e}"))?;
     // Kept for as long as the window is there: without it no gamepad is reported.
@@ -211,7 +216,7 @@ pub fn run(options: &WindowOptions, stage: &mut dyn Stage) -> Result<(), String>
         .ok();
     let mut builder = video.window(&options.title, options.width, options.height);
     builder.position_centered().resizable().high_pixel_density();
-    if options.fullscreen {
+    if options.fullscreen || crate::MOBILE {
         builder.fullscreen();
     }
     let inner = builder.build().map_err(|e| format!("the window: {e}"))?;
@@ -223,7 +228,10 @@ pub fn run(options: &WindowOptions, stage: &mut dyn Stage) -> Result<(), String>
         rumbles: false,
         files: channel(),
     };
-    let mut gpu = graphics(&window)?;
+    #[cfg_attr(not(target_os = "android"), allow(unused_variables))]
+    let (instance, mut gpu) = graphics(&window)?;
+    #[cfg(target_os = "android")]
+    let mut drawn_on = super::android::surface(&window.inner);
     let mut pump = sdl
         .event_pump()
         .map_err(|e| format!("SDL3's events: {e}"))?;
@@ -265,6 +273,25 @@ pub fn run(options: &WindowOptions, stage: &mut dyn Stage) -> Result<(), String>
         }
         while let Ok(e) = window.files.1.try_recv() {
             stage.event(&e);
+        }
+        #[cfg(target_os = "android")]
+        {
+            let Some(there) = super::android::surface(&window.inner) else {
+                // Away: there is nothing to draw on.
+                std::thread::sleep(Duration::from_millis(20));
+                continue;
+            };
+            if drawn_on != Some(there) {
+                let target = wgpu::SurfaceTargetUnsafe::from_display_and_window;
+                // SAFETY: as in `graphics`.
+                unsafe {
+                    let target = target(&window.inner, &window.inner)
+                        .map_err(|e| format!("the window's handle: {e}"))?;
+                    gpu.renew(&instance, target)?;
+                }
+                drawn_on = Some(there);
+                lost = true;
+            }
         }
         let size = window.inner.size_in_pixels();
         // (While it is pulled, it has another size all the time: some of them are enough.)

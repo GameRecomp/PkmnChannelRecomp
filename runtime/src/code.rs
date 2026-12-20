@@ -12,7 +12,7 @@ pub struct Code {
     base: u32,
     table: Vec<Option<Lifted>>,
     /// What the table points into, if it is ours.
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(not(any(target_family = "wasm", target_os = "horizon")))]
     _memory: Option<memmap2::Mmap>,
 }
 
@@ -21,7 +21,7 @@ impl Code {
     ///
     /// # Safety
     /// `code` must be what `rc-lift` made for this machine, and the entries its own.
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(not(any(target_family = "wasm", target_os = "horizon")))]
     pub unsafe fn new(entries: &[(u32, u32)], code: &[u8]) -> Result<Code, String> {
         if entries.is_empty() {
             return Ok(Code::default());
@@ -62,7 +62,7 @@ impl Code {
         Ok(Code {
             base,
             table,
-            #[cfg(not(target_family = "wasm"))]
+            #[cfg(not(any(target_family = "wasm", target_os = "horizon")))]
             _memory: None,
         })
     }

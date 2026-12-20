@@ -10,7 +10,7 @@ use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
-const GCZ: u32 = 0xb10b_c001;
+pub const GCZ: u32 = 0xb10b_c001;
 const PLAIN: u64 = 1 << 63;
 const HEADER: u64 = 32;
 

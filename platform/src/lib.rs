@@ -6,16 +6,24 @@
 
 mod event;
 mod gpu;
-#[cfg(target_family = "wasm")]
+#[cfg(target_os = "horizon")]
+pub mod horizon;
+#[cfg(any(target_os = "horizon", target_family = "wasm"))]
 mod names;
-#[cfg(not(target_family = "wasm"))]
+#[cfg(not(any(target_os = "horizon", target_family = "wasm")))]
 mod sdl;
 #[cfg(target_family = "wasm")]
 mod web;
 
 pub use event::{Button, Event, GamepadAxis, GamepadButton, Key, Modifiers};
 pub use gpu::{offscreen, Frame, Gpu, Quiet};
-#[cfg(not(target_family = "wasm"))]
+#[cfg(target_os = "horizon")]
+pub use horizon::{languages, local_time, message, run, Audio, Window};
+#[cfg(target_os = "android")]
+pub use sdl::android;
+#[cfg(target_os = "ios")]
+pub use sdl::begin;
+#[cfg(not(any(target_os = "horizon", target_family = "wasm")))]
 pub use sdl::{languages, local_time, message, run, Audio, Window};
 /// The clock that only goes on: the system's, or the browser's.
 #[cfg(not(target_family = "wasm"))]
@@ -28,6 +36,22 @@ pub use web::{
 pub use web_time::Instant;
 /// wgpu as this crate uses it, so that the stages draw with the same version.
 pub use wgpu;
+
+/// A phone or a tablet, or a console: the program has the whole screen, and stands still while it is away.
+pub const MOBILE: bool = cfg!(any(
+    target_os = "android",
+    target_os = "ios",
+    target_os = "horizon"
+));
+
+/// A file the player has chosen, also one that is another app's.
+#[cfg(target_os = "android")]
+pub use sdl::android::open;
+
+#[cfg(not(any(target_os = "android", target_family = "wasm")))]
+pub fn open(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    std::fs::File::open(path)
+}
 
 /// A picture for the system's pointer.
 pub struct PointerPicture {

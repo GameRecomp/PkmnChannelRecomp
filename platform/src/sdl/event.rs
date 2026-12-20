@@ -75,8 +75,13 @@ pub(crate) fn translate(e: &Sdl, density: f32) -> Option<Event> {
 }
 
 fn key(s: Scancode, down: bool, repeat: bool, m: Mod) -> Event {
+    // (A phone's button "back".)
+    let key = match s {
+        Scancode::AcBack => Key::ESCAPE,
+        s => Key(s as i32 as u16),
+    };
     Event::Key {
-        key: Key(s as i32 as u16),
+        key,
         down,
         repeat,
         modifiers: Modifiers {

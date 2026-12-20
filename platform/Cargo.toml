@@ -17,8 +17,18 @@ bundled-sdl = ["sdl3/build-from-source-static"]
 pollster.workspace = true
 wgpu.workspace = true
 
-[target.'cfg(not(target_family = "wasm"))'.dependencies]
+[target.'cfg(not(any(target_os = "horizon", target_family = "wasm")))'.dependencies]
 sdl3.workspace = true
+
+# An Android app brings its SDL along: a library of its own, as SDL's Java activity loads it.
+[target.'cfg(target_os = "android")'.dependencies]
+sdl3 = { workspace = true, features = ["build-from-source"] }
+
+# The Switch's window handed to wgpu, and wgpu-hal's OpenGL ES backend: wgpu-core enables it only on the systems it names
+# (switch/wgpu-horizon.patch adds this one, in tools/build-switch.sh).
+[target.'cfg(target_os = "horizon")'.dependencies]
+raw-window-handle = "0.6"
+wgpu-hal = { version = "30", features = ["gles"] }
 
 # A browser: the page's canvas, drawn on with WebGL2, its events and its clock (web/site/play.js). There are no threads, so
 # what wgpu says not to go to another one does not.

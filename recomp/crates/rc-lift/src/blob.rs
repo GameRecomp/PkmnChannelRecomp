@@ -99,6 +99,15 @@ pub fn make(file: &[u8], compiler: &Compiler, told: Told<'_>) -> Result<Vec<u8>,
 
 /// Read a blob, if it is of this executable, for this machine and this version of the program.
 pub fn read(blob: &[u8], file: &[u8], target: Target) -> Result<Blob, Error> {
+    let (entries, start) = look(blob, file, target)?;
+    Ok(Blob {
+        entries,
+        code: blob[start..].to_vec(),
+    })
+}
+
+/// The same for code that stays where it is: its entries, and where in the blob it begins.
+pub fn look(blob: &[u8], file: &[u8], target: Target) -> Result<(Vec<(u32, u32)>, usize), Error> {
     let no = |what: &str| Err(Error(format!("the translated code is {what}")));
     let word = |at: usize| {
         let b = blob.get(at..at + 4)?;
@@ -129,8 +138,5 @@ pub fn read(blob: &[u8], file: &[u8], target: Target) -> Result<Blob, Error> {
             _ => return no("damaged"),
         }
     }
-    Ok(Blob {
-        entries,
-        code: blob[start..].to_vec(),
-    })
+    Ok((entries, start))
 }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! A GameCube disc: the image it comes in ([`image`]), the files on it, and the executable ([`dol`]).
 
+pub mod archive;
 pub mod dol;
 pub mod image;
 
