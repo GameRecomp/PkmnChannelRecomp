@@ -153,6 +153,51 @@ impl About {
     }
 }
 
+impl About {
+    /// The other way around, for what the chip can write: rows of blocks as they are in memory.
+    pub fn pack(&self, rgba: &[u8]) -> Vec<Vec<u8>> {
+        let (bw, bh) = block(self.format);
+        let pixel = |x: u32, y: u32| -> [u8; 4] {
+            let (x, y) = (x.min(self.width - 1), y.min(self.height - 1));
+            let at = ((y * self.width + x) * 4) as usize;
+            rgba[at..at + 4].try_into().expect("four bytes")
+        };
+        let row = |by: u32| {
+            let mut out = Vec::new();
+            for bx in 0..self.width.div_ceil(bw) {
+                let of = |i: u32| pixel(bx * bw + i % bw, by * bh + i / bw);
+                let all = (0..bw * bh).map(of);
+                match self.format {
+                    0 => {
+                        let half: Vec<u8> = all.map(|p| p[0] >> 4).collect();
+                        out.extend(half.as_chunks::<2>().0.iter().map(|[a, b]| a << 4 | b));
+                    }
+                    1 => out.extend(all.map(|p| p[0])),
+                    2 => out.extend(all.map(|p| p[3] & 0xf0 | p[0] >> 4)),
+                    3 => out.extend(all.flat_map(|p| [p[3], p[0]])),
+                    6 => {
+                        out.extend(all.clone().flat_map(|p| [p[3], p[0]]));
+                        out.extend(all.flat_map(|p| [p[1], p[2]]));
+                    }
+                    f => out.extend(all.flat_map(|p| packed(f, p).to_be_bytes())),
+                }
+            }
+            out
+        };
+        (0..self.height.div_ceil(bh)).map(row).collect()
+    }
+}
+
+/// A pixel of 16 bits: with 5, 6 and 5 for the colours, or with alpha where it is not whole.
+fn packed(format: u32, p: [u8; 4]) -> u16 {
+    let [r, g, b, a] = p.map(u16::from);
+    match format {
+        5 if a >= 0xe0 => 0x8000 | (r >> 3) << 10 | (g >> 3) << 5 | b >> 3,
+        5 => (a >> 5) << 12 | (r >> 4) << 8 | (g >> 4) << 4 | b >> 4,
+        _ => (r >> 3) << 11 | (g >> 2) << 5 | b >> 3,
+    }
+}
+
 impl Reading {
     pub fn of(state: &State, unit: usize) -> Reading {
         let mode = register(state, 0x80, unit);
@@ -347,5 +392,36 @@ mod tests {
         b[8..12].copy_from_slice(&[0, 0, 0xff, 0xff]);
         assert_eq!(compressed(&b, 7)[3], 0);
         assert_eq!(compressed(&b, 6), [127, 127, 127, 255]);
+    }
+
+    /// What is packed and unpacked again is the same, as far as the format goes.
+    #[test]
+    fn packed_and_unpacked() {
+        let (width, height) = (10, 9);
+        // Colours each format has: all bits of a part the same; intensity is what all three are.
+        let colours = |n: u32| [n & 1, n >> 1 & 1, n >> 2 & 1, n >> 3 & 1].map(|b| b as u8 * 255);
+        for format in 0..=6 {
+            let about = About {
+                address: 0,
+                width,
+                height,
+                format,
+                levels: 1,
+                palette: (0, 0),
+            };
+            let of = |n: u32| {
+                let [r, g, b, a] = colours(n);
+                match format {
+                    0 | 1 => [r; 4],
+                    2 | 3 => [r, r, r, a],
+                    4 => [r, g, b, 255],
+                    _ => [r, g, b, a],
+                }
+            };
+            let rgba: Vec<u8> = (0..width * height).flat_map(of).collect();
+            let data = about.pack(&rgba).concat();
+            assert_eq!(data.len(), about.size(0), "{format}");
+            assert_eq!(about.unpack(&data, &[]), [rgba], "{format}");
+        }
     }
 }

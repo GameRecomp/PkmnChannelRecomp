@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! The painter: it has the GPU for itself, on a thread of its own, and does what the renderer orders.
 
-use crate::render::Screens;
+use crate::render::{Renderer, Screens};
 use crate::tev::Key;
 use crate::texture::Reading;
 use crate::transform::{Out, HEIGHT, WIDTH};
@@ -78,6 +78,12 @@ pub enum Order {
     Show {
         part: Part,
         address: u32,
+    },
+    /// What is in the texture of this number, in so many pixels, goes there.
+    Read {
+        number: u64,
+        size: (u32, u32),
+        to: std::sync::mpsc::Sender<Vec<u8>>,
     },
     /// The screen shows the picture at this address from now on.
     Field(u32),
@@ -288,6 +294,25 @@ impl Painter {
                     self.shown.clear();
                 }
                 self.spare.extend(self.shown.insert(address, texture));
+            }
+            Order::Read { number, size, to } => {
+                let texture = self.picture(size);
+                let all = Part {
+                    from: [0.0, 0.0, 1.0, 1.0],
+                    size,
+                    how: 0,
+                    depth: false,
+                    lines: [0.0, 1.0, 0.0],
+                };
+                let view = texture.create_view(&Default::default());
+                let from = &self.views[&number];
+                self.copier
+                    .copy(&self.device, &self.queue, from, &view, &all);
+                match Renderer::pixels(&self.device, &self.queue, &texture) {
+                    // (Nobody wants it any more if the renderer is gone.)
+                    Ok(p) => drop(to.send(p.rgba)),
+                    Err(e) => panic!("{e}"),
+                }
             }
             Order::Field(address) => {
                 if let Some(t) = self.shown.get(&address) {

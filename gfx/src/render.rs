@@ -3,7 +3,7 @@
 //!
 //! The console draws into a picture of its own, 640 by 528, and copies parts of it to textures and to the screen's
 //! picture. So does this: draws are gathered until a copy, then they are one render pass. The copies stay on the
-//! GPU; the console's memory does not get them.
+//! GPU; the console's memory gets only those the game seems to look at itself.
 //!
 //! [`Renderer`] is the part on the game's thread: it reads what the draws need out of the console's memory, at the time the
 //! chip would. What it made of it goes to a thread of its own, the [`Painter`]'s, which alone talks to the GPU.
@@ -109,6 +109,8 @@ struct Copied {
     size: usize,
     hash: u64,
     looked: u64,
+    /// What it is in memory, as long as nothing was drawn with it.
+    unseen: Option<(About, u32)>,
 }
 
 pub struct Renderer {
@@ -126,6 +128,9 @@ pub struct Renderer {
     next: u64,
     textures: HashMap<About, Cached>,
     copies: HashMap<u32, Copied>,
+    /// The pictures shown so far, and at which of them nothing had been drawn with the copy at an address.
+    pictures: u64,
+    unseen: HashMap<u32, u64>,
     /// Counted up whenever textures in memory may have changed.
     epoch: u64,
     /// The addresses the screen's pictures were copied to since they were shown last.
@@ -147,6 +152,9 @@ pub type Work = Box<dyn Fn(&mut dyn FnMut()) + Send>;
 
 /// So many batches may wait for the painter: about two pictures'.
 const AHEAD: usize = 4;
+
+/// A copy that comes again before so many pictures comes often.
+const OFTEN: u64 = 8;
 
 /// A number for some bytes.
 fn hash(data: &[u8]) -> u64 {
@@ -203,6 +211,8 @@ impl Renderer {
             next: 1,
             textures: HashMap::new(),
             copies: HashMap::new(),
+            pictures: 0,
+            unseen: HashMap::new(),
             epoch: 0,
             fresh: Vec::new(),
             shown: 0,
@@ -283,7 +293,7 @@ impl Renderer {
         };
         if let Some(c) = self.copies.get_mut(&about.address) {
             if c.looked == epoch || in_memory(c.size) == c.hash {
-                c.looked = epoch;
+                (c.looked, c.unseen) = (epoch, None);
                 return (c.number, reading);
             }
             let old = self.copies.remove(&about.address).expect("just seen");
@@ -722,6 +732,7 @@ impl Drawer for Renderer {
                 self.fresh.push(address);
             }
             self.epoch += 1;
+            self.pictures += 1;
             self.tidy();
         } else {
             let format = control >> 4 & 7 | control & 8;
@@ -748,6 +759,8 @@ impl Drawer for Renderer {
                 size: data.len(),
                 hash: hash(&data),
                 looked: self.epoch,
+                // (In the chip's own words: so many bytes from a row of blocks to the next one.)
+                unseen: (!depth).then_some((about, (state.bp[0x4d] & 0x3ff) << 5)),
             };
             self.copies.insert(address, copied);
         }
@@ -769,6 +782,40 @@ impl Drawer for Renderer {
             self.shown = address;
             self.order(Order::Field(address));
         }
+    }
+
+    /// A copy that nothing was drawn with may be for the game itself, which looks at it now: the painting program does so.
+    /// One that comes with every picture is not: the game makes those of its television whether it shows it or not.
+    fn awaited(&mut self, ram: &Ram) -> u32 {
+        let mut count = 0;
+        for (&address, c) in &mut self.copies {
+            let Some((about, stride)) = c.unseen.take() else {
+                continue;
+            };
+            let before = self.unseen.insert(address, self.pictures);
+            if before.is_some_and(|b| self.pictures < b + OFTEN) {
+                continue;
+            }
+            let (to, from) = channel();
+            let order = Order::Read {
+                number: c.number,
+                size: (about.width, about.height),
+                to,
+            };
+            let orders = self.orders.as_ref().expect("only dropping takes it");
+            let Some(rgba) = orders.send(order).ok().and_then(|()| from.recv().ok()) else {
+                panic!("the painter has stopped");
+            };
+            for (i, row) in about.pack(&rgba).iter().enumerate() {
+                ram.write(address + i as u32 * stride, row);
+            }
+            // (That was not the game: the copy still is what is there.)
+            let mut data = vec![0; c.size];
+            ram.read(address, &mut data);
+            c.hash = hash(&data);
+            count += 1;
+        }
+        count
     }
 
     fn finish(&mut self) {

@@ -32,8 +32,8 @@ the channels of the first day. Not yet seen: the later days, a real GPU, a sound
   - [x] the TEV as WGSL, a shader for each setting; depth from a texture
   - [x] copies to textures and to the screen, on the GPU only
   - [x] pictures of scripted runs
-  - [ ] copies the game reads back (the painting programs)
-  - [x] fog, indirect textures, copies of depth: tested by themselves, as no scene seen so far uses them; a run tells if one does
+  - [x] copies the game reads back (the painting program, see RESEARCH.md): tested by itself, not yet seen in the game
+  - [x] fog, indirect textures, copies of depth: tested by themselves; some effects have fog; a run tells what a scene uses
   - [x] the GPU on a thread of its own; about 1.4 times the console's speed in the opening's meadow, in a virtual machine
   - [ ] compared with the console's pictures by somebody who knows them; speed on a real GPU
   - [ ] vertices on another thread than the game: they are half of its time
@@ -91,3 +91,4 @@ the channels of the first day. Not yet seen: the later days, a real GPU, a sound
 | 2026-12-20 | **The system's pointer is changed only for another look**, not for the hand's slight movement: it was made anew four times a second, which flickered. |
 | 2026-12-20 | **The video interface runs when the game begins**, as the console's own program leaves it. Without it the SDK took the console for an NTSC one, and the game was in English with any language set. The game's question for 50 or 60 Hz at each start comes with it, and is left to it. |
 | 2026-12-20 | **The language is the system's** in a window, if `--language` does not say another; the settings memory is a file beside the card. Runs without a window have neither, so that they stay the same everywhere. |
+| 2026-12-20 | **A copy goes to the console's memory too if the game seems to look at it itself**: nothing was drawn with it when the game waits for "all is drawn", and it does not come with every picture. All others stay on the GPU; reading each back took half the speed. |

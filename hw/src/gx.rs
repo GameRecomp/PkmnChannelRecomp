@@ -95,6 +95,8 @@ pub trait Drawer {
     fn changed(&mut self);
     /// A field begins, and the screen shows the picture at this address.
     fn field(&mut self, address: u32);
+    /// The game waits until everything is drawn: what it may look at then has to be in memory. How many copies that were.
+    fn awaited(&mut self, ram: &Ram) -> u32;
     /// Come back when everything is drawn.
     fn finish(&mut self);
 }
@@ -410,7 +412,13 @@ impl Gx {
                     d.changed();
                 }
             }
-            0x45 if v & 2 != 0 => self.pixel[5] |= FINISH,
+            0x45 if v & 2 != 0 => {
+                let read = self.drawer.as_mut().map_or(0, |d| d.awaited(ram));
+                if read > 0 {
+                    *self.seldom.entry("copies for the game itself").or_default() += read;
+                }
+                self.pixel[5] |= FINISH;
+            }
             0x47 => self.token = v as u16,
             0x48 => {
                 self.token = v as u16;

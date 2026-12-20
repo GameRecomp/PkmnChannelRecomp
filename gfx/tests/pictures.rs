@@ -419,3 +419,50 @@ fn a_copy_of_depth() {
         "{r} {g} {blue}"
     );
 }
+
+/// The game waits for a copy nobody draws with: it is in memory then, and still a texture.
+#[test]
+fn a_copy_for_the_game_itself() {
+    let Some(mut b) = Bench::new() else { return };
+    let mut s = plain();
+    b.show(&s);
+    b.quad(&mut s, &quad([-1.0, 1.0, 0.0, -1.0], -0.5, GREEN, false));
+    s.bp[0x4b] = TEXTURE >> 5;
+    // Rows of 160 blocks of 32 bytes.
+    s.bp[0x4d] = 160;
+    b.renderer.copy(&b.ram, &s, 4 << 4 | 1 << 11);
+    assert_eq!(b.ram.word(TEXTURE), 0);
+    assert_eq!(b.renderer.awaited(&b.ram), 1);
+    assert_eq!(b.renderer.awaited(&b.ram), 0);
+    // Green at the left, black from the 80th block on; the last row too.
+    let last = TEXTURE + 119 * 160 * 32;
+    for (block, want) in [(0, 0x07e0_07e0), (79, 0x07e0_07e0), (80, 0)] {
+        assert_eq!(b.ram.word(TEXTURE + block * 32), want);
+        assert_eq!(b.ram.word(last + block * 32 + 28), want);
+    }
+    s.bp[0x4b] = SHOWN >> 5;
+    with_coordinates(&mut s);
+    s.bp[0x88] = 639 | 479 << 10 | 4 << 20;
+    s.bp[0x94] = TEXTURE >> 5;
+    (s.bp[0x30], s.bp[0x31]) = (639, 479);
+    s.bp[0xc0] = 15 << 12 | 15 << 8 | 15 << 4 | 8 | 1 << 19;
+    b.renderer.changed();
+    b.quad(&mut s, &quad([-1.0, 1.0, 1.0, -1.0], -0.5, RED, true));
+    let p = b.show(&s);
+    assert_eq!((at(&p, 100, 100), at(&p, 500, 100)), ([0, 255, 0], [0; 3]));
+    // Nor what comes with every picture, until it has not come for a while.
+    s.bp[0x4b] = TEXTURE >> 5;
+    b.renderer.copy(&b.ram, &s, 4 << 4);
+    assert_eq!(b.renderer.awaited(&b.ram), 0);
+    s.bp[0x4b] = SHOWN >> 5;
+    for _ in 0..10 {
+        b.show(&s);
+    }
+    // What something was drawn with is not for the game.
+    s.bp[0x4b] = TEXTURE >> 5;
+    b.renderer.copy(&b.ram, &s, 4 << 4);
+    b.quad(&mut s, &quad([-1.0, 1.0, 1.0, -1.0], -0.5, RED, true));
+    assert_eq!(b.renderer.awaited(&b.ram), 0);
+    b.renderer.copy(&b.ram, &s, 4 << 4);
+    assert_eq!(b.renderer.awaited(&b.ram), 1);
+}

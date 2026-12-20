@@ -340,10 +340,17 @@ impl<'a> Run<'a> {
                 let end = now + (seconds * CLOCK as f64) as u64;
                 c.shots.push((end, path));
             }
+            let before = self.machine.devices().gx.seldom.clone();
             self.go(seconds)?;
             keep(self.machine, user)?;
             let at = self.machine.now() as f64 / CLOCK as f64;
-            eprintln!("[step] {at:.2} s");
+            // What this step alone used of it.
+            let mut seldom = self.machine.devices().gx.seldom.clone();
+            seldom.retain(|what, n| {
+                *n -= before.get(what).copied().unwrap_or(0);
+                *n > 0
+            });
+            eprintln!("[step] {at:.2} s {seldom:?}");
         }
         Ok(played)
     }

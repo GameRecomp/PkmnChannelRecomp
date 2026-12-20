@@ -59,6 +59,9 @@ drawn" after each picture.
   336, and copied to a texture.
 - Textures: mostly C4, C8 and CMPR, also I8, IA8, RGB5A3, RGBA8. Up to four TEV stages. Embossing is used, depth from a texture too; fog and
   indirect textures were not seen up to the title.
+- Copies to textures are made at one place (`0x800ee384`). The main loop makes one for each picture, also when nothing is drawn with it. The
+  other user, `0x800121f4`, belongs to the painting program (`pch/nurie.bin`): it copies 640 by 480 pixels as RGB565, waits, and reads them with
+  the processor to pack them.
 - **Addresses in the chip's registers have 21 bits** (in units of 32 bytes); the game leaves others above them for palettes.
 
 ## The hand
