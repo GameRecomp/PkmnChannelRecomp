@@ -62,7 +62,7 @@ the player's folder, written when the menu is closed:
 | `show_speed`, `show_fps` | in a corner: how fast the game goes, in percent; how many pictures a second it shows |
 | `aspect` | `auto`: as wide as the window, from 4:3 to 32:9; `4:3`; `16:9`. F10 goes from one of the last two to the other |
 | `disc` | the image the player has chosen; one that is beside the program goes before it |
-| `resolution` | as `--scale`; 0: as many pixels as the picture has in the window, rounded up (1 if there is no GPU) |
+| `resolution` | as `--scale`; 0: exactly as many pixels as the picture has in the window, but not fewer than the console's (1 if there is no GPU) |
 | `smooth_textures` | `false` is `--original` |
 | `volume` | 0 to 100 |
 | `surround` | the game mixes for surround sound |
@@ -99,7 +99,7 @@ Translated code is made again by itself when the lifter's sources change.
 goes: `click@320,240 a*0.5 2.5 target/a.ppm`. `end`, or the end of the input, ends the run, which then tells the same play as a script for
 `--input`. The card is kept after each line. A pipe (`mkfifo`) as the input lets somebody look at a picture before the next line.
 
-At each start the game asks for 50 or 60 Hz, about 25 seconds long if nobody answers: a script answers with `6:a 14:a`.
+The title is there after about 13 seconds; nothing is asked before.
 
 **What a scene needs** of what games seldom use (fog, indirect textures, copies of depth ...) is told at the end of a run: `seldom used`.
 

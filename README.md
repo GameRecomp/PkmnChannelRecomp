@@ -58,7 +58,7 @@ On the [converter page](https://gamerecomp.github.io/PkmnChannelRecomp/) there a
   itself, and translates the code then. That takes a few seconds, once. iOS and the Switch
   let no program translate code, so there is none for them.
 
-At the start the game asks for 50 or 60 Hz: 60 is right for today's screens. The memory card is new at first, so the game offers to format it.
+The memory card is new at first, so the game offers to format it.
 
 ### Controls
 
@@ -82,12 +82,13 @@ On a gamepad, Back opens the settings. Holding START, A, the left mouse button o
 The game itself is the original's; around it, the program adds a few things:
 
 - **Widescreen:** the picture is as wide as the window, up to 32:9. It shows more of the world at the sides, and nothing is stretched.
-- **Resolution:** as many pixels as the window has, or up to eight times the console's, with smoother small textures.
+- **Resolution:** exactly as many pixels as the window has, or up to eight times the console's, with smoother small textures.
 - **Mouse and touch:** they move the game's hand directly, and the system's pointer looks like it, so it follows without delay. In menus
   without a hand, dragging is the stick.
 - **Settings over the game:** picture, sound, controls, rumble, surround sound and language in one place, opened at any time or with "Settings" in the game's
   own options. The game stands still meanwhile.
 - **Videos can be skipped.**
+- **No question for 50 or 60 Hz:** the game always runs with 60.
 - **The speed and the pictures a second** can be shown.
 
 ## Your files

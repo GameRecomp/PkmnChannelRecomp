@@ -9,6 +9,7 @@ mod android;
 #[cfg(not(target_family = "wasm"))]
 mod command;
 mod cursor;
+mod fields;
 #[cfg(not(target_family = "wasm"))]
 mod first;
 mod game;

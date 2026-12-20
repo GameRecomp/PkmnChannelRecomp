@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! The game: its disc, its translated code, and the console it runs on.
 
+use crate::fields;
 use crate::own::{self, Own};
 use crate::pointer::{self, Pointer};
 #[cfg(not(target_family = "wasm"))]
@@ -302,6 +303,9 @@ pub fn begin(
     console.insert(Card::new(kept)?);
     let mut machine = Machine::new(console, code);
     boot::boot(&mut machine, file, variant.region == "pal", o.clock)?;
+    if let Some(at) = at.started {
+        fields::install(&mut machine, at);
+    }
     let patches = Patches {
         hand_files,
         pointer: at.hand.map(|at| pointer::install(&mut machine, at)),

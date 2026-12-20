@@ -163,4 +163,9 @@ names; the disc drive notes where they come to (`gx::State::loaded`). The pictur
 ours has a mark in its last bits: a camera may still have the one from before the window was changed. While the painting program
 runs it is 4 to 3, since that reads back what it draws.
 
+What is drawn is as large as in the window, to the pixel, with another number across than down: the console's pixels are not square. Only while the
+painting program runs it is a whole number, as its pictures would lose their edges each time they are read back (`Screens::whole`).
+
+`fields.rs`: the game is told of a restart where it would ask for 50 or 60 fields otherwise, with the answer noted.
+
 `skip.rs`: where the game asks whether a video plays, the video is marked as done once START was held for two seconds, or, without the game's hand in the picture, A, the left mouse button or a finger.

@@ -61,6 +61,8 @@ pub struct Patches {
     pub covers: Vec<String>,
     pub rolls: Option<String>,
     pub settings: Option<Settings>,
+    /// The one that says how the console was started, and where it is asked whether that was by a restart.
+    pub started: Option<[u32; 2]>,
 }
 
 impl Patches {
@@ -69,6 +71,7 @@ impl Patches {
         let mut all = Vec::new();
         all.extend(self.hand.iter().flat_map(|h| &h[..2]));
         all.extend(self.video.iter().chain(&self.camera).chain(&self.painting));
+        all.extend(self.started.iter().map(|s| s[0]));
         if let Some(s) = &self.settings {
             all.extend([s.panel, s.pressed[0], s.hidden, s.step]);
         }

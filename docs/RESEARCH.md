@@ -32,6 +32,8 @@ Our own findings about the European version. What is not known is marked **(open
    game asks the console for its language and the player for 50 or 60 fields a second, each time (the settings memory has what is
    proposed: bit 6 of the byte at `0x11`). If nothing runs it is an NTSC console, in English, whatever is set. 640 by 448 with 60 fields, by 528
    with 50; there the second field has the first line.
+   The question is left out after a restart: the game asks the SDK how it was started (`0x800cc39c`, at `0x80036050`), and if that was by itself
+   (`0x80000000`) it keeps two bytes it has noted: 60 fields, and that the player was asked. Else it clears them.
 3. The sound's list of samples is read, then about 60 models and motions, then a video is streamed in parts of 64 KB.
 
 Two threads: the game's (priority 16) and one that reads the disc (15).
@@ -117,6 +119,7 @@ projection from it. The drawing of a picture (`0x800371b4`) does so some 20 time
 Everything asks for the ratio there: what need not be drawn (`0x80016ea4`), what is at a place of the picture (`0x80019c7c`, `0x80019d80`), how far
 the hand goes (3 times the ratio), and what covers the picture far away. So one number makes the game wide. What does not ask:
 
+- What covers the whole picture is a little too small for it: 0.9987 of it, less than half a pixel of the console's.
 - Texts (`0x800a6284`), with a projection without depth: 640 units from side to side, 0 in the middle.
 - Films (`0x8002851c`), from -1 to 1. The films are 4 to 3.
 - The painting program (`0x800121f4` for each picture), with 640 units from the left corner.
