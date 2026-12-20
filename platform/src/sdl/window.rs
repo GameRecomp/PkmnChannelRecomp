@@ -138,6 +138,9 @@ impl Window {
     }
 }
 
+/// The program's icon, 128 pixels each way as red, green, blue and alpha: `tools/icons/pkmnchannel.svg`.
+const ICON: &[u8] = include_bytes!("../../../tools/icons/pkmnchannel-128.rgba");
+
 fn surface(p: &PointerPicture) -> Result<Surface<'static>, String> {
     let mut surface = Surface::new(p.width, p.height, PixelFormat::RGBA32)
         .map_err(|e| format!("a picture for the pointer: {e}"))?;
@@ -219,7 +222,13 @@ pub fn run(options: &WindowOptions, stage: &mut dyn Stage) -> Result<(), String>
     if options.fullscreen || crate::MOBILE {
         builder.fullscreen();
     }
-    let inner = builder.build().map_err(|e| format!("the window: {e}"))?;
+    let mut inner = builder.build().map_err(|e| format!("the window: {e}"))?;
+    // (Where nothing else names one: a program that is not installed, as an AppImage.)
+    let mut icon = ICON.to_vec();
+    let side = 128;
+    if let Ok(picture) = Surface::from_data(&mut icon, side, side, side * 4, PixelFormat::RGBA32) {
+        inner.set_icon(&picture);
+    }
     let mut window = Window {
         inner,
         sdl: sdl.clone(),

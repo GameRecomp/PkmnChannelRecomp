@@ -19,7 +19,7 @@ if [[ "${2:-}" == linux* ]]; then
   fi
   mkdir -p "${3:?folder}"
   out=$3/PkmnChannelRecomp-$2.AppImage
-  cargo run --quiet --locked -p pkmnchannel-web --bin appimage -- "$runtime" "$1" tools/icons/pkmnchannel.svg "$out"
+  cargo run --quiet --locked -p pkmnchannel-web --bin appimage -- "$runtime" "$1" tools/icons/pkmnchannel.svg tools/icons/pkmnchannel.png "$out"
   chmod +x "$out"
   echo "template: $out"
   exit

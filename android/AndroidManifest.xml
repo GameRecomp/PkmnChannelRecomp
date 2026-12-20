@@ -19,7 +19,7 @@
 
     <application
         android:label="PkmnChannelRecomp"
-        android:icon="@drawable/pkmnchannelrecomp"
+        android:icon="@mipmap/pkmnchannelrecomp"
         android:allowBackup="false"
         android:extractNativeLibs="true"
         android:hardwareAccelerated="true"
