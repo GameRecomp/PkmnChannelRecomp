@@ -7,7 +7,7 @@
 // (The sources are longer than what a constant may usually take to calculate.)
 #![allow(long_running_const_eval)]
 
-use crate::{Compiler, Error, Target};
+use crate::{Compiler, Error, Target, Told};
 use rc_disc::Dol;
 use sha2::{Digest, Sha256};
 
@@ -53,10 +53,10 @@ pub struct Blob {
 }
 
 /// Translate all of an executable (`file`: the DOL as it is on the disc).
-pub fn make(file: &[u8], compiler: &Compiler) -> Result<Vec<u8>, Error> {
+pub fn make(file: &[u8], compiler: &Compiler, told: Told<'_>) -> Result<Vec<u8>, Error> {
     let dol = Dol::parse(file).map_err(|e| Error(e.to_string()))?;
     let functions = rc_discover::functions(&dol);
-    let compiled = compiler.compile_all(&dol, &functions)?;
+    let compiled = compiler.compile_all(&dol, &functions, told)?;
     let mut entries = Vec::new();
     let mut code = Vec::new();
     for (f, c) in functions.iter().zip(&compiled) {

@@ -2,6 +2,7 @@
 //! Pkmn Channel from the player's own disc.
 
 mod cursor;
+mod first;
 mod game;
 mod headless;
 mod menu;
@@ -53,10 +54,6 @@ memory card; what is said here goes before that, for this time.
 ";
 
 // (In plain letters: the simplest of the systems' boxes shows no others, and no long lines.)
-const NO_DISC: &str = "There is no image of the game's disc.\n\
-Put yours beside the program, or drag it onto the program:\n\
-the European version (GPAP01), as .iso, .gcm or .gcz.";
-
 struct Arguments {
     options: Options,
     /// None: the system's.
@@ -154,8 +151,9 @@ fn arguments() -> Option<Arguments> {
 }
 
 fn run(a: &mut Arguments) -> Result<(), Box<dyn std::error::Error>> {
-    if a.options.disc.as_os_str().is_empty() {
-        a.options.disc = game::find_disc().ok_or(NO_DISC)?;
+    let named = !a.options.disc.as_os_str().is_empty();
+    if !named {
+        a.options.disc = game::find_disc().unwrap_or_default();
     }
     let Some(seconds) = a.headless else {
         let user = a.options.user.clone().or_else(game::user_folder);
@@ -167,6 +165,14 @@ fn run(a: &mut Arguments) -> Result<(), Box<dyn std::error::Error>> {
         }
         now.smooth_textures &= !a.options.original;
         now.resolution = a.scale.unwrap_or(now.resolution);
+        if a.options.disc.as_os_str().is_empty() {
+            a.options.disc = (&now.disc).into();
+        }
+        // (In a trial there is nobody to ask.)
+        let disc = game::look(&a.options.disc);
+        if !a.script.is_empty() {
+            disc.clone()?;
+        }
         let options = Options {
             user,
             clock: a.clock.unwrap_or_else(game::clock),
@@ -174,8 +180,11 @@ fn run(a: &mut Arguments) -> Result<(), Box<dyn std::error::Error>> {
             generated: a.generated.clone().unwrap_or_else(game::generated_folder),
             ..a.options.clone()
         };
-        return Ok(play::run(&options, settings, a.script.clone())?);
+        return Ok(play::run(&options, settings, a.script.clone(), disc)?);
     };
+    if !named {
+        game::look(&a.options.disc)?;
+    }
     let (mut machine, patches) = game::start(&a.options)?;
     let camera = if a.shots.is_empty() && !a.steps && !a.draw && a.film.is_none() {
         None

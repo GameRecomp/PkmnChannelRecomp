@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 //! Input as the program sees it.
 
+use std::path::PathBuf;
+
 /// A key by its place on the keyboard (SDL's scancode, which is the USB usage id): what matters is
 /// where it is, not what is printed on it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -127,4 +129,8 @@ pub enum Event {
     },
     GamepadAdded(u32),
     GamepadRemoved(u32),
+    /// A file was dropped on the window, or chosen ([`crate::Window::choose_file`]).
+    File(PathBuf),
+    /// The system has no dialog to choose one: why.
+    NoDialog(String),
 }

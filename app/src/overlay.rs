@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! What is drawn over the game's picture: the menu, and how fast it goes.
 
+use crate::first::Shown;
 use crate::menu::{bar, Menu, Page, Rect, Row, PAGES, SIZE};
 use crate::pad::{button_label, ACTIONS};
 use crate::settings::{Aspect, Background, Settings, SYSTEM};
@@ -14,6 +15,11 @@ const PANEL: Color32 = Color32::from_rgba_premultiplied(16, 21, 42, 225);
 const PLACE: Color32 = Color32::from_rgb(34, 44, 82);
 const CHOSEN: Color32 = Color32::from_rgb(255, 203, 5);
 const DARK: Color32 = Color32::from_rgb(20, 20, 30);
+const GROUND: Color32 = Color32::from_rgb(24, 52, 110);
+const WRONG: Color32 = Color32::from_rgb(255, 150, 120);
+
+/// The buttons before the game, in the menu's units: choose an image, quit.
+pub const FIRST: [Rect; 2] = [[110.0, 400.0, 310.0, 44.0], [440.0, 400.0, 170.0, 44.0]];
 
 /// What there is to draw.
 pub struct Scene<'a> {
@@ -57,7 +63,38 @@ impl Overlay {
         }
     }
 
+    /// The menu, and what else is over the game.
     pub fn draw(&mut self, frame: &Frame<'_>, scene: &Scene<'_>) {
+        let pen = |painter, corner| Pen {
+            painter,
+            corner,
+            language: usize::from(scene.language),
+            wide: scene.wide,
+            title: scene.title,
+        };
+        self.paint(frame, |painter, corner, window| {
+            pen(painter, corner).scene(scene, window);
+        });
+    }
+
+    /// What is there before the game; none: only its ground.
+    pub fn draw_first(&mut self, frame: &Frame<'_>, language: usize, shown: Option<&Shown>) {
+        self.paint(frame, |painter, corner, window| {
+            painter.rect_filled(window, 0.0, GROUND);
+            let pen = Pen {
+                painter,
+                corner,
+                language,
+                wide: false,
+                title: false,
+            };
+            if let Some(shown) = shown {
+                pen.first(shown);
+            }
+        });
+    }
+
+    fn paint(&mut self, frame: &Frame<'_>, draw: impl Fn(Painter, Pos2, egui::Rect)) {
         let (device, queue) = (&frame.gpu.device, &frame.gpu.queue);
         let (scale, [left, top]) = fit(frame.size);
         let (w, h) = frame.size;
@@ -70,14 +107,11 @@ impl Overlay {
         };
         let out = self.ctx.run_ui(input, |ui| {
             let layer = egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("overlay"));
-            let pen = Pen {
-                painter: ui.ctx().layer_painter(layer),
-                corner: pos2(left, top) / scale,
-                language: usize::from(scene.language),
-                wide: scene.wide,
-                title: scene.title,
-            };
-            pen.scene(scene, window);
+            draw(
+                ui.ctx().layer_painter(layer),
+                pos2(left, top) / scale,
+                window,
+            );
         });
         let mut textures = out.textures_delta;
         for (id, deltas) in &textures.set {
@@ -150,6 +184,58 @@ impl Pen {
         }
         let at = align.align_size_within_rect(laid.size(), rect).min;
         self.painter.galley(at, laid, colour);
+    }
+
+    /// Text in a place, in as many lines as it needs.
+    fn lines(&self, rect: egui::Rect, text: &str, size: f32, colour: Color32) {
+        let font = FontId::proportional(size);
+        let mut job = egui::text::LayoutJob::simple(text.to_owned(), font, colour, rect.width());
+        job.halign = egui::Align::Center;
+        let laid = self.painter.layout_job(job);
+        self.painter.galley(rect.center_top(), laid, colour);
+    }
+
+    fn first(&self, shown: &Shown) {
+        let edge = Stroke::new(2.0, Color32::from_rgb(60, 90, 180));
+        let all = self.rect([40.0, 130.0, SIZE[0] - 80.0, 330.0]);
+        self.painter
+            .rect(all, 14.0, PANEL, edge, egui::StrokeKind::Inside);
+        let wide = SIZE[0] - 140.0;
+        let title = self.rect([70.0, 150.0, wide, 44.0]);
+        self.text(title, Align2::CENTER_CENTER, "Pkmn Channel", 30.0, CHOSEN);
+        let (wrong, button) = match shown {
+            Shown::Work(part) => {
+                let place = self.rect([70.0, 230.0, wide, 60.0]);
+                self.lines(place, self.word(words::TRANSLATING), 18.0, TEXT);
+                let bar = |width, colour| {
+                    let place = self.rect([110.0, 320.0, (wide - 80.0) * width, 16.0]);
+                    self.painter.rect_filled(place, 8.0, colour);
+                };
+                bar(1.0, DARK);
+                bar(part.clamp(0.0, 1.0), CHOSEN);
+                let number = self.rect([70.0, 350.0, wide, 30.0]);
+                let text = format!("{:.0} %", part * 100.0);
+                self.text(number, Align2::CENTER_CENTER, &text, 16.0, QUIET);
+                return;
+            }
+            Shown::Ask(wrong, button) => (wrong, *button),
+        };
+        let place = self.rect([70.0, 206.0, wide, 30.0]);
+        self.lines(place, self.word(words::NEED_DISC), 19.0, TEXT);
+        let place = self.rect([70.0, 240.0, wide, 50.0]);
+        self.lines(place, self.word(words::WHICH_DISC), 16.0, QUIET);
+        if let Some((word, detail)) = wrong {
+            let place = self.rect([70.0, 300.0, wide, 80.0]);
+            // (A path may be longer than the room there is.)
+            let detail: String = detail.chars().take(150).collect();
+            let text = format!("{}\n{detail}", self.word(*word));
+            self.lines(place, text.trim_end(), 16.0, WRONG);
+        }
+        for (i, word) in [words::CHOOSE_DISC, words::QUIT].into_iter().enumerate() {
+            let place = self.rect(FIRST[i]);
+            let colour = self.choice(place, i == button, false);
+            self.text(place, Align2::CENTER_CENTER, self.word(word), 18.0, colour);
+        }
     }
 
     fn scene(&self, scene: &Scene<'_>, window: egui::Rect) {

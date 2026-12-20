@@ -14,6 +14,18 @@ const GCZ: u32 = 0xb10b_c001;
 const PLAIN: u64 = 1 << 63;
 const HEADER: u64 = 32;
 
+/// How other kinds begin.
+const PACKED: [(&[u8], &str); 8] = [
+    (b"RVZ\x01", "RVZ"),
+    (b"WIA\x01", "WIA"),
+    (b"CISO", "CISO"),
+    (b"WBFS", "WBFS"),
+    (b"PK\x03\x04", "ZIP"),
+    (b"7z\xbc\xaf", "7z"),
+    (b"Rar!", "RAR"),
+    (b"MComprHD", "CHD"),
+];
+
 pub struct Image {
     source: Box<dyn Source>,
     kind: Kind,
@@ -57,6 +69,9 @@ impl Image {
         source.read_exact(&mut head)?;
         let u32_at = |at: usize| u32::from_le_bytes(head[at..at + 4].try_into().expect("four"));
         let u64_at = |at: usize| u64::from_le_bytes(head[at..at + 8].try_into().expect("eight"));
+        if let Some((_, name)) = PACKED.iter().find(|p| head.starts_with(p.0)) {
+            return Err(Error::Packed(name));
+        }
         if u32_at(0) != GCZ {
             return Ok(Image {
                 source,
@@ -249,6 +264,15 @@ mod tests {
         let mut image = Image::new(Box::new(Cursor::new(file))).unwrap();
         assert!(image.bytes(0, 512).is_ok());
         assert!(image.bytes(9_900, 10).is_err());
+    }
+
+    #[test]
+    fn other_kinds_are_named() {
+        let mut file = vec![0; 2000];
+        let open = |file: &[u8]| Image::new(Box::new(Cursor::new(file.to_vec())));
+        assert!(open(&file).is_ok());
+        file[..4].copy_from_slice(b"RVZ\x01");
+        assert!(matches!(open(&file), Err(Error::Packed("RVZ"))));
     }
 
     #[test]

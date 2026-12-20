@@ -4,12 +4,15 @@
 use super::event;
 use super::Audio;
 use crate::{Event, Frame, Gpu, Key, Next, PointerPicture, Stage, WindowOptions};
+use sdl3::dialog::{show_open_file_dialog, DialogError, DialogFileFilter};
 use sdl3::event::Event as Sdl;
 use sdl3::gamepad::Gamepad;
 use sdl3::mouse::{Cursor, SystemCursor};
 use sdl3::pixels::PixelFormat;
 use sdl3::surface::Surface;
 use sdl3::sys::surface::SDL_AddSurfaceAlternateImage;
+use std::path::PathBuf;
+use std::sync::mpsc::{channel, Receiver, Sender};
 use std::time::{Duration, Instant};
 use wgpu::rwh::{DisplayHandle, HandleError, HasDisplayHandle, RawDisplayHandle};
 use wgpu::wgt::WgpuHasDisplayHandle;
@@ -23,6 +26,8 @@ pub struct Window {
     /// Kept for as long as they are used.
     pads: Vec<Gamepad>,
     rumbles: bool,
+    /// What was chosen in a dialog, which tells on another thread.
+    files: (Sender<Event>, Receiver<Event>),
 }
 
 impl Window {
@@ -38,6 +43,39 @@ impl Window {
     pub fn set_fullscreen(&mut self, on: bool) {
         if let Err(e) = self.inner.set_fullscreen(on) {
             eprintln!("[window] full screen: {e}");
+        }
+    }
+
+    /// Let the player choose a file in the system's dialog, one whose name ends so. It comes as [`Event::File`]; nothing
+    /// does if none is chosen.
+    pub fn choose_file(&self, name: &str, ends: &[&str]) {
+        let give = self.files.0.clone();
+        let chosen = move |files: Result<Vec<PathBuf>, DialogError>| {
+            let event = match files {
+                Err(DialogError::Canceled) => return,
+                Err(e) => Event::NoDialog(e.to_string()),
+                Ok(files) => match files.into_iter().next() {
+                    Some(file) => Event::File(file),
+                    None => return,
+                },
+            };
+            // (Nobody listens any more if the window is gone.)
+            let _ = give.send(event);
+        };
+        let pattern = ends.join(";");
+        let filters = [DialogFileFilter {
+            name,
+            pattern: &pattern,
+        }];
+        let shown = show_open_file_dialog(
+            &filters,
+            None::<PathBuf>,
+            false,
+            &self.inner,
+            Box::new(move |files, _| chosen(files)),
+        );
+        if let Err(e) = shown {
+            let _ = self.files.0.send(Event::NoDialog(e.to_string()));
         }
     }
 
@@ -183,6 +221,7 @@ pub fn run(options: &WindowOptions, stage: &mut dyn Stage) -> Result<(), String>
         pointer: None,
         pads: Vec::new(),
         rumbles: false,
+        files: channel(),
     };
     let mut gpu = graphics(&window)?;
     let mut pump = sdl
@@ -222,6 +261,9 @@ pub fn run(options: &WindowOptions, stage: &mut dyn Stage) -> Result<(), String>
                     continue;
                 }
             }
+            stage.event(&e);
+        }
+        while let Ok(e) = window.files.1.try_recv() {
             stage.event(&e);
         }
         let size = window.inner.size_in_pixels();

@@ -43,6 +43,8 @@ pub enum Aspect {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Settings {
+    /// The image of the disc the player has chosen; empty: none.
+    pub disc: String,
     pub fullscreen: bool,
     pub aspect: Aspect,
     /// Pixels for one of the console's each way; 0: what fits the GPU.
@@ -70,6 +72,7 @@ impl Default for Settings {
     fn default() -> Settings {
         let (keyboard, gamepad) = pad::defaults();
         Settings {
+            disc: String::new(),
             fullscreen: false,
             aspect: Aspect::Auto,
             resolution: 0,

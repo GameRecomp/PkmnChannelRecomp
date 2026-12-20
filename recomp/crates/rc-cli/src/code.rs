@@ -58,7 +58,7 @@ pub fn lift(image: &Path, machine: Option<&str>) -> Done {
         println!("(This executable is not one that was looked at.)");
     }
     let began = Instant::now();
-    let blob = blob::make(&file, &Compiler::new(target, false)?)?;
+    let blob = blob::make(&file, &Compiler::new(target, false)?, &|_, _| ())?;
     let mut to = PathBuf::from("generated");
     to.extend([&manifest.game.id, &variant.id]);
     std::fs::create_dir_all(&to)?;

@@ -7,8 +7,8 @@ use crate::skip::{self, Skip};
 use crate::wide::{self, Wide};
 use rc_disc::Disc;
 use rc_hw::{boot, button, Card, Console, Pad};
-use rc_lift::{blob, Compiler, Target};
-use rc_manifest::Manifest;
+use rc_lift::{blob, Compiler, Target, Told};
+use rc_manifest::{Manifest, Variant};
 use rc_runtime::{Code, Machine};
 use sha2::{Digest, Sha256};
 use std::cell::RefCell;
@@ -104,32 +104,93 @@ impl Patches {
 /// The game, ready to run.
 pub type Started = (Machine<Console>, Patches);
 
-pub fn start(o: &Options) -> Result<Started, Error> {
-    let mut disc = Disc::open(&o.disc).map_err(|e| format!("{}: {e}", o.disc.display()))?;
-    let manifest = Manifest::pkmn_channel();
-    let title = &manifest.game.title;
-    let variant = manifest.by_disc(&disc.id);
-    let variant = variant.ok_or_else(|| format!("this disc ({}) is not {title}", disc.id))?;
-    let Some(known) = variant.dol.as_ref().filter(|_| variant.supported) else {
-        return Err(format!(
-            "this version of {title} ({}) is not supported yet",
-            variant.disc
-        )
-        .into());
+/// Why there is no game.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Wrong {
+    /// There is no image.
+    Missing,
+    /// The image cannot be read.
+    Unreadable(String),
+    /// It is packed in this way.
+    Packed(&'static str),
+    /// It is no GameCube disc, or another game's.
+    Other,
+    /// It is a version we do not run yet.
+    Version(String),
+    /// The disc's executable was changed.
+    Changed,
+    /// The code could not be translated.
+    Failed(String),
+}
+
+impl std::fmt::Display for Wrong {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Wrong::Missing => f.write_str(
+                "There is no image of the game's disc.\n\
+                 Put yours beside the program, or drag it onto the program:\n\
+                 the European version (GPAP01), as .iso, .gcm or .gcz.",
+            ),
+            Wrong::Unreadable(e) => write!(f, "the disc's image cannot be read: {e}"),
+            Wrong::Packed(kind) => {
+                write!(f, "an image as {kind} cannot be read: make an ISO of it")
+            }
+            Wrong::Other => f.write_str("this is not the disc of Pkmn Channel"),
+            Wrong::Version(id) => write!(f, "this version of the game ({id}) is not supported yet"),
+            Wrong::Changed => f.write_str("the disc's executable was changed"),
+            Wrong::Failed(e) => write!(f, "the game's code cannot be translated: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for Wrong {}
+
+/// A disc we can run, its version, and its executable.
+fn known(path: &Path) -> Result<(Disc, Variant, Vec<u8>), Wrong> {
+    let read = |e| match e {
+        rc_disc::Error::Packed(kind) => Wrong::Packed(kind),
+        rc_disc::Error::Other => Wrong::Other,
+        e => Wrong::Unreadable(format!("{}: {e}", path.display())),
     };
-    let file = disc.executable()?;
+    let mut disc = Disc::open(path).map_err(read)?;
+    let manifest = Manifest::pkmn_channel();
+    let variant = manifest.by_disc(&disc.id).ok_or(Wrong::Other)?.clone();
+    let Some(dol) = variant.dol.as_ref().filter(|_| variant.supported) else {
+        return Err(Wrong::Version(disc.id));
+    };
+    let file = disc.executable().map_err(read)?;
     let hash: String = Sha256::digest(&file)
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect();
-    if hash != known.sha256 {
-        return Err("the disc's executable was changed".into());
+    if hash != dol.sha256 {
+        return Err(Wrong::Changed);
     }
+    Ok((disc, variant, file))
+}
+
+/// Make everything ready that takes long: `told` hears how much of the code is translated.
+pub fn prepare(o: &Options, told: Told<'_>) -> Result<(), Wrong> {
+    let (_, variant, file) = known(&o.disc)?;
+    if !o.interpret {
+        let made = translated(&folder(o, &variant), &file, told);
+        made.map_err(|e| Wrong::Failed(e.to_string()))?;
+    }
+    Ok(())
+}
+
+/// Where the translated code of a version is.
+fn folder(o: &Options, variant: &Variant) -> PathBuf {
+    let game = Manifest::pkmn_channel().game.id;
+    o.generated.join(game).join(&variant.id)
+}
+
+pub fn start(o: &Options) -> Result<Started, Error> {
+    let (mut disc, variant, file) = known(&o.disc)?;
     let code = if o.interpret {
         Code::default()
     } else {
-        let folder = o.generated.join(&manifest.game.id).join(&variant.id);
-        translated(&folder, &file)?
+        translated(&folder(o, &variant), &file, &|_, _| ())?
     };
     let at = &variant.patches;
     let hand_files = match &at.hand_files {
@@ -166,16 +227,21 @@ pub fn start(o: &Options) -> Result<Started, Error> {
     Ok((machine, patches))
 }
 
-/// The executable's translated code: what was kept, or made now and kept.
-fn translated(folder: &Path, file: &[u8]) -> Result<Code, Error> {
+/// The executable's translated code: what was kept, or came with the program, or made now and kept.
+fn translated(folder: &Path, file: &[u8], told: Told<'_>) -> Result<Code, Error> {
     let target = Target::host().ok_or("no code can be made for this machine")?;
-    let path = folder.join(format!("code-{}.blob", target.name()));
-    let kept = std::fs::read(&path).ok();
-    let blob = match kept.and_then(|b| blob::read(&b, file, target).ok()) {
+    let name = format!("code-{}.blob", target.name());
+    let path = folder.join(&name);
+    let there = |path: &Path| {
+        let kept = std::fs::read(path).ok()?;
+        blob::read(&kept, file, target).ok()
+    };
+    let kept = there(&path).or_else(|| there(&beside()?.join(&name)));
+    let blob = match kept {
         Some(b) => b,
         None => {
             eprintln!("[code] translating the game");
-            let made = blob::make(file, &Compiler::new(target, false)?)?;
+            let made = blob::make(file, &Compiler::new(target, false)?, told)?;
             std::fs::create_dir_all(folder)?;
             // (Whole or not at all, also if the program is ended now.)
             let new = path.with_extension("new");
@@ -275,16 +341,19 @@ pub fn date(text: &str) -> Option<u32> {
     Some(((days * 24 + hour) * 60 + minute) * 60)
 }
 
-/// The game's disc image, if the player said none: beside the program, where it was started, or in the player's folder.
+/// The folder the program is in.
+fn beside() -> Option<PathBuf> {
+    let program = std::env::current_exe().ok()?;
+    program.parent().map(Path::to_owned)
+}
+
+/// An image of the disc: beside the program, where it was started, or in the player's folder.
 pub fn find_disc() -> Option<PathBuf> {
-    let program = std::env::current_exe().ok();
-    let beside = program.as_deref().and_then(Path::parent);
-    let folders = [beside.map(Path::to_owned), Some(".".into()), user_folder()];
-    let manifest = Manifest::pkmn_channel();
+    let folders = [beside(), Some(".".into()), user_folder()];
     let is_it = |path: &PathBuf| {
         let end = path.extension().and_then(|e| e.to_str());
         end.is_some_and(|e| ["gcz", "iso", "gcm"].contains(&e.to_lowercase().as_str()))
-            && Disc::open(path).is_ok_and(|d| manifest.by_disc(&d.id).is_some_and(|v| v.supported))
+            && known(path).is_ok()
     };
     folders.into_iter().flatten().find_map(|folder| {
         let files = std::fs::read_dir(folder).ok()?;
@@ -293,6 +362,14 @@ pub fn find_disc() -> Option<PathBuf> {
         files.sort();
         files.into_iter().find(is_it)
     })
+}
+
+/// Whether the image can be played.
+pub fn look(disc: &Path) -> Result<(), Wrong> {
+    if disc.as_os_str().is_empty() {
+        return Err(Wrong::Missing);
+    }
+    known(disc).map(|_| ())
 }
 
 /// Where translated code is kept if nobody says: in the project's folder for who works on it, else in the player's.

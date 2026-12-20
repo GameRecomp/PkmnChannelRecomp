@@ -3,7 +3,8 @@
 //! picture and tells it what the player does.
 
 use crate::cursor;
-use crate::game::{self, Options};
+use crate::first::First;
+use crate::game::{self, Options, Wrong};
 use crate::headless::{pad, point, Press};
 use crate::menu::{Done, Menu};
 use crate::overlay::{self, Overlay, Scene};
@@ -19,6 +20,7 @@ use rc_platform::{
     Audio, Button, Event, Frame, GamepadButton, Gpu, Key, Next, Stage, Window, WindowOptions,
 };
 use rc_runtime::CLOCK;
+use std::path::Path;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -84,7 +86,13 @@ fn lock(s: &Mutex<Shared>) -> MutexGuard<'_, Shared> {
 /// So many of the game's parts show what was changed: the picture that was begun, and the next one on the screen.
 const SHOW: u32 = 24;
 
-pub fn run(options: &Options, settings: Kept, script: Vec<Press>) -> Result<(), String> {
+/// `disc`: whether the options' image can be played, or what is wrong.
+pub fn run(
+    options: &Options,
+    settings: Kept,
+    script: Vec<Press>,
+    disc: Result<(), Wrong>,
+) -> Result<(), String> {
     let now = &settings.now;
     let size = if now.aspect == Aspect::Wide {
         (1280, 720)
@@ -131,7 +139,16 @@ pub fn run(options: &Options, settings: Kept, script: Vec<Press>) -> Result<(), 
     sound::VOLUME.store(stage.settings.now.volume, Ordering::Relaxed);
     // (So there is a file for who looks for one.)
     stage.settings.write();
-    let shown = rc_platform::run(&window, &mut stage);
+    let begin = |player: &mut Player, disc: &Path| {
+        // (What was found, or named, is found or named again.)
+        if player.options.disc != disc {
+            player.options.disc = disc.to_owned();
+            player.chosen(disc);
+        }
+    };
+    let mut first = First::new(stage, begin, options.clone(), disc);
+    let shown = rc_platform::run(&window, &mut first);
+    let mut stage = first.stage;
     stage.settings.write();
     lock(&shared).quit = true;
     let whole = stage.game.is_none_or(|g| g.join().is_ok());
@@ -554,6 +571,17 @@ impl Player {
         match self.settings.now.resolution {
             0 => self.fitting,
             n => n.min(self.finest),
+        }
+    }
+
+    /// Keep which image the player has chosen, if it would not be found without that.
+    fn chosen(&mut self, disc: &Path) {
+        if game::find_disc().is_some() {
+            return;
+        }
+        let whole = std::path::absolute(disc).unwrap_or_else(|_| disc.to_owned());
+        if let Some(disc) = whole.to_str() {
+            self.change(|s| s.disc = disc.to_owned());
         }
     }
 

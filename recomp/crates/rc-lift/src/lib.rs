@@ -106,6 +106,9 @@ pub struct Compiler {
     target: Target,
 }
 
+/// Hears how far something is: so many of so many. Threads call it, in no order.
+pub type Told<'a> = &'a (dyn Fn(usize, usize) + Sync);
+
 /// What compiling a function needs of memory, to be used again for the next one: a thread's.
 pub struct Scratch {
     function: FunctionBuilderContext,
@@ -176,8 +179,14 @@ impl Compiler {
         Ok(code.code_buffer().to_vec())
     }
 
-    /// The code of all `functions`, in their order, made by as many threads as there are processors.
-    pub fn compile_all(&self, dol: &Dol, functions: &[Function]) -> Result<Vec<Vec<u8>>, Error> {
+    /// The code of all `functions`, in their order, made by as many threads as there are processors. `told` hears how many
+    /// are done.
+    pub fn compile_all(
+        &self,
+        dol: &Dol,
+        functions: &[Function],
+        told: Told<'_>,
+    ) -> Result<Vec<Vec<u8>>, Error> {
         use std::sync::atomic::{AtomicUsize, Ordering};
         let next = AtomicUsize::new(0);
         let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
@@ -191,9 +200,15 @@ impl Compiler {
                 };
                 let word = |pc| dol.instruction(pc).unwrap_or(0);
                 done.push((i, self.compile(&mut scratch, f, &word)?));
+                told(i + 1, functions.len());
             }
         };
         let mut all = vec![Vec::new(); functions.len()];
+        // (A browser has no threads for us.)
+        if threads == 1 {
+            let done: Result<Vec<(usize, Vec<u8>)>, Error> = work();
+            return Ok(done?.into_iter().map(|(_, code)| code).collect());
+        }
         std::thread::scope(|s| {
             let threads: Vec<_> = (0..threads).map(|_| s.spawn(work)).collect();
             for t in threads {

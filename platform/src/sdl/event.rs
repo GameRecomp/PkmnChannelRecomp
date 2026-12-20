@@ -69,6 +69,7 @@ pub(crate) fn translate(e: &Sdl, density: f32) -> Option<Event> {
         },
         Sdl::GamepadAdded { which, .. } => Event::GamepadAdded((*which).into()),
         Sdl::GamepadRemoved { which, .. } => Event::GamepadRemoved((*which).into()),
+        Sdl::DropFile { filename, .. } => Event::File(filename.into()),
         _ => return None,
     })
 }

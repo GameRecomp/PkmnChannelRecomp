@@ -12,6 +12,10 @@ use std::fmt;
 #[derive(Debug)]
 pub enum Error {
     Io(std::io::Error),
+    /// The image is packed in a way we do not read: its name.
+    Packed(&'static str),
+    /// It is no GameCube disc.
+    Other,
     /// What is wrong with the image.
     Bad(String),
 }
@@ -20,6 +24,8 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Error::Io(e) => e.fmt(f),
+            Error::Packed(what) => write!(f, "an image as {what} cannot be read"),
+            Error::Other => f.write_str("this is no GameCube disc"),
             Error::Bad(e) => f.write_str(e),
         }
     }
@@ -76,7 +82,7 @@ impl Disc {
     pub fn new(mut image: Image) -> Result<Disc, Error> {
         let head = image.bytes(0, 0x440)?;
         if be32(&head, 0x1c) != MAGIC {
-            return bad("this is no GameCube disc");
+            return Err(Error::Other);
         }
         let id = head[..6]
             .iter()
