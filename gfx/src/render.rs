@@ -42,7 +42,9 @@ pub struct Screens(Arc<Mutex<Showing>>, Arc<AtomicBool>, Arc<Wanted>);
 struct Wanted {
     /// The number's bits; 0 before somebody has said it.
     wider: AtomicU32,
-    scale: AtomicU32,
+    /// The numbers' bits, as below.
+    scale: [AtomicU32; 2],
+    whole: AtomicBool,
     smooth: AtomicBool,
     skip: AtomicU32,
 }
@@ -75,9 +77,11 @@ impl Screens {
         f32::from_bits(self.2.wider.load(Ordering::Relaxed)).max(1.0)
     }
 
-    /// So many pixels for one of the console's each way, and whether textures get smaller levels of ours.
-    pub fn draw_as(&self, scale: u32, smooth: bool) {
-        self.2.scale.store(scale, Ordering::Relaxed);
+    /// So many pixels for one of the console's, across and down, and whether textures get smaller levels of ours.
+    pub fn draw_as(&self, scale: [f32; 2], smooth: bool) {
+        for (to, n) in self.2.scale.iter().zip(scale) {
+            to.store(n.to_bits(), Ordering::Relaxed);
+        }
         self.2.smooth.store(smooth, Ordering::Relaxed);
     }
 
@@ -87,8 +91,18 @@ impl Screens {
         self.2.skip.store(pictures, Ordering::Relaxed);
     }
 
-    fn wanted(&self) -> (u32, bool) {
-        let scale = self.2.scale.load(Ordering::Relaxed);
+    /// The game reads its pictures back and draws with them: with whole numbers of pixels they stay sharp.
+    pub fn whole(&self, on: bool) {
+        self.2.whole.store(on, Ordering::Relaxed);
+    }
+
+    fn wanted(&self) -> ([f32; 2], bool) {
+        let scale = [0, 1].map(|i| f32::from_bits(self.2.scale[i].load(Ordering::Relaxed)));
+        let scale = if self.2.whole.load(Ordering::Relaxed) {
+            [scale[0].max(scale[1]).ceil(); 2]
+        } else {
+            scale
+        };
         (scale, self.2.smooth.load(Ordering::Relaxed))
     }
 
@@ -165,7 +179,7 @@ pub struct Renderer {
     /// Textures get smaller levels the game does not have.
     smooth: bool,
     /// How many pixels are drawn for one of the console's, each way; in a wide picture there are more from side to side.
-    scale: u32,
+    scale: [f32; 2],
     wider: f32,
     screens: Screens,
     hand: Hand,
@@ -255,7 +269,7 @@ impl Renderer {
     pub fn new(
         device: wgpu::Device,
         queue: wgpu::Queue,
-        scale: u32,
+        scale: [f32; 2],
         smooth: bool,
         screens: Screens,
         hand: Hand,
@@ -265,7 +279,7 @@ impl Renderer {
         screens.draw_as(scale, smooth);
         let (finished, done) = channel();
         let shown = screens.clone();
-        let size = target_size(scale, wider);
+        let size = extent(scale, wider);
         let painter = if cfg!(target_family = "wasm") {
             let painter = Painter::new(device, queue, size, shown);
             Way::Here(Box::new(RefCell::new(painter)), finished)
@@ -554,12 +568,13 @@ impl Renderer {
         let (matrices, settings) = (Matrices::of(state), Settings::of(state));
         let transform = Transform::new(&matrices, &settings);
         self.lost.clear();
+        let rows = wide::rows(state);
         let mut out = Vec::with_capacity(what.count);
         for (i, v) in vertex::read(ram, state, what).enumerate() {
             out.push(match v {
                 Some(v) => {
                     let mut o = transform.vertex(&v);
-                    fit.apply(&mut o, wide::middle(state, v.matrix), self.wider);
+                    fit.apply(&mut o, wide::middle(state, v.matrix), rows, self.wider);
                     o
                 }
                 None => {
@@ -602,14 +617,18 @@ impl Renderer {
         let low = place((to & 0x7ff) + 1, oy, HEIGHT);
         (left < right && top < low).then(|| {
             let (from, to) = (self.across(left), self.across(right));
-            [from, top * self.scale, to - from, (low - top) * self.scale]
+            let (top, low) = (self.down(top), self.down(low));
+            [from, top, to - from, low - top]
         })
     }
 
     /// So many of the console's pixels from side to side in the target's.
     fn across(&self, pixels: u32) -> u32 {
-        let [width, _] = target_size(self.scale, self.wider);
-        (pixels * width + WIDTH as u32 / 2) / WIDTH as u32
+        (pixels as f32 * self.wider * self.scale[0]).round() as u32
+    }
+
+    fn down(&self, pixels: u32) -> u32 {
+        (pixels as f32 * self.scale[1]).round() as u32
     }
 
     /// Set a part of the picture to the colour and the depth for clearing.
@@ -648,7 +667,7 @@ impl Renderer {
             .indices
             .extend([0, 1, 2, 2, 1, 3].map(|i| first + i));
         self.last = None;
-        let [width, height] = target_size(self.scale, self.wider);
+        let [width, height] = target_size(extent(self.scale, self.wider));
         let uniforms = self.batch.uniforms.len() as u32;
         self.batch
             .uniforms
@@ -663,9 +682,14 @@ impl Renderer {
     }
 }
 
-/// The target's width and height in pixels.
-fn target_size(scale: u32, wider: f32) -> [u32; 2] {
-    [WIDTH * wider, HEIGHT].map(|v| (v * scale as f32).round() as u32)
+/// The width and the height in pixels of what is drawn: rarely whole numbers.
+fn extent(scale: [f32; 2], wider: f32) -> [f32; 2] {
+    [WIDTH * wider * scale[0], HEIGHT * scale[1]]
+}
+
+/// The target's, where there is room for that.
+pub(crate) fn target_size(extent: [f32; 2]) -> [u32; 2] {
+    extent.map(|v| (v - 0.01).ceil() as u32)
 }
 
 /// The size in texels that is set for a texture coordinate.
@@ -777,7 +801,7 @@ impl Renderer {
         let ((scale, smooth), wider) = (self.screens.wanted(), self.screens.wider());
         if (self.scale, self.wider) != (scale, wider) {
             (self.scale, self.wider) = (scale, wider);
-            self.order(Order::Size(target_size(scale, wider)));
+            self.order(Order::Size(extent(scale, wider)));
         }
         if self.smooth != smooth {
             self.smooth = smooth;
@@ -798,11 +822,8 @@ impl Drawer for Renderer {
         if !flat && self.hand.may_be(state, what.count) && self.is_hand(ram, state, &what) {
             return;
         }
-        let fit = if self.wider > 1.0 {
-            Fit::of(state)
-        } else {
-            None
-        };
+        // (What is to cover the picture is a little too small for that everywhere.)
+        let fit = Fit::of(state).filter(|f| self.wider > 1.0 || *f == Fit::Across);
         if fit == Some(Fit::Film) {
             let look = Look {
                 shader: None,
@@ -892,7 +913,7 @@ impl Drawer for Renderer {
                 w as f32 / WIDTH,
                 h as f32 / HEIGHT,
             ],
-            size: (self.across(width).max(1), height * self.scale),
+            size: (self.across(width).max(1), self.down(height).max(1)),
             how,
             depth,
             lines: lines_of(state),

@@ -5,7 +5,7 @@
 //! was made for a picture of 4 to 3: texts and films would be drawn too wide, and what was to cover the picture, or to
 //! wait beside it, does so no more (docs/RESEARCH.md, "Cameras").
 
-use crate::transform::{Out, WIDTH};
+use crate::transform::{Out, HEIGHT, WIDTH};
 use rc_hw::gx::{Flat, State, XF};
 
 const VIEWPORT: usize = 0x101a;
@@ -15,6 +15,9 @@ const PLACES: (usize, usize) = (0x50, 0xa0);
 
 /// The old picture's side, a little less, in its halves.
 const SIDE: f32 = 0.993;
+/// What covers the picture is made a little smaller than that, less than the console's pixel: with more pixels what is behind
+/// would be seen around it.
+const OVER: f32 = 1.01;
 /// The balls of the wipe, in the game's units: how far from the middle they wait beside the old picture, and half their width.
 const WAIT: f32 = 5.0;
 const BALL: f32 = 1.0;
@@ -28,7 +31,7 @@ pub enum Fit {
     Narrow,
     /// The same, and black beside it.
     Film,
-    /// What was at the old picture's sides goes to the new ones.
+    /// What was at the old picture's sides goes to the new ones, and a little over all of them.
     Across,
     /// A ball goes as much farther as the picture is wider; what it draws along is longer.
     Ball,
@@ -65,18 +68,25 @@ impl Fit {
         })
     }
 
-    /// `middle`: where the model is, to the right of the camera, in the picture's halves at the distance 1. `wider`: how much
-    /// wider than the console's the picture is.
-    pub fn apply(self, out: &mut Out, middle: f32, wider: f32) {
-        let [x, _, _, w] = &mut out.position;
+    /// `middle`: where the model is, to the right of the camera, in the picture's halves at the distance 1. `rows`: as [`rows`]
+    /// gives it. `wider`: how much wider than the console's the picture is.
+    pub fn apply(self, out: &mut Out, middle: f32, rows: [f32; 2], wider: f32) {
+        let [x, y, _, w] = &mut out.position;
         // So far the balls go now, to wait just outside.
         let farther = (HALF * wider + BALL) / WAIT;
         // (Longer than that: the bands begin behind the balls, and end where the picture does.)
         let longer = (2.0 * HALF * wider + BALL) / (2.0 * HALF + BALL) * 1.036;
         match self {
             Fit::Narrow | Fit::Film => *x /= wider,
-            Fit::Across if x.abs() * wider >= SIDE * *w => *x *= wider,
-            Fit::Across => {}
+            Fit::Across => {
+                if x.abs() * wider >= SIDE * *w {
+                    *x *= wider * OVER;
+                }
+                let [middle, half] = rows.map(|r| r * *w);
+                if (*y - middle).abs() >= SIDE * half {
+                    *y = middle + (*y - middle) * OVER;
+                }
+            }
             Fit::Ball => *x += middle * (farther - 1.0),
             Fit::Band => *x = middle * farther + (*x - middle) * longer,
         }
@@ -87,6 +97,17 @@ impl Fit {
 pub fn middle(state: &State, matrix: u8) -> f32 {
     let f: &[f32; XF] = bytemuck::cast_ref(&*state.xf);
     f[4 * usize::from(matrix.min(61)) + 3] * f[PROJECTION]
+}
+
+/// The middle and half the height of the console's picture, in halves of all that can be drawn, upwards.
+pub fn rows(state: &State) -> [f32; 2] {
+    let f: &[f32; XF] = bytemuck::cast_ref(&*state.xf);
+    let offset = (state.bp[0x59] >> 10 & 0x3ff) as f32 * 2.0;
+    let half = HEIGHT / 2.0;
+    [
+        1.0 - (f[VIEWPORT + 4] - offset) / half,
+        f[VIEWPORT + 1].abs() / half,
+    ]
 }
 
 #[cfg(test)]
@@ -106,7 +127,7 @@ mod tests {
             position: [x, 0.0, 0.0, 8.0],
             ..Out::default()
         };
-        fit.apply(&mut out, middle, 4.0 / 3.0);
+        fit.apply(&mut out, middle, [0.0, 1.0], 4.0 / 3.0);
         out.position[0]
     }
 
@@ -137,11 +158,30 @@ mod tests {
     }
 
     #[test]
+    fn what_covers_the_picture_leaves_no_edge() {
+        // 448 of 528 lines, as the game has them: from the top down to 0.697 below the middle.
+        let mut s = state(true, 1.0);
+        s.xf[VIEWPORT + 1] = (-224f32).to_bits();
+        s.xf[VIEWPORT + 4] = 224f32.to_bits();
+        let after = |y: f32| {
+            let mut out = Out {
+                position: [0.9987, y, 0.0, 1.0],
+                ..Out::default()
+            };
+            Fit::Across.apply(&mut out, 0.0, rows(&s), 1.0);
+            [out.position[0], out.position[1]]
+        };
+        let ([right, top], [_, low]) = (after(0.9987), after(-0.6959));
+        assert!(right > 1.0 && top > 1.0 && low < 1.0 - 2.0 * 448.0 / 528.0);
+        assert_eq!(after(0.2)[1], 0.2);
+    }
+
+    #[test]
     fn where_it_goes() {
         assert_eq!(moved(Fit::Narrow, 8.0, 0.0), 6.0);
         // What was at the side is there again, what was in the middle stays.
-        assert_eq!(moved(Fit::Across, 6.0, 0.0), 8.0);
-        assert_eq!(moved(Fit::Across, -6.0, 0.0), -8.0);
+        assert_eq!(moved(Fit::Across, 6.0, 0.0), 8.0 * OVER);
+        assert_eq!(moved(Fit::Across, -6.0, 0.0), -8.0 * OVER);
         assert_eq!(moved(Fit::Across, 3.0, 0.0), 3.0);
         // A ball that waited beside the old picture (6 of 8 units wide, so 1.5 for each of its own) waits beside the new one.
         let near = moved(Fit::Ball, 6.0, 7.5);

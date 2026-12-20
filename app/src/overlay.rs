@@ -30,9 +30,9 @@ pub struct Scene<'a> {
     pub language: u8,
     /// In percent of the console's, and pictures a second.
     pub speed: Option<(u32, u32)>,
-    /// The picture's width, of its height; pixels for one of the console's each way.
+    /// The picture's width, of its height; how many pixels are drawn.
     pub ratio: f32,
-    pub scale: u32,
+    pub pixels: [u32; 2],
     /// The game can take another language now.
     pub title: bool,
     /// A button for the menu, for fingers.
@@ -97,7 +97,7 @@ impl Overlay {
             corner,
             language: usize::from(scene.language),
             ratio: scene.ratio,
-            scale: scene.scale,
+            pixels: scene.pixels,
             title: scene.title,
         };
         self.paint(frame, |painter, corner, window| {
@@ -115,7 +115,7 @@ impl Overlay {
                 corner,
                 language,
                 ratio: 0.0,
-                scale: 1,
+                pixels: [0; 2],
                 title: false,
             };
             if let Some(shown) = shown {
@@ -190,7 +190,7 @@ struct Pen {
     corner: Pos2,
     language: usize,
     ratio: f32,
-    scale: u32,
+    pixels: [u32; 2],
     title: bool,
 }
 
@@ -476,7 +476,10 @@ impl Pen {
             }
             Row::Resolution => {
                 let value = match s.resolution {
-                    0 => format!("{} ({}×)", self.word(words::AUTOMATIC), self.scale),
+                    0 => {
+                        let [w, h] = self.pixels;
+                        format!("{} ({w}×{h})", self.word(words::AUTOMATIC))
+                    }
                     n => format!("{n}×"),
                 };
                 (words::RESOLUTION, value)

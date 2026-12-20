@@ -2,7 +2,7 @@
 //! The painter: it has the GPU for itself, on a thread of its own, and does what the renderer orders.
 
 use crate::batch::Batch;
-use crate::render::{Coming, Renderer, Screens};
+use crate::render::{target_size, Coming, Renderer, Screens};
 use crate::tev::Key;
 use crate::texture::Reading;
 use std::collections::HashMap;
@@ -79,7 +79,8 @@ pub enum Order {
         to: Sender<Vec<u8>>,
     },
     /// What is drawn into has another width and height from now on, and is empty.
-    Size([u32; 2]),
+    /// How many pixels are drawn from now on, rarely whole numbers.
+    Size([f32; 2]),
     /// The screen shows the picture at this address from now on.
     Field(u32),
 }
@@ -146,6 +147,8 @@ pub struct Painter {
     shown: HashMap<u32, wgpu::Texture>,
     spare: Vec<wgpu::Texture>,
     copier: Copier,
+    /// How many of the target's pixels are drawn to: it is a part of one larger at most.
+    extent: [f32; 2],
     /// Pictures on their way from the GPU, and who wants them.
     coming: Vec<(Coming, Sender<Vec<u8>>)>,
 }
@@ -160,13 +163,14 @@ struct Copier {
 }
 
 impl Painter {
-    /// `size`: of what is drawn into, in pixels.
+    /// `extent`: how much is drawn into, in pixels.
     pub fn new(
         device: wgpu::Device,
         queue: wgpu::Queue,
-        size: [u32; 2],
+        extent: [f32; 2],
         screens: Screens,
     ) -> Painter {
+        let size = target_size(extent);
         let uniform_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("uniforms"),
             entries: &[wgpu::BindGroupLayoutEntry {
@@ -229,10 +233,20 @@ impl Painter {
             shown: HashMap::new(),
             spare: Vec::new(),
             copier,
+            extent,
             coming: Vec::new(),
         };
         p.texture(0, (1, 1), &[vec![255; 4]]);
         p
+    }
+
+    /// The same part, of the whole target.
+    fn within(&self, mut part: Part) -> Part {
+        let whole = target_size(self.extent);
+        for (i, v) in part.from.iter_mut().enumerate() {
+            *v *= self.extent[i % 2] / whole[i % 2] as f32;
+        }
+        part
     }
 
     /// Do what is ordered. A batch is given back, empty.
@@ -269,6 +283,7 @@ impl Painter {
                     &self.target
                 };
                 let to = &self.views[&number];
+                let part = self.within(part);
                 self.copier.copy(&self.device, &self.queue, from, to, &part);
             }
             Order::Show { part, address } => {
@@ -281,6 +296,7 @@ impl Painter {
                     None => self.picture(part.size),
                 };
                 let view = texture.create_view(&Default::default());
+                let part = self.within(part);
                 self.copier
                     .copy(&self.device, &self.queue, &self.target, &view, &part);
                 // (A game has two or three places.)
@@ -314,7 +330,9 @@ impl Painter {
                     Err(e) => panic!("{e}"),
                 }
             }
-            Order::Size(size) => {
+            Order::Size(extent) => {
+                self.extent = extent;
+                let size = target_size(extent);
                 self.target = target(&self.device, "the console's picture", COLOUR, size);
                 self.depth = target(&self.device, "its depth", DEPTH, size);
                 self.copier.lines = size[1] as f32;
@@ -580,6 +598,8 @@ impl Painter {
             });
             pass.set_vertex_buffer(0, self.vertices.get().slice(..));
             pass.set_index_buffer(self.indices.get().slice(..), wgpu::IndexFormat::Uint32);
+            let [width, height] = self.extent;
+            pass.set_viewport(0.0, 0.0, width, height, 0.0, 1.0);
             let steps = batch.draws.iter().zip(&groups);
             for (d, group) in steps.filter(|(d, _)| !d.indices.is_empty()) {
                 pass.set_pipeline(&self.pipelines[&d.look]);

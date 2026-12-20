@@ -164,7 +164,7 @@ fn player(options: &Options, settings: Kept, script: Vec<Press>) -> (WindowOptio
     let stage = Player {
         options: options.clone(),
         finest: FINEST,
-        drawn: 0,
+        drawn: [0.0; 2],
         side: 8192,
         slow: false,
         used: now.clone(),
@@ -396,6 +396,7 @@ impl Runner {
         }
         let skip = self.pace.worked(machine.now(), worked.elapsed());
         // (What was changed is to be seen at once.)
+        self.screens.whole(patches.needs_all(machine.now()));
         self.screens
             .skip(if all || patches.needs_all(machine.now()) {
                 0
@@ -512,12 +513,18 @@ impl PartialEq for Look {
 }
 
 /// The console's lines that are shown.
-const LINES: f32 = 480.0;
+const LINES: f32 = 448.0;
 
-/// How many pixels each way are drawn for one of the console's, so that a picture so many pixels high has them all.
-fn filling(high: f32) -> u32 {
-    // (A few pixels more are no reason for twice as many.)
-    (high / LINES - 0.05).ceil().max(1.0) as u32
+/// How many pixels are drawn for one of the console's, across and down, so that the picture has as many as the window shows.
+fn filling([width, height]: [u32; 2], ratio: f32) -> [f32; 2] {
+    let across = rc_gfx::WIDTH * ratio / wide::USUAL;
+    [width as f32 / across, height as f32 / LINES].map(|s| s.max(1.0))
+}
+
+/// How large a picture of this ratio is in a window, in pixels.
+fn shown(window: (u32, u32), ratio: f32) -> [u32; 2] {
+    let [w, h] = part(window, ratio);
+    [w * window.0 as f32, h * window.1 as f32].map(|v| v.round() as u32)
 }
 
 struct Player {
@@ -526,7 +533,7 @@ struct Player {
     /// What of them the program has done already.
     used: Settings,
     /// Pixels drawn for one of the console's each way, as it was said last, and the most the GPU can do.
-    drawn: u32,
+    drawn: [f32; 2],
     finest: u32,
     /// Its largest picture's side; it is the processor, which needs long for each pixel.
     side: u32,
@@ -799,7 +806,7 @@ impl Stage for Player {
             language: self.language,
             speed: self.speed.filter(|_| self.settings.now.counts()),
             ratio: self.settings.now.ratio(self.size),
-            scale: self.scale(),
+            pixels: self.pixels(),
             title,
             button: self.touched && self.menu.is_none(),
             skips: self.skips.filter(|_| self.menu.is_none()),
@@ -813,18 +820,23 @@ impl Stage for Player {
 }
 
 impl Player {
-    fn scale(&self) -> u32 {
+    /// How many pixels are drawn for one of the console's, across and down.
+    fn scale(&self) -> [f32; 2] {
+        let ratio = self.settings.now.ratio(self.size);
         let scale = match self.settings.now.resolution {
-            0 if self.slow => 1,
-            0 => {
-                let ratio = self.settings.now.ratio(self.size);
-                filling(part(self.size, ratio)[1] * self.size.1 as f32)
-            }
-            n => n,
+            0 if self.slow => [1.0; 2],
+            0 => filling(shown(self.size, ratio), ratio),
+            n => [n as f32; 2],
         };
-        let wide = rc_gfx::WIDTH * self.settings.now.ratio(self.size) / wide::USUAL;
-        let most = (self.side as f32 / wide) as u32;
-        scale.min(self.finest).min(most).max(1)
+        let most = self.side as f32 / (rc_gfx::WIDTH * ratio / wide::USUAL);
+        scale.map(|s| s.min(self.finest as f32).min(most))
+    }
+
+    /// How many that are in all.
+    fn pixels(&self) -> [u32; 2] {
+        let wider = self.settings.now.ratio(self.size) / wide::USUAL;
+        let [x, y] = self.scale();
+        [rc_gfx::WIDTH * wider * x, LINES * y].map(|v| v.round() as u32)
     }
 
     #[cfg(not(target_family = "wasm"))]
@@ -930,8 +942,7 @@ impl Player {
 
     /// How large the picture is in the window, in pixels.
     fn shown(&self) -> [u32; 2] {
-        let [w, h] = part(self.size, self.ratio());
-        [w * self.size.0 as f32, h * self.size.1 as f32].map(|v| v.round() as u32)
+        shown(self.size, self.ratio())
     }
 
     fn point(&self, window: &mut Window, look: &Look) {
@@ -964,8 +975,24 @@ mod tests {
 
     #[test]
     fn as_many_pixels_as_the_window() {
-        let windows = [240.0, 480.0, 500.0, 720.0, 1080.0, 1440.0, 2160.0];
-        assert_eq!(windows.map(filling), [1, 1, 1, 2, 3, 3, 5]);
+        let of = |window, ratio| {
+            let [x, y] = filling(shown(window, ratio), ratio);
+            let across = rc_gfx::WIDTH * ratio / wide::USUAL;
+            [(x * across).round(), (y * LINES).round()]
+        };
+        for window in [
+            (960, 720),
+            (1001, 751),
+            (1920, 1080),
+            (2560, 1600),
+            (3840, 1633),
+        ] {
+            let all = [window.0 as f32, window.1 as f32];
+            assert_eq!(of(window, wide::within(all[0] / all[1])), all);
+        }
+        assert_eq!(of((1920, 1080), wide::USUAL), [1440.0, 1080.0]);
+        // Not less than the console.
+        assert_eq!(of((320, 240), wide::USUAL), [640.0, 448.0]);
     }
 
     #[test]

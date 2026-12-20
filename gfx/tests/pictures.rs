@@ -90,7 +90,7 @@ impl Bench {
             renderer: Renderer::new(
                 device.clone(),
                 queue.clone(),
-                1,
+                [1.0; 2],
                 false,
                 screens.clone(),
                 Hand::default(),
@@ -515,7 +515,7 @@ fn more_pixels_while_it_runs() {
     let Some(mut b) = Bench::new() else { return };
     let mut s = plain();
     b.show(&s);
-    b.screens.draw_as(3, true);
+    b.screens.draw_as([3.0; 2], true);
     b.show(&s);
     b.quad(&mut s, &quad([-1.0, 1.0, 0.0, 0.0], -0.5, RED, false));
     let p = b.show(&s);

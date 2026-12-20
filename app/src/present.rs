@@ -13,11 +13,13 @@ pub struct Present {
 
 /// The part of a window's width and height a picture has, whose width is so many times its height.
 pub fn part((width, height): (u32, u32), ratio: f32) -> [f32; 2] {
-    let window = width as f32 / height.max(1) as f32;
-    if window > ratio {
-        [ratio / window, 1.0]
+    let [width, height] = [width, height].map(|v| v.max(1) as f32);
+    // (As many pixels on both sides, whole ones: else every pixel would lie on two.)
+    let of = |all: f32, wanted: f32| (all - 2.0 * ((all - wanted) / 2.0).round()) / all;
+    if width / height > ratio {
+        [of(width, height * ratio), 1.0]
     } else {
-        [1.0, window / ratio]
+        [1.0, of(height, width / ratio)]
     }
 }
 
@@ -127,5 +129,7 @@ mod tests {
         assert_eq!(part((1920, 720), usual), [0.5, 1.0]);
         assert_eq!(part((960, 1440), usual), [1.0, 0.5]);
         assert_eq!(part((1280, 720), 16.0 / 9.0), [1.0, 1.0]);
+        // Nothing between the pixels: 911 of 1001, with 45 on each side.
+        assert_eq!(part((1001, 683), usual), [911.0 / 1001.0, 1.0]);
     }
 }

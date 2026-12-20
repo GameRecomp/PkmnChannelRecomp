@@ -161,7 +161,7 @@ impl Camera {
         let renderer = Renderer::new(
             device.clone(),
             queue.clone(),
-            scale,
+            [scale as f32; 2],
             smooth,
             screens.clone(),
             Hand::default(),
