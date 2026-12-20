@@ -4,6 +4,7 @@
 // browser takes it from the player's file when the archive is saved. Nothing leaves the machine.
 import { text, translatePage } from './i18n.js';
 import { playHere } from './player.js';
+import { keptDisc, forget } from './kept.js';
 
 const $ = (id) => document.getElementById(id);
 const NAME = 'PkmnChannelRecomp';
@@ -72,7 +73,7 @@ function fileState(message, kind) {
   $('file-state').className = `state ${kind}`;
 }
 
-async function look(chosen) {
+async function look(chosen, fromHere = false) {
   if (busy || !chosen) return;
   busy = true;
   good = false;
@@ -80,11 +81,14 @@ async function look(chosen) {
   $('result').hidden = true;
   $('file-name').textContent = file.name;
   fileState(text('looking'), '');
+  keptState('');
   update();
   try {
     await job({ do: 'look', file });
     good = true;
     fileState(text('good'), 'good');
+    if (fromHere) keptState(text('kept'), true);
+    else keep(file);
   } catch (e) {
     /* (A word, and what there is to say more: web/src/lib.rs.) */
     const [, word, more] = /^(\w+) ?(.*)$/s.exec(e.message) || [];
@@ -92,6 +96,46 @@ async function look(chosen) {
     fileState(known ? text(`bad_${word}`, more) : e.message, 'bad');
   }
   busy = false;
+  update();
+}
+
+/* A good image is copied to where the next visit finds it (kept.js), while the player goes on. */
+function keptState(message, there = false) {
+  $('kept').hidden = !message;
+  $('kept-state').textContent = message;
+  $('forget').hidden = !there;
+}
+
+let keeper = null;
+function keep(chosen) {
+  keeper?.terminate();
+  if (!navigator.storage?.getDirectory) return;
+  /* (That the browser does not throw it away when room gets scarce.) */
+  navigator.storage.persist?.().catch(() => {});
+  keeper = new Worker(new URL('./keep.js', import.meta.url), { type: 'module' });
+  const over = (message, there) => {
+    keeper?.terminate();
+    keeper = null;
+    keptState(message, there);
+  };
+  keeper.onerror = () => over('');
+  keeper.onmessage = ({ data }) => {
+    if (data.kept) over(text('kept'), true);
+    else if (data.failed) over(text('not_kept', data.failed));
+    else keptState(text('keeping', `${Math.floor(data.part * 100)} %`));
+  };
+  keeper.postMessage({ file: chosen });
+}
+
+async function forgetDisc() {
+  if (busy) return;
+  await forget().catch((e) => showError(`${e?.message || e}`));
+  /* (The file may have been the one that is gone.) */
+  [file, good] = [null, false];
+  $('file-name').textContent = '';
+  $('result').hidden = true;
+  fileState('', '');
+  keptState('');
   update();
 }
 
@@ -107,7 +151,7 @@ function update() {
   for (const id of ['play', 'play-note']) $(id).hidden = !web;
   $('start').disabled = busy || !good || !there;
   $('play').disabled = busy || !good || !there;
-  $('choose').disabled = busy;
+  for (const id of ['choose', 'forget']) $(id).disabled = busy;
   $('alone').classList.toggle('off', !there);
   if (there && !web) {
     $('alone').href = `templates/${fileOf(b)}`;
@@ -196,9 +240,11 @@ $('file').onchange = () => {
 };
 $('start').onclick = convert;
 $('play').onclick = playNow;
+$('forget').onclick = forgetDisc;
 $('systems').onchange = () => {
   /* (What was made is for another system.) */
   $('result').hidden = true;
+  localStorage.setItem('system', document.querySelector('input[name=system]:checked').value);
   update();
 };
 document.addEventListener('dragover', (e) => {
@@ -212,7 +258,15 @@ document.addEventListener('drop', (e) => {
   look(e.dataTransfer?.files[0]);
 });
 platforms = await fetch('platforms.json', { cache: 'no-cache' }).then((r) => r.json()).catch(() => ({}));
-const input = document.querySelector(`input[name=system][value=${guess()}]`);
 update();
-if (!input.disabled) input.checked = true;
+for (const system of [localStorage.getItem('system'), guess()]) {
+  const input = document.querySelector(`input[name=system][value="${CSS.escape(system || '')}"]`);
+  if (input && !input.disabled) {
+    input.checked = true;
+    break;
+  }
+}
 update();
+/* (If the player has not chosen another one meanwhile.) */
+const before = await keptDisc();
+if (!file) look(before, true);

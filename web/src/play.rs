@@ -14,9 +14,8 @@ fn begin() {
 /// The module in the translated code; none if that is not for this executable and this version of the program.
 #[wasm_bindgen]
 pub fn module_of(code: &[u8], executable: &[u8]) -> Option<Vec<u8>> {
-    blob::read(code, executable, Target::Wasm)
-        .ok()
-        .map(|b| b.code)
+    let (_, start) = crate::current(code, executable, Target::Wasm).ok()?;
+    Some(code[start..].to_vec())
 }
 
 /// How many functions it has at most.

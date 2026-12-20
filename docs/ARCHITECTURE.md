@@ -28,7 +28,10 @@ memory and table of functions. There are no threads, as a page would need header
 - nobody can wait for the GPU: what the game looks at itself comes into memory later, and only then the game is told that everything is drawn
   (`Drawer::arrived`).
 
-The memory card, the settings and the translated code are in the browser's storage for the page; the image is the player's file, read when it is needed.
+The browser's storage for the page has two folders. `pkmnchannel` has the memory card and the settings. `pkmnchannel-disc` (`web/site/kept.js`) has what can be
+made again: the player's image, copied by a worker of its own (`keep.js`) while the page goes on, with a note beside it once it is whole; and the translated code for each machine it was
+wanted for, which packages use too. A blob says itself whether it is still right: by the executable, the lifter's sources and, in WebAssembly, the functions that
+are patched, as others call them directly there. A new version of the page alone translates nothing again.
 
 **Too slow for every picture** (on any system): `Pace` leaves some out, up to three of four, so that the game and its sound keep their speed. Not while the game
 reads its pictures back.
@@ -133,7 +136,7 @@ system's libraries, OpenGL ES, no SDL), `web.rs` for the browser (no threads: `R
 | Android | in the APK, as it is | in the APK; or chosen, and copied to the app's folder |
 | iOS | in the program: `room.rs` keeps room for it, which the converter page fills | in the app's folder |
 | Switch | the same | in the program: the file system behind it, `romfs:` |
-| browser | made by the page, kept in its storage | the file the player chose |
+| browser | made by the page, kept in its storage | the same, from the file the player chose |
 
 `shipped.rs` finds them. The page makes each package without unpacking anything: `web/src/zip.rs`, `apk.rs` (Android's signature), `appimage.rs` (a file system
 image, not compressed), `room.rs` and `nro.rs` (the Switch's program with its file system).

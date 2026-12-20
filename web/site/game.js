@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: MIT
 // The game's worker: the program (web/src, app) with the game's translated code as a second module in its
 // memory and its table of functions. It draws on the canvas the page (player.js) has given it.
-import init, { take, executable, translate, module_of, functions_of, play, rc_turn, rc_event, rc_sound }
-  from './pkmnchannel_web.js';
+import init, {
+  take, executable, translate, is_current, module_of, functions_of, play, rc_turn, rc_event, rc_sound,
+} from './pkmnchannel_web.js';
+import { codeFor, write } from './kept.js';
 
 const VERSION = '@VERSION@';
 const say = (message) => postMessage(message);
@@ -15,10 +17,10 @@ let writing = Promise.resolve();
 async function openFolder() {
   try {
     folder = await (await navigator.storage.getDirectory()).getDirectoryHandle('pkmnchannel', { create: true });
+    /* (The code was here once.) */
+    await folder.removeEntry('code-wasm32.blob').catch(() => {});
     for await (const [name, handle] of folder.entries()) {
-      if (handle.kind === 'file' && !name.endsWith('.blob')) {
-        kept.set(name, new Uint8Array(await (await handle.getFile()).arrayBuffer()));
-      }
+      if (handle.kind === 'file') kept.set(name, new Uint8Array(await (await handle.getFile()).arrayBuffer()));
     }
   } catch (e) {
     folder = null;
@@ -26,23 +28,8 @@ async function openFolder() {
   }
 }
 
-async function readFile(name) {
-  const handle = await folder?.getFileHandle(name).catch(() => null);
-  return handle ? new Uint8Array(await (await handle.getFile()).arrayBuffer()) : null;
-}
-
 function writeFile(name, data) {
-  writing = writing.then(async () => {
-    const handle = await folder.getFileHandle(name, { create: true });
-    const access = await handle.createSyncAccessHandle();
-    try {
-      access.truncate(0);
-      access.write(data, { at: 0 });
-      access.flush();
-    } finally {
-      access.close();
-    }
-  }).catch((e) => say({ log: `${name} is not kept: ${e}` }));
+  writing = writing.then(() => write(folder, name, [data])).catch((e) => say({ log: `${name} is not kept: ${e}` }));
   return writing;
 }
 
@@ -85,15 +72,16 @@ async function start({ file, language }) {
     },
   );
   const program = executable(file.size);
-  /* (The code is kept for the next time. It knows itself whether it still is the right one.) */
-  const name = 'code-wasm32.blob';
-  let code = await readFile(name);
-  let module = code && module_of(code, program);
-  if (!module) {
-    code = translate(program, 'wasm32');
-    if (folder) await writeFile(name, code);
-    module = module_of(code, program);
-  }
+  let anew = false;
+  const code = await codeFor('wasm32', program, {
+    is_current,
+    translate: (...what) => {
+      anew = true;
+      return translate(...what);
+    },
+  });
+  say({ log: anew ? 'the code was translated' : 'the code was there' });
+  const module = module_of(code, program);
   say({ starts: true });
   const memory = wasm.memory;
   const table = wasm.__indirect_function_table;

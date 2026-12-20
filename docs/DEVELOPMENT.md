@@ -122,7 +122,7 @@ cargo run -p rc-cli -- lift orig/GPAP01.gcz arm64 # for another machine
 ## The converter page
 
 `web/`: the player's image and the program become one archive, in the browser. `web/site` is the page, `web/src` its module (the same crates as the
-program's, for `wasm32-unknown-unknown`). It offers no download of the game and asks for the image each time.
+program's, for `wasm32-unknown-unknown`). It offers no download of the game: it asks for the image once, and keeps it in the browser until the player removes it there.
 
 ```sh
 tools/template.sh target/release/pkmnchannel linux target/templates   # the program without the game, for one system

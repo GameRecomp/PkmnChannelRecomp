@@ -128,15 +128,40 @@ fn look(file: Box<dyn rc_disc::image::Source>) -> Result<Vec<u8>, String> {
 pub fn translate(executable: &[u8], machine: &str) -> Result<Vec<u8>, String> {
     let target = Target::from_name(machine).ok_or("no such machine")?;
     let compiler = Compiler::new(target, false).map_err(|e| e.to_string())?;
-    let manifest = Manifest::pkmn_channel();
-    let ours = manifest.variants.iter().find(|v| v.supported);
-    let compiler = compiler.with_apart(ours.map_or_else(Vec::new, |v| v.patches.functions()));
+    let compiler = compiler.with_apart(hooked());
     let told = |done: usize, all: usize| {
         if done.is_multiple_of(64) || done == all {
             tell(done as f64, all as f64);
         }
     };
     blob::make(executable, &compiler, &told).map_err(|e| e.to_string())
+}
+
+/// Whether translated code from before is of this executable, for this machine, and as it would be made now.
+#[wasm_bindgen]
+pub fn is_current(code: &[u8], executable: &[u8], machine: &str) -> bool {
+    let target = Target::from_name(machine);
+    target.is_some_and(|t| current(code, executable, t).is_ok())
+}
+
+/// Its entries and where it begins, if it is.
+fn current(
+    code: &[u8],
+    executable: &[u8],
+    target: Target,
+) -> Result<(Vec<(u32, u32)>, usize), String> {
+    let found = blob::look(code, executable, target).map_err(|e| e.to_string())?;
+    if blob::apart(code) != blob::mark(target, &hooked()) {
+        return Err("the translated code goes past functions that were patched since".into());
+    }
+    Ok(found)
+}
+
+/// The functions something of ours is told of.
+fn hooked() -> Vec<u32> {
+    let mut all = Manifest::pkmn_channel().variants.iter();
+    all.find(|v| v.supported)
+        .map_or_else(Vec::new, |v| v.patches.functions())
 }
 
 /// The checksum a ZIP archive wants of the player's whole file.
@@ -304,7 +329,19 @@ pub fn around_app(
 
 #[cfg(test)]
 mod tests {
+    use rc_lift::{blob, Target};
     use std::io::Cursor;
+
+    #[test]
+    fn other_patches_make_other_code() {
+        let (some, more) = ([0x8000_1000, 0x8000_2000], [0x8000_1000, 0x8000_3000]);
+        let mark = |f: &[u32]| blob::mark(Target::Wasm, f);
+        assert_ne!(mark(&some), mark(&more));
+        assert_eq!(mark(&some), mark(&[some[1], some[0]]));
+        // Elsewhere every call goes by the dispatcher: no matter which are patched.
+        let machine = Target::from_name("arm64").unwrap();
+        assert_eq!(blob::mark(machine, &some), blob::mark(machine, &more));
+    }
 
     #[test]
     fn what_is_wrong_has_a_word() {

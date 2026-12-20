@@ -102,7 +102,7 @@ The memory card and `settings.json`, which can be edited too, are in
 | macOS | `~/Library/Application Support/pkmnchannelrecomp` |
 | Android, iOS | the app's own: they go when it is removed |
 | Nintendo Switch | `switch/pkmnchannelrecomp` on the SD card |
-| Browser | the browser's storage for the page |
+| Browser | the browser's storage for the page, where your image and the translated code are kept too until you remove them there |
 
 ## For developers
 

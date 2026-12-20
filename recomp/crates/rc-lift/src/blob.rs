@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! All of a program's functions in one file.
 //!
-//! Little-endian: the header ([`HEADER`] bytes: magic, the lifter's [`VERSION`], 0, the target, the number of entries, where the code begins, its size, 0, the SHA-256 of the executable);
+//! Little-endian: the header ([`HEADER`] bytes: magic, the lifter's [`VERSION`], [`mark`], the target, the number of entries, where the code begins, its size, 0, the SHA-256 of the executable);
 //! the entries (address, offset in the code), by their addresses; the code. Nothing in it depends on where it is loaded.
 
 // (The sources are longer than what a constant may usually take to calculate.)
@@ -78,7 +78,7 @@ pub fn make(file: &[u8], compiler: &Compiler, told: Told<'_>) -> Result<Vec<u8>,
     let mut out = MAGIC.to_vec();
     for v in [
         VERSION,
-        0,
+        mark(compiler.target(), compiler.apart()),
         compiler.target().id(),
         entries.len() as u32,
         start as u32,
@@ -95,6 +95,26 @@ pub fn make(file: &[u8], compiler: &Compiler, told: Told<'_>) -> Result<Vec<u8>,
     out.resize(start, 0);
     out.extend(code);
     Ok(out)
+}
+
+/// A number made of the functions that only the dispatcher goes to: in WebAssembly others call them directly if they are
+/// not among these. Elsewhere all goes by the dispatcher, and it is 0.
+pub fn mark(target: Target, apart: &[u32]) -> u32 {
+    if target != Target::Wasm {
+        return 0;
+    }
+    let mut apart = apart.to_vec();
+    apart.sort_unstable();
+    let bytes = apart.iter().flat_map(|a| a.to_le_bytes());
+    bytes.fold(0x811c_9dc5, |h, b| {
+        (h ^ u32::from(b)).wrapping_mul(0x0100_0193)
+    })
+}
+
+/// The [`mark`] in a blob that was looked at.
+pub fn apart(blob: &[u8]) -> u32 {
+    blob.get(8..12)
+        .map_or(0, |b| u32::from_le_bytes(b.try_into().expect("four")))
 }
 
 /// Read a blob, if it is of this executable, for this machine and this version of the program.

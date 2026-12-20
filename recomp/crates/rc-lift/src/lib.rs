@@ -167,6 +167,10 @@ impl Compiler {
         self
     }
 
+    pub fn apart(&self) -> &[u32] {
+        &self.apart
+    }
+
     pub fn target(&self) -> Target {
         self.target
     }
