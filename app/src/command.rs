@@ -213,6 +213,10 @@ fn run(a: &mut Arguments) -> Result<(), Box<dyn std::error::Error>> {
         )?)
     };
     if let Some(c) = &camera {
+        if let Some(p) = &patches.pointer {
+            p.borrow_mut().drawn = c.hand.clone();
+        }
+        c.hand.files(patches.hand_files.clone());
         c.leave_out(a.leave_out);
         c.antialiasing(a.antialiasing);
     }

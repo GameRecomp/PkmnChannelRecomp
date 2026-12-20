@@ -119,6 +119,8 @@ pub struct Camera {
     /// Draw every picture, not only what is looked at: to measure.
     all: bool,
     film: Option<Film>,
+    /// The game's hand in the pictures.
+    pub hand: Hand,
 }
 
 /// Every field from a time on, as files with numbers: to look for what flickers.
@@ -156,6 +158,7 @@ impl Camera {
         wider: f32,
     ) -> Result<Camera, String> {
         let (device, queue) = rc_platform::offscreen()?;
+        let hand = Hand::default();
         let screens = Screens::default();
         screens.widen(wider);
         let renderer = Renderer::new(
@@ -164,7 +167,7 @@ impl Camera {
             scale,
             smooth,
             screens.clone(),
-            Hand::default(),
+            hand.clone(),
             Box::new(|work| work()),
         );
         machine.devices().gx.drawer = Some(Box::new(renderer));
@@ -175,6 +178,7 @@ impl Camera {
             shots,
             all,
             film,
+            hand,
         })
     }
 
