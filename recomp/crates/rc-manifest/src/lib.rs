@@ -63,6 +63,19 @@ pub struct Patches {
     pub settings: Option<Settings>,
 }
 
+impl Patches {
+    /// The functions something of ours is told of when they are come to.
+    pub fn functions(&self) -> Vec<u32> {
+        let mut all = Vec::new();
+        all.extend(self.hand.iter().flat_map(|h| &h[..2]));
+        all.extend(self.video.iter().chain(&self.camera).chain(&self.painting));
+        if let Some(s) = &self.settings {
+            all.extend([s.panel, s.pressed[0], s.hidden, s.step]);
+        }
+        all
+    }
+}
+
 /// What the game's own settings need.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]

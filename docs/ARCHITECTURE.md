@@ -41,6 +41,11 @@ There is no source in between: `rc-lift` makes Cranelift's own IR from each inst
 - **Entries** are the function's start, the places after calls, the targets of backward branches (where a run may be
   interrupted) and every address inside it that is written down anywhere (switch tables, callbacks).
 - Guest registers are kept in host registers within a basic block and go back to the state at its end.
+- **In a browser** (`rc-lift`, target `wasm32`) Cranelift has no machine to make code for, but its form of a function after all optimisations is the
+  same: `wasm.rs` writes WebAssembly of that, `flow.rs` makes its flow one of nested blocks. There a guest's call is the host's, as coming back to the
+  dispatcher costs too much: who called looks whether the function came back to where it should (`state.pc`) and nothing is due, and if not, all of
+  them go back to the dispatcher. So threads and interrupts need nothing special there either, and memory is the same after a run, byte for byte. Functions with a
+  hook are always gone to by the dispatcher.
 - **Memory**: an address is masked to its physical one; below 24 MiB it is RAM and accessed directly, else the bus is
   asked. So no access can leave the guest's memory, and no signal handler is needed.
 - Rare instructions (system registers, quantised loads) call the interpreter for that one instruction.

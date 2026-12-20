@@ -3,7 +3,10 @@
 
 use crate::state::{trusted, Field, Known};
 use cranelift_codegen::ir::condcodes::IntCC;
-use cranelift_codegen::ir::{types, AbiParam, Block, InstBuilder, SigRef, Signature, Value};
+use cranelift_codegen::ir::{
+    types, AbiParam, Block, ExtFuncData, ExternalName, FuncRef, InstBuilder, SigRef, Signature,
+    UserExternalName, Value,
+};
 use cranelift_codegen::isa::CallConv;
 use cranelift_frontend::{FunctionBuilder, Switch};
 use rc_abi::{asks, at, msr, spr};
@@ -23,6 +26,24 @@ pub struct Emitter<'a, 'b> {
     constants: HashMap<u32, Constants>,
     /// The block that is made only waits ([`waits`]).
     waits: bool,
+    chain: Option<Chain<'a>>,
+}
+
+/// Functions call each other where they can (WebAssembly's), as the dispatcher would. A guest's call still is none of the
+/// host's in one way: who called looks whether it was come back to, and if not, all of them go back to the dispatcher.
+#[derive(Clone, Copy)]
+pub struct Chain<'a> {
+    /// The physical addresses the table of functions has.
+    pub first: u32,
+    pub end: u32,
+    /// The numbers of the functions by their entries: those that may be called without the table.
+    pub numbers: &'a HashMap<u32, u32>,
+}
+
+/// A function to go to: one whose number is known, or one from the table.
+enum Next {
+    Known(FuncRef),
+    Found(Value),
 }
 
 /// Of the helpers.
@@ -32,15 +53,17 @@ struct Signatures {
     pipe: SigRef,
     fused: SigRef,
     interpret: SigRef,
+    lifted: SigRef,
 }
 
 type Constants = [Option<u32>; 32];
 
-pub fn function(
+pub fn function<'a>(
     b: &mut FunctionBuilder<'_>,
-    f: &Function,
+    f: &'a Function,
     word: &dyn Fn(u32) -> u32,
     convention: CallConv,
+    chain: Option<Chain<'a>>,
 ) {
     let mut signature = |params: &[_], returns: &[_]| {
         let mut s = Signature::new(convention);
@@ -55,6 +78,7 @@ pub fn function(
         pipe: signature(&[I64], &[]),
         fused: signature(&[F64; 3], &[F64]),
         interpret: signature(&[I64, I32], &[]),
+        lifted: signature(&[I64, I64], &[]),
     };
     // Where blocks begin: at the entries, where branches go, and behind them.
     let mut leaders: BTreeSet<u32> = f.entries.iter().copied().collect();
@@ -81,6 +105,7 @@ pub fn function(
         signatures,
         constants: constants(f, &leaders, word),
         waits: false,
+        chain,
     };
     e.enter();
     let mut leaders = leaders.into_iter().peekable();
@@ -302,8 +327,8 @@ impl Emitter<'_, '_> {
                 self.exit(to);
             }
             None => {
-                let to = self.number(to);
-                self.exit(to);
+                let v = self.number(to);
+                self.onward(v, Some(to));
             }
         }
     }
@@ -312,6 +337,104 @@ impl Emitter<'_, '_> {
     fn exit(&mut self, to: Value) {
         self.store_state(to, at::PC);
         self.b.ins().return_(&[]);
+    }
+
+    /// To another function, for good: by the dispatcher, or without it if nothing is due. The state is up to date.
+    fn onward(&mut self, to: Value, known: Option<u32>) {
+        self.store_state(to, at::PC);
+        if let Some(function) = self.next_function(to, known) {
+            let args = [self.cpu, self.ram];
+            match function {
+                Next::Known(f) => self.b.ins().return_call(f, &args),
+                Next::Found(f) => {
+                    let of = self.signatures.lifted;
+                    self.b.ins().return_call_indirect(of, f, &args)
+                }
+            };
+            return;
+        }
+        self.b.ins().return_(&[]);
+    }
+
+    /// Call another function, and go on at `next`, which is here, if it was come back to. The state is up to date.
+    fn call(&mut self, to: Value, known: Option<u32>, next: u32) {
+        let there = self.blocks.get(&next).copied();
+        let (Some(_), Some(there)) = (self.chain, there) else {
+            return self.onward(to, known);
+        };
+        self.store_state(to, at::PC);
+        if let Some(function) = self.next_function(to, known) {
+            let args = [self.cpu, self.ram];
+            match function {
+                Next::Known(f) => self.b.ins().call(f, &args),
+                Next::Found(f) => {
+                    let of = self.signatures.lifted;
+                    self.b.ins().call_indirect(of, f, &args)
+                }
+            };
+            let at = self.load_state(types::I32, at::PC);
+            let back = self
+                .b
+                .ins()
+                .icmp_imm_s(IntCC::Equal, at, i64::from(next as i32));
+            let on = self.nothing_due();
+            let both = self.b.ins().band(back, on);
+            let elsewhere = self.b.create_block();
+            self.b.set_cold_block(elsewhere);
+            self.b.ins().brif(both, there, &[], elsewhere, &[]);
+            self.b.switch_to_block(elsewhere);
+        }
+        self.b.ins().return_(&[]);
+    }
+
+    fn nothing_due(&mut self) -> Value {
+        let left = self.load_state(types::I64, at::CYCLES);
+        let cc = IntCC::SignedGreaterThan;
+        self.b.ins().icmp_imm_s(cc, left, 0)
+    }
+
+    /// The function at an address, if nothing is due and there is one; else back to the dispatcher. None: there never is.
+    fn next_function(&mut self, to: Value, known: Option<u32>) -> Option<Next> {
+        let chain = self.chain?;
+        let on = self.nothing_due();
+        let back = self.b.create_block();
+        self.b.set_cold_block(back);
+        let go = self.b.create_block();
+        let number = known.and_then(|k| chain.numbers.get(&k));
+        let next = if let Some(&number) = number {
+            self.b.ins().brif(on, go, &[], back, &[]);
+            let name = UserExternalName::new(0, number);
+            let name = self.b.func.declare_imported_user_function(name);
+            Next::Known(self.b.import_function(ExtFuncData {
+                name: ExternalName::user(name),
+                signature: self.signatures.lifted,
+                colocated: true,
+                patchable: false,
+            }))
+        } else {
+            let physical = self.b.ins().band_imm_u(to, i64::from(rc_abi::PHYSICAL));
+            let first = self.number(chain.first);
+            let at = self.b.ins().isub(physical, first);
+            let cc = IntCC::UnsignedLessThan;
+            let size = i64::from(chain.end - chain.first);
+            let there = self.b.ins().icmp_imm_u(cc, at, size);
+            let both = self.b.ins().band(on, there);
+            let look = self.b.create_block();
+            self.b.ins().brif(both, look, &[], back, &[]);
+            self.b.switch_to_block(look);
+            // (A word for each address, as the instructions are: the same distance.)
+            let table = self.load_state(types::I64, at::FUNCTIONS);
+            let at = self.b.ins().uextend(types::I64, at);
+            let place = self.b.ins().iadd(table, at);
+            let function = self.b.ins().load(types::I32, trusted(), place, 0);
+            self.b.ins().brif(function, go, &[], back, &[]);
+            self.b.switch_to_block(go);
+            Next::Found(self.b.ins().uextend(types::I64, function))
+        };
+        self.b.switch_to_block(back);
+        self.b.ins().return_(&[]);
+        self.b.switch_to_block(go);
+        Some(next)
     }
 
     /// The instruction that ends a block.
@@ -358,10 +481,20 @@ impl Emitter<'_, '_> {
             // (A call always leaves: what is called comes back through the dispatcher.)
             (Some(t), _) if !i.lk() => self.go(t, pc),
             (Some(t), _) => {
-                let t = self.number(t);
-                self.exit(t);
+                let v = self.number(t);
+                self.call(v, Some(t), next);
             }
-            (None, to) => self.exit(to.expect("one of the two")),
+            (None, to) => {
+                let to = to.expect("one of the two");
+                if i.lk() {
+                    self.call(to, None, next);
+                } else if i.op() == Op::Bclr {
+                    // (Most often back to who called: that one looks.)
+                    self.exit(to);
+                } else {
+                    self.onward(to, None);
+                }
+            }
         }
     }
 

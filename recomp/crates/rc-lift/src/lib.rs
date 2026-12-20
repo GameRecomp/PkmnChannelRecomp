@@ -11,8 +11,10 @@
 pub mod blob;
 mod emit;
 mod float;
+mod flow;
 mod memory;
 mod state;
+mod wasm;
 
 use cranelift_codegen::control::ControlPlane;
 use cranelift_codegen::ir::{types, AbiParam, Signature, UserFuncName};
@@ -32,14 +34,17 @@ pub enum Target {
     Arm64Apple,
     /// Linux, Android, and Windows, whose convention is the same for what we call.
     Arm64,
+    /// A browser: a module for the program's memory and its table of functions.
+    Wasm,
 }
 
 impl Target {
-    pub const ALL: [Target; 4] = [
+    pub const ALL: [Target; 5] = [
         Target::X64SysV,
         Target::X64Windows,
         Target::Arm64Apple,
         Target::Arm64,
+        Target::Wasm,
     ];
 
     pub fn name(self) -> &'static str {
@@ -48,6 +53,7 @@ impl Target {
             Target::X64Windows => "x86_64-windows",
             Target::Arm64Apple => "arm64-apple",
             Target::Arm64 => "arm64",
+            Target::Wasm => "wasm32",
         }
     }
 
@@ -66,6 +72,8 @@ impl Target {
             Target::X64Windows => "x86_64-pc-windows-msvc",
             Target::Arm64Apple => "aarch64-apple-darwin",
             Target::Arm64 => "aarch64-unknown-linux-gnu",
+            // (Only for what comes before the machine's own code.)
+            Target::Wasm => "x86_64-unknown-linux-gnu",
         }
     }
 
@@ -83,6 +91,8 @@ impl Target {
             } else {
                 Target::Arm64
             })
+        } else if cfg!(target_arch = "wasm32") {
+            Some(Target::Wasm)
         } else {
             None
         }
@@ -104,6 +114,7 @@ impl std::error::Error for Error {}
 pub struct Compiler {
     isa: OwnedTargetIsa,
     target: Target,
+    apart: Vec<u32>,
 }
 
 /// Hears how far something is: so many of so many. Threads call it, in no order.
@@ -143,20 +154,31 @@ impl Compiler {
             .map_err(|e| err(&e))?
             .finish(settings::Flags::new(b))
             .map_err(|e| err(&e))?;
-        Ok(Compiler { isa, target })
+        Ok(Compiler {
+            isa,
+            target,
+            apart: Vec::new(),
+        })
+    }
+
+    /// These functions are only gone to by the dispatcher, as somebody may want to be told (`rc_runtime::Machine::hook`).
+    pub fn with_apart(mut self, apart: Vec<u32>) -> Compiler {
+        self.apart = apart;
+        self
     }
 
     pub fn target(&self) -> Target {
         self.target
     }
 
-    /// The machine code of a function. `word` gives the instruction at an address of it.
-    pub fn compile(
+    /// Cranelift's own form of a function, in `scratch`.
+    fn build(
         &self,
         scratch: &mut Scratch,
         f: &Function,
         word: &dyn Fn(u32) -> u32,
-    ) -> Result<Vec<u8>, Error> {
+        chain: Option<emit::Chain<'_>>,
+    ) {
         let pointer = self.isa.pointer_type();
         debug_assert_eq!(pointer, types::I64);
         let mut sig = Signature::new(self.isa.default_call_conv());
@@ -166,9 +188,40 @@ impl Compiler {
         ctx.func.name = UserFuncName::user(0, f.start);
         ctx.func.signature = sig;
         let mut b = FunctionBuilder::new(&mut ctx.func, &mut scratch.function);
-        emit::function(&mut b, f, word, self.isa.default_call_conv());
+        emit::function(&mut b, f, word, self.isa.default_call_conv(), chain);
         b.seal_all_blocks();
         b.finalize(self.isa.frontend_config());
+    }
+
+    /// A function's body in WebAssembly, for [`Target::Wasm`].
+    fn compile_wasm(
+        &self,
+        scratch: &mut Scratch,
+        f: &Function,
+        word: &dyn Fn(u32) -> u32,
+        chain: emit::Chain<'_>,
+        signatures: &mut wasm::Signatures,
+    ) -> Result<Vec<u8>, Error> {
+        self.build(scratch, f, word, Some(chain));
+        let ctx = &mut scratch.context;
+        let failed = |e: String| Error(format!("function {:#010x}: {e}", f.start));
+        ctx.optimize(&*self.isa, &mut ControlPlane::default())
+            .map_err(|e| failed(format!("{e:?}")))?;
+        // (Its flow has changed.)
+        ctx.compute_cfg();
+        ctx.compute_domtree();
+        wasm::body(ctx, signatures).map_err(failed)
+    }
+
+    /// The machine code of a function. `word` gives the instruction at an address of it.
+    pub fn compile(
+        &self,
+        scratch: &mut Scratch,
+        f: &Function,
+        word: &dyn Fn(u32) -> u32,
+    ) -> Result<Vec<u8>, Error> {
+        self.build(scratch, f, word, None);
+        let ctx = &mut scratch.context;
         let failed = |e: String| Error(format!("function {:#010x}: {e}", f.start));
         let code = ctx
             .compile(&*self.isa, &mut ControlPlane::default())
@@ -220,5 +273,36 @@ impl Compiler {
             }
             Ok(all)
         })
+    }
+
+    /// All `functions` as one module: which is which is their order.
+    pub fn module(
+        &self,
+        dol: &Dol,
+        functions: &[Function],
+        told: Told<'_>,
+    ) -> Result<Vec<u8>, Error> {
+        let mut scratch = Scratch::default();
+        let mut signatures = wasm::Signatures::default();
+        let word = |pc| dol.instruction(pc).unwrap_or(0);
+        // (As `rc_runtime::Code` has them.)
+        let entries = || functions.iter().flat_map(|f| &f.entries);
+        let entries = || entries().map(|&e| rc_abi::physical(e));
+        let numbered = functions.iter().enumerate();
+        let numbers = numbered
+            .flat_map(|(i, f)| f.entries.iter().map(move |&e| (e, i as u32)))
+            .filter(|(e, _)| !self.apart.contains(e))
+            .collect();
+        let chain = emit::Chain {
+            first: entries().min().unwrap_or(0),
+            end: entries().max().map_or(0, |e| e + 4),
+            numbers: &numbers,
+        };
+        let mut bodies = Vec::new();
+        for (i, f) in functions.iter().enumerate() {
+            bodies.push(self.compile_wasm(&mut scratch, f, &word, chain, &mut signatures)?);
+            told(i + 1, functions.len());
+        }
+        Ok(wasm::module(&bodies, signatures))
     }
 }

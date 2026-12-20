@@ -73,19 +73,39 @@ pub mod cr {
     pub const SO: u8 = 1;
 }
 
+/// A pointer with room for 64 bits, however many it has: so the state is the same everywhere, and the lower half of the
+/// 64 is right where it has 32.
+#[repr(C, align(8))]
+#[derive(Clone, Copy)]
+pub struct Slot<T: Copy> {
+    pub to: T,
+    #[cfg(target_pointer_width = "32")]
+    above: u32,
+}
+
+impl<T: Copy> Slot<T> {
+    pub const fn new(to: T) -> Slot<T> {
+        Slot {
+            to,
+            #[cfg(target_pointer_width = "32")]
+            above: 0,
+        }
+    }
+}
+
 /// The functions translated code calls. `cpu` is the state they were entered with.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Helpers {
     /// Read `size` bytes that are not in plain memory.
-    pub read: unsafe extern "C" fn(cpu: *mut Cpu, addr: u32, size: u32) -> u64,
-    pub write: unsafe extern "C" fn(cpu: *mut Cpu, addr: u32, size: u32, value: u64),
+    pub read: Slot<unsafe extern "C" fn(cpu: *mut Cpu, addr: u32, size: u32) -> u64>,
+    pub write: Slot<unsafe extern "C" fn(cpu: *mut Cpu, addr: u32, size: u32, value: u64)>,
     /// There are at least [`BLOCK`] bytes in the pipe.
-    pub pipe: unsafe extern "C" fn(cpu: *mut Cpu),
+    pub pipe: Slot<unsafe extern "C" fn(cpu: *mut Cpu)>,
     /// `x * y + z`, rounded once.
-    pub fused: unsafe extern "C" fn(x: f64, y: f64, z: f64) -> f64,
+    pub fused: Slot<unsafe extern "C" fn(x: f64, y: f64, z: f64) -> f64>,
     /// Do the instruction `word` at `cpu.pc` on the state, which goes on behind it.
-    pub interpret: unsafe extern "C" fn(cpu: *mut Cpu, word: u32),
+    pub interpret: Slot<unsafe extern "C" fn(cpu: *mut Cpu, word: u32)>,
 }
 
 /// The pipe to the graphics chip, which takes what is written to [`PIPE_ADDRESS`] 32 bytes at a time. The
@@ -140,18 +160,19 @@ pub struct Cpu {
     /// Every other special register, by its number.
     pub spr: [u32; 1024],
     /// For translated code: the functions it calls, and whose state this is.
-    pub helpers: *const Helpers,
-    pub host: *mut c_void,
-    pub pipe: *mut Pipe,
+    pub helpers: Slot<*const Helpers>,
+    pub host: Slot<*mut c_void>,
+    pub pipe: Slot<*mut Pipe>,
+    /// The functions by the guest's addresses, a word for each from the first one's on, or null: in a browser functions go to
+    /// each other by this.
+    pub functions: Slot<*const Option<Lifted>>,
 }
 
-/// Where the fields are, for code that is made. That runs where a pointer has 64 bits; where it is made one may have 32, in
-/// a browser, so what comes after a pointer is counted here.
+/// Where the fields are, for code that is made. They are at the same places on every machine ([`Slot`]), as the code may
+/// be made on another one than where it runs.
 pub mod at {
     use super::{Cpu, Helpers, Pipe};
-    use std::mem::{offset_of, size_of};
-
-    const POINTER: i32 = 8;
+    use std::mem::offset_of;
 
     pub const GPR: i32 = offset_of!(Cpu, gpr) as i32;
     pub const FPR: i32 = offset_of!(Cpu, fpr) as i32;
@@ -161,7 +182,7 @@ pub mod at {
     pub const CTR: i32 = offset_of!(Cpu, ctr) as i32;
     pub const MSR: i32 = offset_of!(Cpu, msr) as i32;
     pub const PENDING: i32 = offset_of!(Cpu, pending) as i32;
-    pub const PIPE: i32 = HELPERS + 2 * POINTER;
+    pub const PIPE: i32 = offset_of!(Cpu, pipe) as i32;
     pub const PIPE_COUNT: i32 = offset_of!(Pipe, count) as i32;
     pub const PIPE_BYTES: i32 = offset_of!(Pipe, bytes) as i32;
     pub const CA: i32 = offset_of!(Cpu, ca) as i32;
@@ -169,25 +190,16 @@ pub mod at {
     pub const CYCLES: i32 = offset_of!(Cpu, cycles) as i32;
     pub const ASKS: i32 = offset_of!(Cpu, asks) as i32;
     pub const SPR: i32 = offset_of!(Cpu, spr) as i32;
-    pub const HELPERS: i32 = (SPR + 4 * 1024 + POINTER - 1) / POINTER * POINTER;
+    pub const HELPERS: i32 = offset_of!(Cpu, helpers) as i32;
+    pub const FUNCTIONS: i32 = offset_of!(Cpu, functions) as i32;
     /// Of the helpers.
-    pub const READ: i32 = 0;
-    pub const WRITE: i32 = POINTER;
-    pub const PIPE_FULL: i32 = 2 * POINTER;
-    pub const FUSED: i32 = 3 * POINTER;
-    pub const INTERPRET: i32 = 4 * POINTER;
+    pub const READ: i32 = offset_of!(Helpers, read) as i32;
+    pub const WRITE: i32 = offset_of!(Helpers, write) as i32;
+    pub const PIPE_FULL: i32 = offset_of!(Helpers, pipe) as i32;
+    pub const FUSED: i32 = offset_of!(Helpers, fused) as i32;
+    pub const INTERPRET: i32 = offset_of!(Helpers, interpret) as i32;
 
-    // Wherever such code can run it is as the compiler has it.
-    const _: () = assert!(
-        size_of::<usize>() != POINTER as usize
-            || offset_of!(Cpu, helpers) == HELPERS as usize
-                && offset_of!(Cpu, pipe) == PIPE as usize
-                && offset_of!(Helpers, read) == READ as usize
-                && offset_of!(Helpers, write) == WRITE as usize
-                && offset_of!(Helpers, pipe) == PIPE_FULL as usize
-                && offset_of!(Helpers, fused) == FUSED as usize
-                && offset_of!(Helpers, interpret) == INTERPRET as usize
-    );
+    const _: () = assert!(HELPERS % 8 == 0 && PIPE == HELPERS + 16 && INTERPRET == 32);
 }
 
 impl Default for Cpu {
@@ -211,9 +223,10 @@ impl Default for Cpu {
             reserved: 0,
             segments: [0; 16],
             spr: [0; 1024],
-            helpers: std::ptr::null(),
-            host: std::ptr::null_mut(),
-            pipe: std::ptr::null_mut(),
+            helpers: Slot::new(std::ptr::null()),
+            host: Slot::new(std::ptr::null_mut()),
+            pipe: Slot::new(std::ptr::null_mut()),
+            functions: Slot::new(std::ptr::null()),
         }
     }
 }

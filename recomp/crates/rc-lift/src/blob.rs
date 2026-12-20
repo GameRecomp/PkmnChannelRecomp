@@ -19,9 +19,11 @@ pub const VERSION: u32 = {
         include_bytes!("blob.rs").as_slice(),
         include_bytes!("emit.rs"),
         include_bytes!("float.rs"),
+        include_bytes!("flow.rs"),
         include_bytes!("lib.rs"),
         include_bytes!("memory.rs"),
         include_bytes!("state.rs"),
+        include_bytes!("wasm.rs"),
         include_bytes!("../../rc-discover/src/lib.rs"),
         include_bytes!("../../rc-ppc/src/lib.rs"),
         include_bytes!("../../../../runtime/abi/src/lib.rs"),
@@ -56,13 +58,21 @@ pub struct Blob {
 pub fn make(file: &[u8], compiler: &Compiler, told: Told<'_>) -> Result<Vec<u8>, Error> {
     let dol = Dol::parse(file).map_err(|e| Error(e.to_string()))?;
     let functions = rc_discover::functions(&dol);
-    let compiled = compiler.compile_all(&dol, &functions, told)?;
     let mut entries = Vec::new();
     let mut code = Vec::new();
-    for (f, c) in functions.iter().zip(&compiled) {
-        code.resize(code.len().next_multiple_of(ALIGN), FILL);
-        entries.extend(f.entries.iter().map(|&e| (e, code.len() as u32)));
-        code.extend(c);
+    if compiler.target() == Target::Wasm {
+        // (There a function has a number and no address.)
+        for (i, f) in functions.iter().enumerate() {
+            entries.extend(f.entries.iter().map(|&e| (e, i as u32)));
+        }
+        code = compiler.module(&dol, &functions, told)?;
+    } else {
+        let compiled = compiler.compile_all(&dol, &functions, told)?;
+        for (f, c) in functions.iter().zip(&compiled) {
+            code.resize(code.len().next_multiple_of(ALIGN), FILL);
+            entries.extend(f.entries.iter().map(|&e| (e, code.len() as u32)));
+            code.extend(c);
+        }
     }
     let start = (HEADER + entries.len() * 8).next_multiple_of(ALIGN);
     let mut out = MAGIC.to_vec();

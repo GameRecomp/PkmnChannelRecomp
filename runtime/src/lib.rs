@@ -16,7 +16,7 @@ pub use ram::Ram;
 
 pub use rc_abi::{physical, Cpu, BLOCK, RAM_SIZE};
 
-use rc_abi::{asks, msr, spr, Helpers, Lifted, Pipe, PIPE_ADDRESS, PIPE_SIZE};
+use rc_abi::{asks, msr, spr, Helpers, Lifted, Pipe, Slot, PIPE_ADDRESS, PIPE_SIZE};
 use rc_interp::{Bus, Stop};
 use std::ffi::c_void;
 
@@ -268,7 +268,7 @@ pub struct Machine<D> {
 /// machine's (`Machine::run`), and goes on only when they are done. No reference to either is alive then.
 unsafe extern "C" fn read<D: Devices>(cpu: *mut Cpu, addr: u32, size: u32) -> u64 {
     // SAFETY: as above.
-    let (cpu, host) = unsafe { (&mut *cpu, &mut *(*cpu).host.cast::<Host<D>>()) };
+    let (cpu, host) = unsafe { (&mut *cpu, &mut *(*cpu).host.to.cast::<Host<D>>()) };
     host.now = host.now_of(cpu);
     let v = host.read(addr, size);
     // (What is read makes nothing due.)
@@ -280,7 +280,7 @@ unsafe extern "C" fn read<D: Devices>(cpu: *mut Cpu, addr: u32, size: u32) -> u6
 
 unsafe extern "C" fn write<D: Devices>(cpu: *mut Cpu, addr: u32, size: u32, value: u64) {
     // SAFETY: as above.
-    let (cpu, host) = unsafe { (&mut *cpu, &mut *(*cpu).host.cast::<Host<D>>()) };
+    let (cpu, host) = unsafe { (&mut *cpu, &mut *(*cpu).host.to.cast::<Host<D>>()) };
     host.now = host.now_of(cpu);
     host.write(addr, size, value);
     host.keep_up(cpu, cpu.msr);
@@ -288,7 +288,7 @@ unsafe extern "C" fn write<D: Devices>(cpu: *mut Cpu, addr: u32, size: u32, valu
 
 unsafe extern "C" fn pipe<D: Devices>(cpu: *mut Cpu) {
     // SAFETY: as above.
-    let (cpu, host) = unsafe { (&mut *cpu, &mut *(*cpu).host.cast::<Host<D>>()) };
+    let (cpu, host) = unsafe { (&mut *cpu, &mut *(*cpu).host.to.cast::<Host<D>>()) };
     host.now = host.now_of(cpu);
     host.empty_pipe();
     host.keep_up(cpu, cpu.msr);
@@ -300,7 +300,7 @@ extern "C" fn fused(x: f64, y: f64, z: f64) -> f64 {
 
 unsafe extern "C" fn interpret<D: Devices>(cpu: *mut Cpu, word: u32) {
     // SAFETY: as above.
-    let (cpu, host) = unsafe { (&mut *cpu, &mut *(*cpu).host.cast::<Host<D>>()) };
+    let (cpu, host) = unsafe { (&mut *cpu, &mut *(*cpu).host.to.cast::<Host<D>>()) };
     host.now = host.now_of(cpu);
     host.pc = cpu.pc;
     let msr = cpu.msr;
@@ -313,16 +313,17 @@ unsafe extern "C" fn interpret<D: Devices>(cpu: *mut Cpu, word: u32) {
 impl<D: Devices> Machine<D> {
     pub fn new(devices: D, code: Code) -> Machine<D> {
         let helpers = Box::new(Helpers {
-            read: read::<D>,
-            write: write::<D>,
-            pipe: pipe::<D>,
-            fused,
-            interpret: interpret::<D>,
+            read: Slot::new(read::<D>),
+            write: Slot::new(write::<D>),
+            pipe: Slot::new(pipe::<D>),
+            fused: Slot::new(fused),
+            interpret: Slot::new(interpret::<D>),
         });
         let pipe = Box::into_raw(Box::<Pipe>::default());
         let cpu = Box::new(Cpu {
-            helpers: &*helpers,
-            pipe,
+            helpers: Slot::new(&*helpers),
+            pipe: Slot::new(pipe),
+            functions: Slot::new(code.table()),
             ..Cpu::default()
         });
         let host = Box::new(Host {
@@ -428,7 +429,7 @@ impl<D: Devices> Machine<D> {
         // (For messages: where it was about.)
         self.host.pc = self.cpu.pc;
         let ram = self.host.ram.pointer();
-        self.cpu.host = (&raw mut *self.host).cast::<c_void>();
+        self.cpu.host = Slot::new((&raw mut *self.host).cast::<c_void>());
         let cpu = &raw mut *self.cpu;
         // SAFETY: `code` gives functions for their own entries only; the state is this machine's, `host` is set, and the
         // memory has the size the code expects (`Ram`).
