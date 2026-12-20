@@ -46,7 +46,28 @@ const INTERRUPTS: u32 = 0x30;
 const STATUS: u16 = 0x8000;
 const ALLOWED: u16 = 0x1000;
 
+/// The registers from 0 on for a picture of PAL's or NTSC's lines: how many there are, how long the sync is, the
+/// lines' parts in samples, and what is black before and after each field.
+const PAL_LINES: [u16; 10] = [0x11f5, 0x0101, 0x4b6a, 0x01b0, 0x02f8, 0x5640, 1, 35, 0, 36];
+const NTSC_LINES: [u16; 10] = [0x0f06, 0x0001, 0x4769, 0x01ad, 0x02ea, 0x5140, 3, 24, 2, 25];
+
 impl Vi {
+    /// As the console's own program leaves it: it runs, and shows nothing.
+    pub fn start(&mut self, pal: bool) {
+        let lines = if pal { PAL_LINES } else { NTSC_LINES };
+        for (i, v) in lines.into_iter().enumerate() {
+            self.write(2 * i as u32, v, 0);
+        }
+        // Its two interrupts: in the middle of the two fields' lines, and at their begin.
+        let (half, all) = (lines[3], if pal { 625 } else { 525 });
+        for (i, v) in [ALLOWED | (all / 2 + 1), half + 1, ALLOWED | 1, 1]
+            .into_iter()
+            .enumerate()
+        {
+            self.write(INTERRUPTS + 2 * i as u32, v, 0);
+        }
+    }
+
     fn reg(&self, at: u32) -> u64 {
         self.regs[at as usize / 2].into()
     }
@@ -179,9 +200,11 @@ impl Vi {
             return None;
         }
         // Two fields of one picture: each takes every other line.
-        let both = bottom == top + step / 2;
+        // (Which of the two begins with the first line differs between PAL's two ways.)
+        let first = top.min(bottom);
+        let both = top.max(bottom) == first + step / 2;
         Some(Picture {
-            address: top,
+            address: if both { first } else { top },
             width,
             height: if both { active * 2 } else { active },
             stride: if both { step / 2 } else { step },
@@ -207,6 +230,21 @@ mod tests {
             v.write(reg, x, 0);
         }
         v
+    }
+
+    #[test]
+    fn it_runs_when_the_game_begins() {
+        for (pal, half_lines, rate) in [(true, 625, 50.0), (false, 525, 59.94)] {
+            let mut v = Vi::default();
+            v.start(pal);
+            let (fields, half) = v.timing().unwrap();
+            assert_eq!(fields, [half_lines; 2]);
+            let a_second = rc_runtime::CLOCK as f64 / (half * half_lines) as f64;
+            assert!((a_second - rate).abs() < 0.01, "{a_second}");
+            assert_eq!(v.picture(), None);
+            v.advance(half * half_lines);
+            assert!(v.interrupt());
+        }
     }
 
     #[test]
@@ -250,6 +288,10 @@ mod tests {
             height: 574,
             stride: 1280,
         };
+        assert_eq!(v.picture(), Some(want));
+        // The other field has the first line.
+        v.write(0x26, 0, 0);
+        v.write(0x1e, 1280 / 32, 0);
         assert_eq!(v.picture(), Some(want));
     }
 }

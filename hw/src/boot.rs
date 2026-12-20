@@ -56,6 +56,9 @@ pub fn boot(m: &mut Machine<Console>, file: &[u8], pal: bool, clock: u32) -> Res
     ] {
         ram.set_word(at, v);
     }
+    // The console's own program shows its picture before the game's: the SDK takes the television's kind from what it
+    // finds running, and NTSC if nothing is.
+    m.devices().vi.start(pal);
     rc_runtime::started(m.cpu());
     m.cpu().pc = dol.entry;
     // The time goes on from what the clock says.

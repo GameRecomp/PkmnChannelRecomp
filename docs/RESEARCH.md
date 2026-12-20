@@ -28,8 +28,10 @@ Our own findings about the European version. What is not known is marked **(open
 
 1. The SDK asks the drive who it is, measures the sound's sample rates against the time base (again and again until the
    result is plausible, so time must be right), and loads the sound library's DSP program, which is inside the executable at `0x802986c0`.
-2. The video mode is set to 60 fields a second, although the disc is a PAL one: 640 by 448, one picture for two fields, so 30
-   pictures a second.
+2. The SDK takes the television's kind from the video interface, which the console's own program leaves running: with PAL the
+   game asks the console for its language and the player for 50 or 60 fields a second, each time (the settings memory has what is
+   proposed: bit 6 of the byte at `0x11`). If nothing runs it is an NTSC console, in English, whatever is set. 640 by 448 with 60 fields, by 528
+   with 50; there the second field has the first line.
 3. The sound's list of samples is read, then about 60 models and motions, then a video is streamed in parts of 64 KB.
 
 Two threads: the game's (priority 16) and one that reads the disc (15).
