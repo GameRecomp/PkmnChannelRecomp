@@ -225,7 +225,8 @@ async function convert() {
 function playNow() {
   if (busy || !good) return;
   showError('');
-  playHere(file, new URLSearchParams(location.search).get('lang'), (message) => {
+  const asked = new URLSearchParams(location.search);
+  playHere(file, { language: asked.get('lang'), speed: asked.has('speed') }, (message) => {
     showError(message ? `${text('stopped')} ${message}` : '');
   });
 }

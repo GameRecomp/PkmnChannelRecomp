@@ -20,6 +20,7 @@ pub unsafe fn start(
     code: &Blob,
     first: usize,
     language: Option<&str>,
+    speed: bool,
 ) -> Result<(), String> {
     // SAFETY: the caller's promise.
     let code = unsafe { Code::at_place(&code.entries, first)? };
@@ -37,7 +38,7 @@ pub unsafe fn start(
         log: false,
         original: false,
         wide: false,
-        speed: false,
+        speed,
         user: Some(user),
         clock: game::clock(),
     };

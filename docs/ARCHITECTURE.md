@@ -62,7 +62,9 @@ There is no source in between: `rc-lift` makes Cranelift's own IR from each inst
 - **In a browser** (`rc-lift`, target `wasm32`) Cranelift has no machine to make code for, but its form of a function after all optimisations is the
   same: `wasm.rs` writes WebAssembly of that, `flow.rs` makes its flow one of nested blocks. There a guest's call is the host's, as coming back to the
   dispatcher costs too much: who called looks whether the function came back to where it should (`state.pc`) and nothing is due, and if not, all of
-  them go back to the dispatcher. So threads and interrupts need nothing special there either, and memory is the same after a run, byte for byte. Functions with a
+  them go back to the dispatcher. What is hardly ever done (an address that is no memory) is a call of a few bytes, and the module says which branches
+  are not taken ("branch hints"): a draw goes through more code than the processor's first cache holds, so less of it in the way counts more than fewer
+  instructions. So threads and interrupts need nothing special there either, and memory is the same after a run, byte for byte. Functions with a
   hook are always gone to by the dispatcher.
 - **Memory**: an address is masked to its physical one; below 24 MiB it is RAM and accessed directly, else the bus is
   asked. So no access can leave the guest's memory, and no signal handler is needed.
@@ -101,7 +103,8 @@ The DSP's programs are not translated but known by what they do, as the sound li
 2. `texture.rs` unpacks what the units are set to, once for each content; a place the picture was copied to is the copy.
 3. `tev.rs` makes a shader of the TEV's settings, numbers (colours, references) apart, so there are few.
 4. `render.rs` gathers draws, those with the same settings as one, until a copy.
-5. `paint.rs`, on a thread of its own, makes a render pass of them. It alone talks to the GPU; textures have numbers the renderer gives
+5. `paint.rs`, on a thread of its own, makes a render pass of them. A draw binds only the textures its shader reads, and a vertex has only the two coordinates
+   most shaders need; the others are a buffer of their own (`batch::More`). It alone talks to the GPU; textures have numbers the renderer gives
    them.
 
 A copy for the screen goes to `Screens` under its address, where the window finds the one the video interface shows.
@@ -120,7 +123,11 @@ of a second, to show it. The renderer takes another size or other textures when 
 `first.rs` has the window before the game: it asks for the disc's image if none is found (in the system's dialog, or dropped on the window), says what is
 wrong with one, and shows how far the code's translation is. The chosen image is kept in `settings.json`.
 
-**Too slow?** Then pictures are left out (`Pace`), up to a few in a row. The game draws every picture anew, so nothing is missing in the next one. Where
+**In a browser** the display asks for pictures (`Runner::catch_up`): the game goes on until there is one and no further, as another would hide it, and its clock
+is moved by parts of a millisecond until fields end in between the display's pictures (`in_step`). Who is late makes the next picture right after
+one is shown.
+
+**Too slow?** Then pictures are left out (`Pace`), up to three in a row; if even that is not enough, only every other one, for then it jerks without being fast. The game draws every picture anew, so nothing is missing in the next one. Where
 one was left out the painter still has an older one: that must not be shown (`Renderer::stale`).
 
 ### The systems

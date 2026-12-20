@@ -133,6 +133,9 @@ python3 -m http.server -d target/site
 `.github/workflows/pages.yml` makes the programs for all systems of `platforms.json` and publishes the page with each push to `main`. Playing in the
 browser needs no server either: the program, the translator and the page are one set of files.
 
+`?speed` in the page's address is `--speed`: every two seconds the browser's console is told how fast the game goes. What counts for the eye is
+the time between two pictures that are shown, not how many there are.
+
 ## Android, iOS, the Switch
 
 ```sh

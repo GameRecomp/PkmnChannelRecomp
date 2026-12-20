@@ -42,7 +42,9 @@ fn queue() -> MutexGuard<'static, Queue> {
 pub fn put(samples: &[i16], rate: u32) {
     let mut q = queue();
     let q = &mut *q;
-    let step = f64::from(rate) / f64::from(RATE);
+    // The two clocks are never quite the same: a little faster or slower, which nobody hears, keeps as much there as usual.
+    let more = q.samples.len() as f64 / ENOUGH as f64 - 1.0;
+    let step = f64::from(rate) / f64::from(RATE) * (1.0 + (more * 0.004).clamp(-0.004, 0.004));
     for pair in samples.as_chunks::<2>().0 {
         let now = pair.map(|s| f32::from(s) / 32768.0);
         while q.at < 1.0 {

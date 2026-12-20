@@ -58,7 +58,7 @@ globalThis.rcHost = {
 };
 
 /* ---- the game ---- */
-async function start({ file, language }) {
+async function start({ file, language, speed }) {
   const wasm = await init({ module_or_path: new URL('pkmnchannel_web_bg.wasm', import.meta.url) });
   await openFolder();
   const reader = new FileReaderSync();
@@ -88,7 +88,7 @@ async function start({ file, language }) {
   const first = table.length;
   table.grow(functions_of(code, program));
   await WebAssembly.instantiate(module, { program: { memory, table, base: first } });
-  play(file.size, code, program, first, language);
+  play(file.size, code, program, first, language, speed);
   plays = true;
   for (const data of early.splice(0)) onmessage({ data });
   say({ plays: true });

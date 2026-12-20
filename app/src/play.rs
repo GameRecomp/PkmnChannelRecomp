@@ -214,6 +214,11 @@ struct Runner {
     pace: Pace,
     /// It stands still.
     rests: bool,
+    /// The fields so far, and when the last one ended in the game's time.
+    fields: u64,
+    field_at: u64,
+    /// So far it is behind.
+    late: Duration,
 }
 
 /// Leaves out pictures where not all of them can be made in time, so that the game and its sound keep theirs.
@@ -223,11 +228,17 @@ struct Pace {
     from: u64,
     worked: Duration,
     skip: u32,
+    /// So many times more it is not tried again to leave out as many as possible: that was not enough.
+    hopeless: u32,
 }
 
 impl Pace {
     /// No more than that: what moves would only jump.
     const MOST: u32 = 3;
+    /// So many are left out where even that does not help: the game is slow then anyhow, and it should not jerk too.
+    const ENOUGH: u32 = 1;
+    /// For so many times half a second.
+    const REST: u32 = 20;
 
     fn new(now: u64) -> Pace {
         Pace {
@@ -235,6 +246,7 @@ impl Pace {
             from: now,
             worked: Duration::ZERO,
             skip: 0,
+            hopeless: 0,
         }
     }
 
@@ -245,14 +257,28 @@ impl Pace {
         if passed >= Duration::from_millis(500) {
             let passed = passed.as_secs_f64();
             let game = (now - self.from) as f64 / CLOCK as f64;
-            self.skip = next_skip(self.skip, game / passed, self.worked.as_secs_f64() / passed);
-            let skip = self.skip;
+            let (speed, busy) = (game / passed, self.worked.as_secs_f64() / passed);
+            let (skip, hopeless) = next_pace(self.skip, self.hopeless, speed, busy);
             *self = Pace {
                 skip,
+                hopeless,
                 ..Pace::new(now)
             };
         }
         self.skip
+    }
+}
+
+/// The same with a memory for what did not help.
+fn next_pace(skip: u32, hopeless: u32, speed: f64, busy: f64) -> (u32, u32) {
+    if skip == Pace::MOST && speed < 0.85 && busy > 0.8 {
+        return (Pace::ENOUGH, Pace::REST);
+    }
+    let next = next_skip(skip, speed, busy);
+    if hopeless > 0 {
+        (next.min(Pace::ENOUGH), hopeless - 1)
+    } else {
+        (next, 0)
     }
 }
 
@@ -267,6 +293,11 @@ fn next_skip(skip: u32, speed: f64, busy: f64) -> u32 {
     } else {
         skip
     }
+}
+
+/// How far the clock is moved, in fields, when so much of one has passed: to the middle of it, and not so fast that it is seen.
+fn shift(passed: f64) -> f64 {
+    ((passed - 0.5) * 0.04).clamp(-0.012, 0.012)
 }
 
 /// What comes after a part.
@@ -309,6 +340,9 @@ impl Runner {
             speed: Speed::default(),
             pace: Pace::new(0),
             rests: false,
+            fields: 0,
+            field_at: 0,
+            late: Duration::ZERO,
         })
     }
 
@@ -345,6 +379,7 @@ impl Runner {
                 self.speed = Speed::since(machine.now(), machine.devices().gx.counts.shown);
                 self.pace = Pace {
                     skip: self.pace.skip,
+                    hopeless: self.pace.hopeless,
                     ..Pace::new(machine.now())
                 };
                 return Ok(Turn::After(Duration::from_millis(5)));
@@ -403,6 +438,10 @@ impl Runner {
             } else {
                 skip
             });
+        let fields = machine.devices().fields();
+        if fields != self.fields {
+            (self.fields, self.field_at) = (fields, machine.now());
+        }
         let shown = machine.devices().gx.counts.shown;
         let speed = &mut self.speed;
         if let Some(now) = speed.tell(machine.now(), shown, worked.elapsed(), self.aloud) {
@@ -414,6 +453,7 @@ impl Runner {
         if passed > due + Duration::from_millis(100) {
             self.began += passed - due;
         }
+        self.late = passed.saturating_sub(due);
         Ok(Turn::After(due.saturating_sub(passed)))
     }
 
@@ -427,17 +467,46 @@ impl Runner {
         Ok(())
     }
 
-    /// Where there are no threads: as much as is due, but for a while only, as the window wants its turn too.
+    /// Where there are no threads: as much as is due, but for a while only, as the window wants its turn too. And only
+    /// until there is a picture: one that is followed by another before anybody has seen it was made for nothing.
     fn catch_up(&mut self) -> Result<Turn, String> {
         const WHILE: Duration = Duration::from_millis(30);
         let began = Instant::now();
         loop {
             match self.turn()? {
-                Turn::After(left) if left.is_zero() && began.elapsed() < WHILE => {}
+                Turn::After(left)
+                    if left.is_zero() && began.elapsed() < WHILE && !self.screens.is_new() => {}
                 turn => return Ok(turn),
             }
         }
     }
+
+    /// The window asks with each picture of the display's. Where that comes about when a field ends, now none has ended and
+    /// now two have, and what moves jerks. So the clock is moved a little each time, until it comes in between.
+    fn in_step(&mut self) {
+        const FIELD: f64 = CLOCK as f64 / 60.0;
+        let now = self.began.elapsed().as_secs_f64() * CLOCK as f64;
+        let since = (now - self.field_at as f64) / FIELD;
+        // (Who is late has other cares.)
+        if (0.0..2.0).contains(&since) {
+            let by = shift(since.fract()) / 60.0;
+            let moved = Duration::from_secs_f64(by.abs());
+            let began = if by > 0.0 {
+                self.began.checked_add(moved)
+            } else {
+                self.began.checked_sub(moved)
+            };
+            self.began = began.unwrap_or(self.began);
+        }
+    }
+}
+
+/// (A browser has no place for what is printed.)
+fn say(line: &str) {
+    #[cfg(target_family = "wasm")]
+    rc_platform::log(line);
+    #[cfg(not(target_family = "wasm"))]
+    eprintln!("{line}");
 }
 
 /// How fast it goes, once in two seconds.
@@ -483,10 +552,10 @@ impl Speed {
         let speed = game / passed * 100.0;
         let shown = f64::from(pictures - self.from.1) / passed;
         if aloud {
-            eprintln!(
+            say(&format!(
                 "[speed] {speed:.0} % of the console's, {shown:.0} pictures a second, {:.0} % of the time is work",
                 self.worked.as_secs_f64() / passed * 100.0
-            );
+            ));
         }
         *self = Speed::since(now, pictures);
         Some((speed.round() as u32, shown.round() as u32))
@@ -733,17 +802,21 @@ impl Stage for Player {
         }
     }
 
+    /// Who is late goes on at once: the next picture is ready when it is asked for then.
+    fn after(&mut self) {
+        let late = |g: &Runner| g.late > Duration::from_millis(4);
+        if self.here.as_ref().is_some_and(late) && !self.screens.is_new() {
+            self.work();
+        }
+    }
+
     fn ready(&mut self) -> bool {
-        if let Some(game) = &mut self.here {
-            let ended = match game.catch_up() {
-                Ok(Turn::After(_)) => None,
-                Ok(Turn::Over) => Some(String::new()),
-                Err(e) => Some(e),
-            };
-            if ended.is_some() {
-                self.here = None;
-                lock(&self.shared).ended = ended;
+        // (If there is a picture already, it is shown first.)
+        if !self.screens.is_new() {
+            if let Some(game) = &mut self.here {
+                game.in_step();
             }
+            self.work();
         }
         let chosen = std::mem::take(&mut lock(&self.shared).chosen);
         if chosen && self.menu.is_none() {
@@ -820,6 +893,20 @@ impl Stage for Player {
 }
 
 impl Player {
+    /// The game goes on here, where it has no thread.
+    fn work(&mut self) {
+        let Some(game) = &mut self.here else { return };
+        let ended = match game.catch_up() {
+            Ok(Turn::After(_)) => None,
+            Ok(Turn::Over) => Some(String::new()),
+            Err(e) => Some(e),
+        };
+        if ended.is_some() {
+            self.here = None;
+            lock(&self.shared).ended = ended;
+        }
+    }
+
     /// How many pixels are drawn for one of the console's, across and down.
     fn scale(&self) -> [f32; 2] {
         let ratio = self.settings.now.ratio(self.size);
@@ -974,6 +1061,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_clock_gets_into_step() {
+        // A display with 60 pictures a second, whose picture comes just when a field ends.
+        let mut passed = 0.01;
+        for _ in 0..600 {
+            passed -= shift(passed);
+        }
+        assert!((passed - 0.5f64).abs() < 0.01, "{passed}");
+        assert_eq!(shift(0.0), -0.012);
+    }
+
+    #[test]
     fn as_many_pixels_as_the_window() {
         let of = |window, ratio| {
             let [x, y] = filling(shown(window, ratio), ratio);
@@ -993,6 +1091,21 @@ mod tests {
         assert_eq!(of((1920, 1080), wide::USUAL), [1440.0, 1080.0]);
         // Not less than the console.
         assert_eq!(of((320, 240), wide::USUAL), [640.0, 448.0]);
+    }
+
+    #[test]
+    fn pictures_are_not_left_out_for_nothing() {
+        // Too slow whatever is left out: for a while it is every other one.
+        let mut pace = (0, 0);
+        let mut seen = Vec::new();
+        for _ in 0..30 {
+            pace = next_pace(pace.0, pace.1, 0.6, 0.97);
+            seen.push(pace.0);
+        }
+        assert_eq!(seen[..5], [1, 2, 3, 1, 1]);
+        assert!(seen.iter().filter(|s| **s == 1).count() > 22);
+        // Enough as it is.
+        assert_eq!(next_pace(Pace::MOST, 0, 0.97, 0.95), (Pace::MOST, 0));
     }
 
     #[test]

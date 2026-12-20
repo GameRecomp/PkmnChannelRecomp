@@ -238,6 +238,7 @@ pub fn rc_turn() -> bool {
         };
         let next = s.stage.frame(&mut s.window, &mut frame);
         s.gpu.queue.present(picture);
+        s.stage.after();
         if next == Next::Quit {
             *shown = None;
             return false;

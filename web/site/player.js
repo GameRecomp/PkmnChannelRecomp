@@ -10,7 +10,7 @@ const dense = () => window.devicePixelRatio || 1;
 /* What the game's worker said (for trials). */
 window.logged = [];
 
-export function playHere(file, language, over) {
+export function playHere(file, { language, speed }, over) {
   const worker = new Worker(new URL('./game.js', import.meta.url), { type: 'module' });
   const canvas = document.createElement('canvas');
   const stage = $('stage');
@@ -183,5 +183,5 @@ export function playHere(file, language, over) {
   navigator.storage?.persist?.();
   [canvas.width, canvas.height] = [stage.clientWidth * dense(), stage.clientHeight * dense()].map(Math.round);
   const given = canvas.transferControlToOffscreen();
-  worker.postMessage({ start: { file, canvas: given, language } }, [given]);
+  worker.postMessage({ start: { file, canvas: given, language, speed } }, [given]);
 }

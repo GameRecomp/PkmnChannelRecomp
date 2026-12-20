@@ -96,4 +96,7 @@ pub trait Stage {
 
     /// Draw one frame.
     fn frame(&mut self, window: &mut Window, frame: &mut Frame<'_>) -> Next;
+
+    /// It is shown. (Where there are no threads: the time until the next one can be used.)
+    fn after(&mut self) {}
 }

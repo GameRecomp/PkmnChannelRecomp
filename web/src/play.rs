@@ -35,6 +35,7 @@ pub fn play(
     executable: &[u8],
     first: u32,
     language: Option<String>,
+    speed: bool,
 ) -> Result<(), String> {
     let code = blob::read(code, executable, Target::Wasm).map_err(|e| e.to_string())?;
     let file = File {
@@ -43,6 +44,12 @@ pub fn play(
     };
     // SAFETY: the page has put them there (player.js), and takes none away.
     unsafe {
-        pkmnchannel_app::web::start(Box::new(file), &code, first as usize, language.as_deref())
+        pkmnchannel_app::web::start(
+            Box::new(file),
+            &code,
+            first as usize,
+            language.as_deref(),
+            speed,
+        )
     }
 }
