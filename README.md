@@ -14,6 +14,7 @@ console's hardware written entirely in Rust, with wgpu for the picture and SDL3 
 
 > Unofficial fan project. Not affiliated with the rights holders.
 > This repository contains **no game code and no game data**. You need an image of your own disc.
+> All trademarks belong to their respective owners; they are named here only to say what the program is for.
 
 ## Supported releases
 
