@@ -86,7 +86,7 @@ impl Bench {
             pollster::block_on(adapter.request_device(&Default::default())).ok()?;
         let screens = Screens::default();
         Some(Bench {
-            renderer: Renderer::new(device.clone(), queue.clone(), 1, screens.clone()),
+            renderer: Renderer::new(device.clone(), queue.clone(), 1, false, screens.clone()),
             device,
             queue,
             screens,
@@ -278,5 +278,28 @@ fn pictures_come_in_their_order() {
     assert_eq!(
         at(&Renderer::pixels(&b.device, &b.queue, &seen).unwrap(), 5, 5)[0],
         60 << 2
+    );
+}
+
+/// The filter against flickering, as the game sets it: a quarter of each line's neighbours, and none from outside.
+#[test]
+fn lines_are_mixed() {
+    let Some(mut b) = Bench::new() else { return };
+    let mut s = plain();
+    (s.bp[0x53], s.bp[0x54]) = (0x30_a208, 0x820a);
+    b.show(&s);
+    // White down to line 240, which is the first black one.
+    b.quad(
+        &mut s,
+        &quad([-1.0, 1.0, 1.0, 0.0], -0.5, 0xffff_ffff, false),
+    );
+    let p = b.show(&s);
+    let line = |y| at(&p, 100, y)[0];
+    assert_eq!([0, 238, 241, 479].map(line), [255, 255, 0, 0]);
+    assert!(
+        (190..=192).contains(&line(239)) && (63..=65).contains(&line(240)),
+        "{} {}",
+        line(239),
+        line(240)
     );
 }

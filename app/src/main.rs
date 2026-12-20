@@ -25,6 +25,7 @@ usage: pkmnchannel [options] <disc image>
   --film <from:count:folder>   pictures of such a run one after the other, as '12.5:60:target/film'
   --scale <n>                  draw n times as many pixels each way (in the window 2 with a GPU, else 1)
   --interpret                  do not use translated code (slow, for trials)
+  --original                   textures as the console reads them: they twinkle where they are small
   --speed                      tell every two seconds how fast it goes (in the window)
   --log                        tell what the devices are asked for
   --dump <file>                write the console's memory there when a run without a window ends
@@ -54,6 +55,7 @@ fn arguments() -> Option<Arguments> {
             interpret: false,
             log: false,
             speed: false,
+            original: false,
             user: None,
             // Noon of the first of July 2004, for runs that are the same each time.
             clock: 141_998_400,
@@ -90,6 +92,7 @@ fn arguments() -> Option<Arguments> {
             Some("--interpret") => a.options.interpret = true,
             Some("--fullscreen") => a.fullscreen = true,
             Some("--dump") => a.dump = Some(args.next()?.into()),
+            Some("--original") => a.options.original = true,
             Some("--speed") => a.options.speed = true,
             Some("--log") => a.options.log = true,
             Some("--user") => a.options.user = Some(args.next()?.into()),
@@ -128,6 +131,7 @@ fn run(a: &Arguments) -> Result<(), Box<dyn std::error::Error>> {
             a.draw,
             a.film.clone(),
             scale,
+            !a.options.original,
         )?)
     };
     let ended = headless::run(&mut machine, seconds, &a.script, camera, a.sound.as_deref());

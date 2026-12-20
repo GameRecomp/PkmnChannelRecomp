@@ -183,7 +183,13 @@ impl Stage for Player {
         self.present = Some(Present::new(gpu));
         let (device, queue) = (gpu.device.clone(), gpu.queue.clone());
         let scale = self.scale.unwrap_or(if gpu.slow { 1 } else { 2 });
-        let renderer = Renderer::new(device, queue, scale, self.screens.clone());
+        let renderer = Renderer::new(
+            device,
+            queue,
+            scale,
+            !self.options.original,
+            self.screens.clone(),
+        );
         let (options, shared) = (self.options.clone(), self.shared.clone());
         let script = std::mem::take(&mut self.script);
         self.game = Some(std::thread::spawn(move || {

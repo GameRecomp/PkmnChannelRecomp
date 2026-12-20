@@ -18,6 +18,43 @@ pub struct About {
     pub palette: (u32, u32),
 }
 
+/// Smaller and smaller pictures of one, down to a single pixel: the game has none for most textures, and then what is
+/// far away or seen from the side twinkles. `alpha`: it is one of its own, so a clear pixel's colour does not count.
+pub fn smaller((mut w, mut h): (u32, u32), first: Vec<u8>, alpha: bool) -> Vec<Vec<u8>> {
+    let mut levels = vec![first];
+    while w > 1 || h > 1 {
+        let (nw, nh) = ((w / 2).max(1), (h / 2).max(1));
+        let from = levels.last().expect("the first one");
+        let mut to = Vec::with_capacity((nw * nh * 4) as usize);
+        for y in 0..nh {
+            for x in 0..nw {
+                let mut sum = [0u32; 4];
+                let mut weights = 0;
+                for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                    let (px, py) = ((2 * x + dx).min(w - 1), (2 * y + dy).min(h - 1));
+                    let p = &from[((py * w + px) * 4) as usize..][..4];
+                    let weight = if alpha { u32::from(p[3]) } else { 1 };
+                    for (s, &c) in sum.iter_mut().zip(&p[..3]) {
+                        *s += u32::from(c) * weight;
+                    }
+                    weights += weight;
+                    sum[3] += u32::from(p[3]);
+                }
+                let colour = |c: u32| (c + weights / 2).checked_div(weights).unwrap_or(0) as u8;
+                to.extend([
+                    colour(sum[0]),
+                    colour(sum[1]),
+                    colour(sum[2]),
+                    ((sum[3] + 2) / 4) as u8,
+                ]);
+            }
+        }
+        levels.push(to);
+        (w, h) = (nw, nh);
+    }
+    levels
+}
+
 /// How it is read: the four registers' bits for wrapping and filtering.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Reading {
@@ -26,6 +63,8 @@ pub struct Reading {
     pub smooth_small: bool,
     pub levels: bool,
     pub smooth_levels: bool,
+    /// The smaller levels are ours ([`smaller`]).
+    pub ours: bool,
 }
 
 const C4: u32 = 8;
@@ -125,6 +164,7 @@ impl Reading {
             smooth_small: small & 4 != 0,
             levels: small & 3 != 0,
             smooth_levels: small & 3 == 2,
+            ours: false,
         }
     }
 }
@@ -284,6 +324,16 @@ mod tests {
             pixel(&unpack(9, (8, 4), &[1; 32], &palette, 1), 8, 0, 0),
             [255, 0, 0, 255]
         );
+    }
+
+    #[test]
+    fn smaller_pictures() {
+        // Two pixels: opaque red, and green that is not seen.
+        let levels = smaller((2, 1), vec![200, 0, 0, 255, 0, 255, 0, 0], true);
+        assert_eq!(levels[1], [200, 0, 0, 128]);
+        let levels = smaller((4, 2), vec![100; 32], false);
+        assert_eq!(levels.iter().map(Vec::len).collect::<Vec<_>>(), [32, 8, 4]);
+        assert_eq!(levels[2], [100; 4]);
     }
 
     #[test]

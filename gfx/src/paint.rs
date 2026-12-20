@@ -55,6 +55,8 @@ pub struct Part {
     pub size: (u32, u32),
     /// What becomes of the colours, as copy.wgsl numbers it.
     pub how: u32,
+    /// How much is taken of the line before, the line itself and the one after it: against flickering.
+    pub lines: [f32; 3],
 }
 
 pub enum Order {
@@ -142,6 +144,8 @@ pub struct Painter {
 }
 
 struct Copier {
+    /// How many there are in the picture.
+    lines: f32,
     pipeline: wgpu::RenderPipeline,
     sampler: wgpu::Sampler,
 }
@@ -198,7 +202,7 @@ impl Painter {
             bind_group_layouts: &[Some(&uniform_layout), Some(&texture_layout)],
             immediate_size: 0,
         });
-        let copier = Copier::new(&device);
+        let copier = Copier::new(&device, scale);
         let sampled = wgpu::TextureUsages::TEXTURE_BINDING;
         let mut p = Painter {
             target: target("the console's picture", COLOUR, sampled),
@@ -583,6 +587,8 @@ fn sampler(device: &wgpu::Device, r: &Reading) -> wgpu::Sampler {
             wgpu::MipmapFilterMode::Nearest
         },
         lod_max_clamp: if r.levels { 32.0 } else { 0.0 },
+        // What is seen from the side is not only made soft. (wgpu leaves it out where the GPU cannot.)
+        anisotropy_clamp: if r.ours && r.smooth { 4 } else { 1 },
         ..Default::default()
     })
 }
@@ -627,7 +633,7 @@ fn blend(mode: u32) -> Option<wgpu::BlendState> {
 }
 
 impl Copier {
-    fn new(device: &wgpu::Device) -> Copier {
+    fn new(device: &wgpu::Device, scale: u32) -> Copier {
         let module = device.create_shader_module(wgpu::include_wgsl!("copy.wgsl"));
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("copy"),
@@ -658,7 +664,11 @@ impl Copier {
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
-        Copier { pipeline, sampler }
+        Copier {
+            lines: HEIGHT * scale as f32,
+            pipeline,
+            sampler,
+        }
     }
 
     fn copy(
@@ -671,15 +681,16 @@ impl Copier {
     ) {
         let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
-            size: 32,
+            size: 48,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let numbers = part
-            .from
-            .map(f32::to_bits)
-            .into_iter()
-            .chain([part.how, 0, 0, 0]);
+        let [before, line, after] = part.lines.map(f32::to_bits);
+        // (The lines that are drawn: with more of them than the console has, its own distance would show everything
+        // three times.)
+        let apart = (1.0 / self.lines).to_bits();
+        let numbers = part.from.map(f32::to_bits).into_iter();
+        let numbers = numbers.chain([part.how, 0, 0, 0, before, line, after, apart]);
         let bytes: Vec<u8> = numbers.flat_map(u32::to_le_bytes).collect();
         queue.write_buffer(&uniforms, 0, &bytes);
         let entry = |binding, resource| wgpu::BindGroupEntry { binding, resource };

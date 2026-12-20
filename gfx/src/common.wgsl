@@ -4,7 +4,7 @@
 struct Uniforms {
   colours: array<vec4<i32>, 4>,
   constants: array<vec4<i32>, 4>,
-  // For each stage: from its coordinate to a part of its texture.
+  // For each stage: from its coordinate to a part of its texture; how much sharper or softer it is read.
   scales: array<vec4<f32>, 16>,
   // What alpha is compared with, twice; what is added to a texture's depth.
   references: vec4<i32>,

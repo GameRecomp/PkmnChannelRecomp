@@ -135,7 +135,7 @@ impl Key {
         if let Some((unit, coordinate)) = stage.texture {
             let _ = writeln!(
                 s,
-                "    t = whole(textureSample(texture{unit}, sampler{unit}, in.coordinate{coordinate}.xy / in.coordinate{coordinate}.z * u.scales[{i}].xy)).{};",
+                "    t = whole(textureSampleBias(texture{unit}, sampler{unit}, in.coordinate{coordinate}.xy / in.coordinate{coordinate}.z * u.scales[{i}].xy, u.scales[{i}].z)).{};",
                 self.swap(a >> 2 & 3)
             );
         }

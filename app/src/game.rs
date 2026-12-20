@@ -24,6 +24,8 @@ pub struct Options {
     /// Let the interpreter do everything.
     pub interpret: bool,
     pub log: bool,
+    /// Draw as the console does, without what makes it look better.
+    pub original: bool,
     /// Tell how fast it goes.
     pub speed: bool,
     /// Where the player's files are; none: nothing is kept.

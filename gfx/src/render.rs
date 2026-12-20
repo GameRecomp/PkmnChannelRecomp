@@ -10,7 +10,7 @@
 
 use crate::paint::{Batch, Look, Order, Painter, Part, Step, UNIFORMS};
 use crate::tev::Key;
-use crate::texture::{About, Reading};
+use crate::texture::{smaller, About, Reading};
 use crate::transform::{Out, Transform, HEIGHT, WIDTH};
 use crate::vertex;
 use rc_hw::gx::{self, Draw, Drawer, State};
@@ -92,6 +92,8 @@ struct Last {
 
 struct Cached {
     number: u64,
+    /// It has smaller levels of ours.
+    ours: bool,
     /// Of the memory it was made from.
     hash: u64,
     /// When that was looked at last, and when it was used.
@@ -109,6 +111,8 @@ struct Copied {
 }
 
 pub struct Renderer {
+    /// Textures get smaller levels the game does not have.
+    smooth: bool,
     /// How many pixels are drawn for one of the console's, each way.
     scale: u32,
     screens: Screens,
@@ -155,10 +159,17 @@ const USUAL: Reading = Reading {
     smooth_small: false,
     levels: false,
     smooth_levels: false,
+    ours: false,
 };
 
 impl Renderer {
-    pub fn new(device: wgpu::Device, queue: wgpu::Queue, scale: u32, screens: Screens) -> Renderer {
+    pub fn new(
+        device: wgpu::Device,
+        queue: wgpu::Queue,
+        scale: u32,
+        smooth: bool,
+        screens: Screens,
+    ) -> Renderer {
         let (orders, to_do) = channel::<Order>();
         let (finished, done) = channel();
         let shown = screens.clone();
@@ -172,6 +183,7 @@ impl Renderer {
             }
         };
         Renderer {
+            smooth,
             scale,
             screens,
             batch: Batch::default(),
@@ -243,8 +255,15 @@ impl Renderer {
         self.ahead += 1;
     }
 
-    /// The number of the texture a unit is set to.
-    fn unit(&mut self, ram: &Ram, state: &State, n: usize) -> u64 {
+    /// The number of the texture a unit is set to, and how it is read.
+    fn unit(&mut self, ram: &Ram, state: &State, n: usize) -> (u64, Reading) {
+        let reading = Reading::of(state, n);
+        let with_ours = |ours: bool| Reading {
+            levels: reading.levels || ours,
+            smooth_levels: reading.smooth_levels || ours,
+            ours,
+            ..reading
+        };
         let about = About::of(state, n);
         let epoch = self.epoch;
         let in_memory = |size: usize| {
@@ -255,24 +274,36 @@ impl Renderer {
         if let Some(c) = self.copies.get_mut(&about.address) {
             if c.looked == epoch || in_memory(c.size) == c.hash {
                 c.looked = epoch;
-                return c.number;
+                return (c.number, reading);
             }
             let old = self.copies.remove(&about.address).expect("just seen");
             self.forget(old.number);
         }
         if let Some(c) = self.textures.get_mut(&about).filter(|c| c.looked == epoch) {
-            return c.number;
+            return (c.number, with_ours(c.ours));
         }
         let (data, palette) = (about.read(ram), about.palette(state));
         let hash = hash(&data) ^ hash(palette).rotate_left(1);
         if let Some(c) = self.textures.get_mut(&about).filter(|c| c.hash == hash) {
             (c.looked, c.used) = (epoch, epoch);
-            return c.number;
+            return (c.number, with_ours(c.ours));
         }
-        let levels = about.unpack(&data, palette);
+        let mut levels = about.unpack(&data, palette);
+        // (Not for the videos' pictures, which are new each time and never seen small.)
+        let pixels = about.width * about.height;
+        let ours = self.smooth
+            && about.levels == 1
+            && reading.smooth_small
+            && (64..=1 << 18).contains(&pixels);
+        if ours {
+            // (In the two formats of intensity alone that is the alpha too.)
+            let first = levels.pop().expect("one level");
+            levels = smaller((about.width, about.height), first, about.format > 1);
+        }
         let number = self.texture((about.width, about.height), levels);
         let cached = Cached {
             number,
+            ours,
             hash,
             looked: epoch,
             used: epoch,
@@ -280,7 +311,7 @@ impl Renderer {
         if let Some(old) = self.textures.insert(about, cached) {
             self.forget(old.number);
         }
-        number
+        (number, with_ours(ours))
     }
 
     /// A texture is not used any more, but by draws that are waiting: those keep their bind groups.
@@ -305,13 +336,15 @@ impl Renderer {
         let mut scales = [[0f32; 4]; 16];
         for (stage, unit, coordinate) in key.textures() {
             if bound[unit].0 == 0 {
-                bound[unit] = (self.unit(ram, state, unit), Reading::of(state, unit));
+                bound[unit] = self.unit(ram, state, unit);
             }
             // A coordinate is in parts of the size that is set for it, which is the texture's as a rule.
             let about = About::of(state, unit);
             let size = |register: usize| ((state.bp[register] & 0xffff) + 1) as f32;
             scales[stage][0] = size(0x30 + 2 * coordinate) / about.width as f32;
             scales[stage][1] = size(0x31 + 2 * coordinate) / about.height as f32;
+            // (Ours a little later than usual: sharp is nearer to the original.)
+            scales[stage][2] = if bound[unit].1.ours { -0.5 } else { 0.0 };
         }
         let (compare, bias) = (state.bp[0xf3], state.bp[0xf4]);
         let references = [compare & 0xff, compare >> 8 & 0xff, bias & 0xff_ffff, 0];
@@ -583,6 +616,7 @@ impl Drawer for Renderer {
             ],
             size: (width * self.scale, height * self.scale),
             how,
+            lines: lines_of(state),
         };
         if shown {
             self.order(Order::Show { part, address });
@@ -664,6 +698,23 @@ impl Renderer {
             let c = self.textures.remove(&a).expect("just seen");
             self.forget(c.number);
         }
+    }
+}
+
+/// The weights of the copies' filter for the line before, the line itself and the one after it. The chip has seven: two, three and
+/// two for samples within each, which are one here. Not set at all they are all of the line.
+fn lines_of(state: &State) -> [f32; 3] {
+    let (first, second) = (state.bp[0x53], state.bp[0x54]);
+    let w = |r: u32, i: u32| (r >> (6 * i) & 63) as f32 / 64.0;
+    let lines = [
+        w(first, 0) + w(first, 1),
+        w(first, 2) + w(first, 3) + w(second, 0),
+        w(second, 1) + w(second, 2),
+    ];
+    if lines == [0.0; 3] {
+        [0.0, 1.0, 0.0]
+    } else {
+        lines
     }
 }
 

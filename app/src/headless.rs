@@ -107,10 +107,17 @@ impl Camera {
         all: bool,
         film: Option<Film>,
         scale: u32,
+        smooth: bool,
     ) -> Result<Camera, String> {
         let (device, queue) = rc_platform::offscreen()?;
         let screens = Screens::default();
-        let renderer = Renderer::new(device.clone(), queue.clone(), scale, screens.clone());
+        let renderer = Renderer::new(
+            device.clone(),
+            queue.clone(),
+            scale,
+            smooth,
+            screens.clone(),
+        );
         machine.devices().gx.drawer = Some(Box::new(renderer));
         Ok(Camera {
             device,
