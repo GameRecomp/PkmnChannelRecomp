@@ -180,7 +180,7 @@ const CARD: &str = "memory-card-a.raw";
 const SETTINGS: &str = "settings.raw";
 
 /// One of the player's files; none if there is none yet.
-fn read(user: &Path, name: &str) -> Result<Option<Vec<u8>>, String> {
+pub fn read(user: &Path, name: &str) -> Result<Option<Vec<u8>>, String> {
     let path = user.join(name);
     match std::fs::read(&path) {
         Ok(data) => Ok(Some(data)),
@@ -204,7 +204,7 @@ pub fn keep(machine: &mut Machine<Console>, user: Option<&Path>) -> Result<(), S
 }
 
 /// Write one of the player's files: whole or not at all.
-fn write(user: &Path, name: &str, data: &[u8]) -> Result<(), String> {
+pub fn write(user: &Path, name: &str, data: &[u8]) -> Result<(), String> {
     let path = user.join(name);
     let new = path.with_extension("new");
     let written = std::fs::create_dir_all(user)

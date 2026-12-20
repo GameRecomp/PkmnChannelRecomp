@@ -86,6 +86,10 @@ quarter of a field it takes what the player does and sleeps until that time has 
 picture the video interface shows; `present.wgsl` puts it on the window, 4 to 3, or 16 to 9. `sound.rs` is between the game's thread and
 the sound device. The memory card is written to the player's folder once a second, if the game changed it.
 
+`settings.rs` keeps what the player has set, `menu.rs` is the options menu (what is where and what happens, without drawing, so that it can be tested),
+`overlay.rs` draws it over the picture with egui. While it is open the game's thread stands still; after a change to the picture it goes on for a tenth
+of a second, to show it. The renderer takes another size or other textures when a picture begins (`Screens::draw_as`).
+
 `headless.rs` is the same without a window and without waiting; the player is a script.
 
 ### Patches

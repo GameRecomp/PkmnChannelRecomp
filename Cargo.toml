@@ -33,6 +33,10 @@ bytemuck = { version = "1", features = ["derive", "min_const_generics"] }
 sdl3 = { version = "0.23", default-features = false, features = ["raw-window-handle"] }
 wgpu = "30"
 pollster = "0.4"
+# The options menu: texts and shapes, without its own controls (docs/PLAN.md).
+egui = { version = "0.38", default-features = false, features = ["default_fonts"] }
+egui-wgpu = { version = "0.38", default-features = false }
+serde_json = "1"
 serde = { version = "1", features = ["derive"] }
 sha2 = "0.10"
 toml = "0.8"

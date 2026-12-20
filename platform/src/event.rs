@@ -25,6 +25,8 @@ impl Key {
     pub const Z: Key = Key(29);
     pub const ENTER: Key = Key(40);
     pub const ESCAPE: Key = Key(41);
+    pub const TAB: Key = Key(43);
+    pub const SPACE: Key = Key(44);
     pub const F10: Key = Key(67);
     pub const F11: Key = Key(68);
     pub const RIGHT: Key = Key(79);
@@ -87,6 +89,8 @@ pub enum Event {
         height: u32,
     },
     Focus(bool),
+    /// F11, or Alt and Enter: the player wants the whole screen, or the window back.
+    Fullscreen,
     Key {
         key: Key,
         down: bool,

@@ -18,8 +18,10 @@ another) and asks for 50 or 60 Hz; 60 is right for today's screens. A saved game
 
 - The **mouse** or a finger is the hand in the game: left A, right B, the middle button START. A **gamepad** and the keyboard (arrows, X, Z, S, A,
   Enter) work too.
-- START held for two seconds skips a video. F11 is the whole screen, F10 (or `--wide`) a wide picture, 16 to 9.
-- The memory card lies in `~/.local/share/pkmnchannelrecomp`, on Windows in `%APPDATA%`, on macOS in `~/Library/Application Support`. It is new at
+- **Esc**, or a gamepad's Back, or a fourth finger opens the **options**: picture (16:9, resolution ...), sound, keys and buttons, language. The game
+  stands still meanwhile. They are kept in `settings.json`, which can be edited too.
+- START held for two seconds skips a video. F11 is the whole screen, F10 a wide picture, 16 to 9.
+- The memory card and the settings lie in `~/.local/share/pkmnchannelrecomp`, on Windows in `%APPDATA%`, on macOS in `~/Library/Application Support`. The card is new at
   first: the game offers to format it.
 
 All options: `pkmnchannel --help`, or [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).

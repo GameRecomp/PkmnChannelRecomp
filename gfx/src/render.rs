@@ -19,7 +19,7 @@ use crate::wide::{self, Fit, WIDER};
 use rc_hw::gx::{self, Draw, Drawer, State};
 use rc_runtime::Ram;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
@@ -34,7 +34,15 @@ pub struct Pixels {
 /// What is on the screen, for who shows it. The painter puts a picture here when it is painted and its field has come,
 /// in this order: whoever asked by the address alone got the picture that was there before.
 #[derive(Clone, Default)]
-pub struct Screens(Arc<Mutex<Showing>>, Arc<AtomicBool>, Arc<AtomicBool>);
+pub struct Screens(Arc<Mutex<Showing>>, Arc<AtomicBool>, Arc<Wanted>);
+
+/// How the next pictures are to be drawn.
+#[derive(Default)]
+struct Wanted {
+    wide: AtomicBool,
+    scale: AtomicU32,
+    smooth: AtomicBool,
+}
 
 #[derive(Default)]
 struct Showing {
@@ -57,11 +65,22 @@ impl Screens {
 
     /// The game's cameras see a wide picture, 16 to 9: it gets as many more pixels.
     pub fn widen(&self, on: bool) {
-        self.2.store(on, Ordering::Relaxed);
+        self.2.wide.store(on, Ordering::Relaxed);
     }
 
     pub fn wide(&self) -> bool {
-        self.2.load(Ordering::Relaxed)
+        self.2.wide.load(Ordering::Relaxed)
+    }
+
+    /// So many pixels for one of the console's each way, and whether textures get smaller levels of ours.
+    pub fn draw_as(&self, scale: u32, smooth: bool) {
+        self.2.scale.store(scale, Ordering::Relaxed);
+        self.2.smooth.store(smooth, Ordering::Relaxed);
+    }
+
+    fn wanted(&self) -> (u32, bool) {
+        let scale = self.2.scale.load(Ordering::Relaxed);
+        (scale, self.2.smooth.load(Ordering::Relaxed))
     }
 
     fn showing(&self) -> MutexGuard<'_, Showing> {
@@ -199,6 +218,7 @@ impl Renderer {
     ) -> Renderer {
         let (orders, to_do) = channel::<Order>();
         let wide = screens.wide();
+        screens.draw_as(scale, smooth);
         let (finished, done) = channel();
         let shown = screens.clone();
         let paint = move || {
@@ -801,9 +821,16 @@ impl Drawer for Renderer {
             self.pictures += 1;
             self.tidy();
             // (The next picture begins.)
-            if self.wide != self.screens.wide() {
-                self.wide = !self.wide;
-                self.order(Order::Size(target_size(self.scale, self.wide)));
+            let ((scale, smooth), wide) = (self.screens.wanted(), self.screens.wide());
+            if (self.scale, self.wide) != (scale, wide) {
+                (self.scale, self.wide) = (scale, wide);
+                self.order(Order::Size(target_size(scale, wide)));
+            }
+            if self.smooth != smooth {
+                self.smooth = smooth;
+                for old in std::mem::take(&mut self.textures).into_values() {
+                    self.forget(old.number);
+                }
             }
         } else {
             let format = control >> 4 & 7 | control & 8;

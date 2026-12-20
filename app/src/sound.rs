@@ -5,6 +5,7 @@
 //! about 60 ms between them; where the two clocks drift apart a little is left out or repeated.
 
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 /// Pairs of samples a second, as the device gets them.
@@ -25,6 +26,9 @@ static QUEUE: Mutex<Queue> = Mutex::new(Queue {
     at: 0.0,
     before: [0.0; 2],
 });
+
+/// How loud the player wants it, in percent.
+pub static VOLUME: AtomicU32 = AtomicU32::new(100);
 
 /// Numbers (two a pair) to begin with, and at most.
 const ENOUGH: usize = RATE as usize * 2 * 60 / 1000;
@@ -66,8 +70,10 @@ pub fn take(out: &mut [f32]) {
         return;
     }
     q.filling = false;
+    // (Ears take half of the number for much more than half.)
+    let volume = (VOLUME.load(Ordering::Relaxed) as f32 / 100.0).powi(2);
     for s in out {
-        *s = q.samples.pop_front().unwrap_or(0.0);
+        *s = volume * q.samples.pop_front().unwrap_or(0.0);
     }
     q.filling = q.samples.is_empty();
 }

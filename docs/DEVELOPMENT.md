@@ -50,7 +50,25 @@ always. Whoever was used last has the hand: after a button of the controller the
 
 **START held for two seconds ends a video.** A shorter press in a video is given to the game when START is let go.
 
-With a gamepad by its buttons' places (A is the lowest), or the keyboard:
+**Esc**, a gamepad's Back or a fourth finger opens the options menu (`app/src/menu.rs`), and the game stands still. Its settings are in `settings.json` in
+the player's folder, written when the menu is closed:
+
+| Setting | What |
+|---|---|
+| `fullscreen`, `wide`, `show_speed` | F11; F10; how fast the game goes, in a corner |
+| `resolution` | as `--scale`; 0: 2 with a GPU, else 1 |
+| `smooth_textures` | `false` is `--original` |
+| `volume` | 0 to 100 |
+| `background` | while another window has the keyboard: `runs`, `silent`, `paused` |
+| `mouse` | whether the mouse, or a finger, is the hand |
+| `dead_zone` | of a gamepad's sticks, 4 to 60 percent |
+| `language` | `system`, `en`, `de`, `fr`, `es`, `it`; from the next start on |
+| `keyboard`, `gamepad` | what does what: keys by SDL's names for an American keyboard, buttons by their places (`south` ...); `""` is none |
+
+What is not understood there is told and left as usual; a file that is no JSON is kept as `settings.broken.json`. Options of the command line go before
+the file, for that time only. Runs without a window do not read it.
+
+With a gamepad by its buttons' places (A is the lowest), or the keyboard, if nothing else was chosen:
 
 | Controller | Keys |
 |---|---|

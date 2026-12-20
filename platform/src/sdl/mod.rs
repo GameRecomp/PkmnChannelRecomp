@@ -4,6 +4,7 @@
 mod audio;
 mod clock;
 mod event;
+mod key;
 mod language;
 mod message;
 mod window;

@@ -1,0 +1,391 @@
+// SPDX-License-Identifier: MIT
+//! What is drawn over the game's picture: the menu, how fast it goes, and how to get to the menu.
+
+use crate::menu::{bar, Menu, Page, Rect, Row, PAGES, SIZE};
+use crate::pad::{button_label, ACTIONS};
+use crate::settings::{Background, Settings, SYSTEM};
+use crate::words::{self, Word};
+use egui::{pos2, vec2, Align2, Color32, FontId, Painter, Pos2, Stroke};
+use rc_platform::{wgpu, Frame, Gpu, Key};
+
+const TEXT: Color32 = Color32::from_rgb(235, 240, 255);
+const QUIET: Color32 = Color32::from_rgb(150, 165, 200);
+const PANEL: Color32 = Color32::from_rgba_premultiplied(16, 21, 42, 225);
+const PLACE: Color32 = Color32::from_rgb(34, 44, 82);
+const CHOSEN: Color32 = Color32::from_rgb(255, 203, 5);
+const DARK: Color32 = Color32::from_rgb(20, 20, 30);
+
+/// What there is to draw.
+pub struct Scene<'a> {
+    pub menu: Option<&'a Menu>,
+    pub settings: &'a Settings,
+    /// The number of the game's language.
+    pub language: u8,
+    /// In percent of the console's, and pictures a second.
+    pub speed: Option<(u32, u32)>,
+    pub hint: bool,
+}
+
+pub struct Overlay {
+    ctx: egui::Context,
+    renderer: egui_wgpu::Renderer,
+}
+
+/// How many pixels one of the menu's units has in a window, and where the menu's corner is in it.
+fn fit((width, height): (u32, u32)) -> (f32, [f32; 2]) {
+    let (width, height) = (width.max(1) as f32, height.max(1) as f32);
+    let scale = (width / SIZE[0]).min(height / SIZE[1]);
+    let corner = [width - SIZE[0] * scale, height - SIZE[1] * scale].map(|v| v / 2.0);
+    (scale, corner)
+}
+
+/// A place in the window in the menu's units.
+pub fn place(window: (u32, u32), x: f32, y: f32) -> [f32; 2] {
+    let (scale, [left, top]) = fit(window);
+    [(x - left) / scale, (y - top) / scale]
+}
+
+impl Overlay {
+    pub fn new(gpu: &Gpu) -> Overlay {
+        let options = egui_wgpu::RendererOptions::default();
+        Overlay {
+            ctx: egui::Context::default(),
+            renderer: egui_wgpu::Renderer::new(&gpu.device, gpu.format, options),
+        }
+    }
+
+    pub fn draw(&mut self, frame: &Frame<'_>, scene: &Scene<'_>) {
+        let (device, queue) = (&frame.gpu.device, &frame.gpu.queue);
+        let (scale, [left, top]) = fit(frame.size);
+        let (w, h) = frame.size;
+        let window = egui::Rect::from_min_size(Pos2::ZERO, vec2(w as f32, h as f32) / scale);
+        self.ctx.set_pixels_per_point(scale);
+        let input = egui::RawInput {
+            screen_rect: Some(window),
+            max_texture_side: Some(device.limits().max_texture_dimension_2d as usize),
+            ..Default::default()
+        };
+        let out = self.ctx.run_ui(input, |ui| {
+            let layer = egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("overlay"));
+            let pen = Pen {
+                painter: ui.ctx().layer_painter(layer),
+                corner: pos2(left, top) / scale,
+                language: usize::from(scene.language),
+            };
+            pen.scene(scene, window);
+        });
+        let mut textures = out.textures_delta;
+        for (id, deltas) in &textures.set {
+            for delta in deltas {
+                self.renderer.update_texture(device, queue, *id, delta);
+            }
+        }
+        let shapes = self.ctx.tessellate(out.shapes, out.pixels_per_point);
+        let screen = egui_wgpu::ScreenDescriptor {
+            size_in_pixels: [w, h],
+            pixels_per_point: out.pixels_per_point,
+        };
+        let mut encoder = device.create_command_encoder(&Default::default());
+        let mut commands =
+            self.renderer
+                .update_buffers(device, queue, &mut encoder, &shapes, &screen);
+        {
+            let pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("overlay"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &frame.view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            });
+            self.renderer
+                .render(&mut pass.forget_lifetime(), &shapes, &screen);
+        }
+        commands.push(encoder.finish());
+        queue.submit(commands);
+        for id in &textures.free {
+            self.renderer.free_texture(id);
+        }
+        // (It wants to be told that they were taken.)
+        textures.clear();
+    }
+}
+
+struct Pen {
+    painter: Painter,
+    corner: Pos2,
+    language: usize,
+}
+
+impl Pen {
+    fn rect(&self, [l, t, w, h]: Rect) -> egui::Rect {
+        egui::Rect::from_min_size(self.corner + vec2(l, t), vec2(w, h))
+    }
+
+    fn word(&self, w: Word) -> &'static str {
+        w[self.language.min(w.len() - 1)]
+    }
+
+    /// Text in a place, as large as `size` if there is room for that.
+    fn text(&self, rect: egui::Rect, align: Align2, text: &str, size: f32, colour: Color32) {
+        let lay = |size| {
+            let font = FontId::proportional(size);
+            self.painter.layout_no_wrap(text.to_owned(), font, colour)
+        };
+        let mut laid = lay(size);
+        if laid.size().x > rect.width() {
+            laid = lay(size * rect.width() / laid.size().x * 0.98);
+        }
+        let at = align.align_size_within_rect(laid.size(), rect).min;
+        self.painter.galley(at, laid, colour);
+    }
+
+    fn scene(&self, scene: &Scene<'_>, window: egui::Rect) {
+        if let Some(menu) = scene.menu {
+            let shade = Color32::from_black_alpha(90);
+            self.painter.rect_filled(window, 0.0, shade);
+            self.menu(menu, scene.settings);
+        }
+        let label = |align: Align2, text: String| {
+            let font = FontId::proportional(16.0);
+            let laid = self.painter.layout_no_wrap(text, font, TEXT);
+            let place = align.align_size_within_rect(laid.size(), window.shrink(14.0));
+            let shade = Color32::from_black_alpha(170);
+            self.painter.rect_filled(place.expand(6.0), 5.0, shade);
+            self.painter.galley(place.min, laid, TEXT);
+        };
+        if let (Some((speed, pictures)), None) = (scene.speed, scene.menu) {
+            label(Align2::RIGHT_TOP, format!("{speed} %   {pictures} fps"));
+        }
+        if scene.hint && scene.menu.is_none() {
+            label(Align2::LEFT_BOTTOM, self.word(words::HINT).to_owned());
+        }
+    }
+
+    fn menu(&self, menu: &Menu, s: &Settings) {
+        let edge = Stroke::new(2.0, Color32::from_rgb(60, 90, 180));
+        let all = self.rect([0.0, 0.0, SIZE[0], menu.high()]).shrink(2.0);
+        self.painter
+            .rect(all, 14.0, PANEL, edge, egui::StrokeKind::Inside);
+        let rows = menu.rows();
+        for (r, &row) in rows.iter().enumerate() {
+            let chosen = |c: usize| (menu.row, menu.column) == (r, c);
+            let place = |c: usize| self.rect(menu.place(r, c));
+            match row {
+                Row::Pages => {
+                    for (c, (page, word)) in PAGES.iter().enumerate() {
+                        let open = *page == menu.page;
+                        let colour = self.choice(place(c), chosen(c), open);
+                        self.text(
+                            place(c),
+                            Align2::CENTER_CENTER,
+                            self.word(*word),
+                            19.0,
+                            colour,
+                        );
+                    }
+                }
+                Row::End => {
+                    let quit = if menu.sure {
+                        words::REALLY
+                    } else {
+                        words::QUIT
+                    };
+                    for (c, word) in [words::RESUME, words::DEFAULTS, quit].iter().enumerate() {
+                        let colour = self.choice(place(c), chosen(c), false);
+                        let word = self.word(*word);
+                        self.text(
+                            place(c).shrink(6.0),
+                            Align2::CENTER_CENTER,
+                            word,
+                            18.0,
+                            colour,
+                        );
+                    }
+                    if menu.sure {
+                        let above = place(0).union(place(2)).translate(vec2(0.0, -28.0));
+                        let word = self.word(words::UNSAVED);
+                        self.text(above, Align2::CENTER_CENTER, word, 15.0, CHOSEN);
+                    }
+                }
+                Row::Action(a) => {
+                    let names = [&s.keyboard, &s.gamepad];
+                    self.name(menu, r, &self.action(a), 14.0);
+                    for (c, names) in names.into_iter().enumerate() {
+                        let colour = self.choice(place(c).shrink(0.5), chosen(c), false);
+                        let name = names.get(ACTIONS[a].name).map_or("", |n| n.as_str());
+                        let what = match (menu.waiting && chosen(c), c) {
+                            (true, _) => self.word(words::PRESS_IT).to_owned(),
+                            (_, 0) => Key::from_name(name).map_or(String::new(), Key::label),
+                            _ => format!("{} {}", button_label(name), self.way(name)),
+                        };
+                        let what = if what.trim().is_empty() {
+                            "–"
+                        } else {
+                            what.trim()
+                        };
+                        self.text(place(c), Align2::CENTER_CENTER, what, 14.0, colour);
+                    }
+                }
+                _ => self.value(menu, r, row, s),
+            }
+        }
+        if menu.page == Page::Controls {
+            for (c, word) in [words::KEYBOARD, words::GAMEPAD].into_iter().enumerate() {
+                let place = self.rect(menu.place(1, c)).translate(vec2(0.0, -24.0));
+                self.text(place, Align2::CENTER_CENTER, self.word(word), 14.0, QUIET);
+            }
+        }
+    }
+
+    /// Something to choose: the colour of what is written on it.
+    fn choice(&self, place: egui::Rect, chosen: bool, open: bool) -> Color32 {
+        let fill = match (chosen, open) {
+            (true, _) => CHOSEN,
+            (_, true) => Color32::from_rgb(60, 90, 180),
+            _ => PLACE,
+        };
+        self.painter.rect_filled(place, 6.0, fill);
+        if chosen {
+            DARK
+        } else {
+            TEXT
+        }
+    }
+
+    /// What a row is for.
+    fn name(&self, menu: &Menu, row: usize, name: &str, size: f32) {
+        let [left, top, _, high] = menu.place(row, 0);
+        let place = self.rect([32.0, top, left - 40.0, high]);
+        let colour = if menu.row == row { CHOSEN } else { TEXT };
+        self.text(place, Align2::LEFT_CENTER, name, size, colour);
+    }
+
+    fn way(&self, name: &str) -> &'static str {
+        match name {
+            "up" => self.word(words::UP),
+            "down" => self.word(words::DOWN),
+            "left" => self.word(words::LEFT),
+            "right" => self.word(words::RIGHT),
+            _ => "",
+        }
+    }
+
+    fn action(&self, action: usize) -> String {
+        let name = ACTIONS[action].name;
+        let (what, way) = name.split_once('_').unwrap_or((name, ""));
+        let way = self.way(way);
+        let what = match what {
+            "stick" => self.word(words::STICK),
+            "c" => self.word(words::C_STICK),
+            "cross" => self.word(words::CROSS),
+            button => return button.to_uppercase(),
+        };
+        format!("{what} {way}")
+    }
+
+    fn value(&self, menu: &Menu, r: usize, row: Row, s: &Settings) {
+        let chosen = menu.row == r;
+        let on = |on| {
+            self.word(if on { words::ON } else { words::OFF })
+                .to_owned()
+        };
+        let (name, value) = match row {
+            Row::Fullscreen => (words::FULLSCREEN, on(s.fullscreen)),
+            Row::Shape => {
+                let shape = if s.wide { "16:9" } else { "4:3" };
+                (words::SHAPE, shape.to_owned())
+            }
+            Row::Resolution => {
+                let value = match s.resolution {
+                    0 => self.word(words::AUTOMATIC).to_owned(),
+                    n => format!("{n}×"),
+                };
+                (words::RESOLUTION, value)
+            }
+            Row::Smooth => (words::SMOOTH, on(s.smooth_textures)),
+            Row::Speed => (words::SPEED, on(s.show_speed)),
+            Row::Volume => (words::VOLUME, format!("{} %", s.volume)),
+            Row::Background => {
+                let value = match s.background {
+                    Background::Runs => words::RUNS,
+                    Background::Silent => words::SILENT,
+                    Background::Paused => words::PAUSED,
+                };
+                (words::BACKGROUND, self.word(value).to_owned())
+            }
+            Row::Mouse => (words::MOUSE, on(s.mouse)),
+            Row::DeadZone => (words::DEAD_ZONE, format!("{} %", s.dead_zone)),
+            Row::Language => {
+                let value = match s.language.as_str() {
+                    SYSTEM => self.word(words::LIKE_SYSTEM),
+                    "en" => "English",
+                    "de" => "Deutsch",
+                    "fr" => "Français",
+                    "es" => "Español",
+                    _ => "Italiano",
+                };
+                (words::LANGUAGE, value.to_owned())
+            }
+            Row::Pages | Row::Action(_) | Row::End => return,
+        };
+        self.name(menu, r, self.word(name), 18.0);
+        let all = menu.place(r, 0);
+        let place = self.rect(all);
+        self.choice(place, false, false);
+        if chosen {
+            let edge = Stroke::new(2.0, CHOSEN);
+            self.painter
+                .rect_stroke(place, 6.0, edge, egui::StrokeKind::Inside);
+        }
+        if let Some(part) = row.bar(s) {
+            let [left, top, width, high] = bar(all);
+            let line = |width, colour| {
+                self.painter
+                    .rect_filled(self.rect([left, top, width, high]), 4.0, colour);
+            };
+            line(width, DARK);
+            line(width * part, CHOSEN);
+            let knob = self.corner + vec2(left + width * part, top + high / 2.0);
+            self.painter.circle_filled(knob, 9.0, TEXT);
+            let number = place.with_min_x(place.right() - 68.0);
+            self.text(number, Align2::CENTER_CENTER, &value, 17.0, TEXT);
+            return;
+        }
+        let colour = if chosen { CHOSEN } else { QUIET };
+        for (x, way) in [(place.left() + 18.0, -1.0), (place.right() - 18.0, 1.0)] {
+            let y = place.center().y;
+            let corners = [
+                pos2(x + 5.0 * way, y),
+                pos2(x - 4.0 * way, y - 7.0),
+                pos2(x - 4.0 * way, y + 7.0),
+            ];
+            let arrow = egui::Shape::convex_polygon(corners.to_vec(), colour, Stroke::NONE);
+            self.painter.add(arrow);
+        }
+        let middle = place.shrink2(vec2(34.0, 0.0));
+        self.text(middle, Align2::CENTER_CENTER, &value, 17.0, TEXT);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn in_the_middle_of_any_window() {
+        let middle = [SIZE[0] / 2.0, SIZE[1] / 2.0];
+        for window in [(960, 720), (1920, 600), (400, 1000)] {
+            let (w, h) = (window.0 as f32, window.1 as f32);
+            let at = place(window, w / 2.0, h / 2.0);
+            assert!((at[0] - middle[0]).abs() < 0.01 && (at[1] - middle[1]).abs() < 0.01);
+            let corner = place(window, 0.0, 0.0);
+            assert!(corner[0] <= 0.01 && corner[1] <= 0.01, "{corner:?}");
+        }
+    }
+}

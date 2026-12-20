@@ -200,8 +200,7 @@ pub fn run(options: &WindowOptions, stage: &mut dyn Stage) -> Result<(), String>
             } = e
             {
                 if key == Key::F11 || (key == Key::ENTER && modifiers.alt) {
-                    let on = !window.fullscreen();
-                    window.set_fullscreen(on);
+                    stage.event(&Event::Fullscreen);
                     continue;
                 }
             }

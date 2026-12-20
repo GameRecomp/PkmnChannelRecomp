@@ -4,15 +4,20 @@
 mod cursor;
 mod game;
 mod headless;
+mod menu;
+mod overlay;
 mod pad;
 mod play;
 mod pointer;
 mod present;
+mod settings;
 mod skip;
 mod sound;
 mod wide;
+mod words;
 
 use game::{Options, LANGUAGES};
+use settings::Kept;
 use std::io::IsTerminal;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -21,6 +26,8 @@ const USAGE: &str = "\
 usage: pkmnchannel [options] [disc image]
 
 Without a disc image the program looks for one beside itself, where it is started, and in the player's folder.
+In the window Esc, or a gamepad's Back, opens the options menu. What is set there is kept in settings.json beside the
+memory card; what is said here goes before that, for this time.
 
   --language <en|de|fr|es|it>  the console's language (the system's; without a window: en)
   --clock <date and time>      what the console's clock says at the start, as 2004-07-01T12:30
@@ -150,19 +157,21 @@ fn run(a: &mut Arguments) -> Result<(), Box<dyn std::error::Error>> {
         a.options.disc = game::find_disc().ok_or(NO_DISC)?;
     }
     let Some(seconds) = a.headless else {
+        let user = a.options.user.clone().or_else(game::user_folder);
+        let mut settings = Kept::open(user.as_deref())?;
+        let now = &mut settings.now;
+        now.fullscreen |= a.fullscreen;
+        now.wide |= a.options.wide;
+        now.smooth_textures &= !a.options.original;
+        now.resolution = a.scale.unwrap_or(now.resolution);
         let options = Options {
-            user: a.options.user.clone().or_else(game::user_folder),
+            user,
             clock: a.clock.unwrap_or_else(game::clock),
-            language: a.language.unwrap_or_else(game::language),
+            language: a.language.unwrap_or_else(|| now.language()),
             generated: a.generated.clone().unwrap_or_else(game::generated_folder),
             ..a.options.clone()
         };
-        return Ok(play::run(
-            &options,
-            a.fullscreen,
-            a.scale,
-            a.script.clone(),
-        )?);
+        return Ok(play::run(&options, settings, a.script.clone())?);
     };
     let (mut machine, patches) = game::start(&a.options)?;
     let camera = if a.shots.is_empty() && !a.steps && !a.draw && a.film.is_none() {

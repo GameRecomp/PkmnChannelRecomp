@@ -14,6 +14,8 @@ default = []
 bundled-sdl = ["rc-platform/bundled-sdl"]
 
 [dependencies]
+egui.workspace = true
+egui-wgpu.workspace = true
 rc-disc.workspace = true
 rc-gfx.workspace = true
 rc-hw.workspace = true
@@ -21,6 +23,8 @@ rc-lift.workspace = true
 rc-manifest.workspace = true
 rc-platform.workspace = true
 rc-runtime.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 sha2.workspace = true
 
 [lints.rust]

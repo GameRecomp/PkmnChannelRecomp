@@ -507,3 +507,19 @@ fn a_wide_picture() {
     b.show(&s);
     assert_eq!(b.show(&s).width, 640);
 }
+
+#[test]
+fn more_pixels_while_it_runs() {
+    let Some(mut b) = Bench::new() else { return };
+    let mut s = plain();
+    b.show(&s);
+    b.screens.draw_as(3, true);
+    b.show(&s);
+    b.quad(&mut s, &quad([-1.0, 1.0, 0.0, 0.0], -0.5, RED, false));
+    let p = b.show(&s);
+    assert_eq!((p.width, p.height), (1920, 1440));
+    assert_eq!(
+        (at(&p, 959, 719), at(&p, 960, 719), at(&p, 959, 720)),
+        ([255, 0, 0], [0; 3], [0; 3])
+    );
+}

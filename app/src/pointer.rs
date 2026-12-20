@@ -151,6 +151,14 @@ impl Pointer {
         self.turns = false;
     }
 
+    /// Everything is let go, and that is no press.
+    pub fn forget(&mut self) {
+        self.left();
+        (self.held, self.pressed, self.until) = (0, 0, None);
+        (self.drag, self.pushed) = (None, None);
+        self.pushes.clear();
+    }
+
     pub fn button(&mut self, b: Button, down: bool) {
         let b = of(b);
         if b == button::A {
@@ -468,6 +476,22 @@ mod tests {
         }
         let right = Some([1, 0]);
         assert_eq!(ways, [right, None, right, None, Some([0, -1]), None]);
+    }
+
+    #[test]
+    fn forgotten_it_is_no_press() {
+        let mut p = Pointer::default();
+        p.moved([0.5, 0.5]);
+        p.button(Button::Left, true);
+        p.button(Button::Right, true);
+        p.forget();
+        p.button(Button::Left, false);
+        assert_eq!((p.buttons(HOLD), p.way(HOLD)), (0, None));
+        p.moved([0.5, 0.5]);
+        p.button(Button::Left, true);
+        p.moved([0.9, 0.5]);
+        p.forget();
+        assert_eq!((p.buttons(2 * HOLD), p.way(2 * HOLD)), (0, None));
     }
 
     /// A scene whose view can be turned, or not.

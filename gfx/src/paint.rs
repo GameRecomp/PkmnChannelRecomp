@@ -307,6 +307,7 @@ impl Painter {
             Order::Size(size) => {
                 self.target = target(&self.device, "the console's picture", COLOUR, size);
                 self.depth = target(&self.device, "its depth", DEPTH, size);
+                self.copier.lines = size[1] as f32;
             }
             Order::Field(address) => {
                 if let Some(t) = self.shown.get(&address) {
