@@ -5,6 +5,10 @@
 # and no attribution trailers for them (CONTRIBUTING.md).
 set -euo pipefail
 msg_file=$1
+if grep -v '^#' "$msg_file" | grep -qiE 'pok(e|é)mon'; then
+  echo "commit-msg: the game and its series are called Pkmn here" >&2
+  exit 1
+fi
 if grep -v '^#' "$msg_file" | grep -qiE 'claude|anthropic|openai|chatgpt|copilot|gemini|generated with|co-authored-by:.*(noreply@anthropic|bot)|session[ _-]?id'; then
   echo "commit-msg: the message mentions an AI tool, a session or an attribution trailer." >&2
   echo "commit-msg: describe the change only (see CONTRIBUTING.md)." >&2

@@ -71,6 +71,11 @@ for f in "${files[@]}"; do
     err "$f: contains your user name or git identity (personal data)"
   fi
 
+  # (The pattern is written so that it does not find itself.)
+  if grep -IqiE 'pok(e|é)mon' "$f" || grep -qiE 'pok(e|é)mon' <<<"$f"; then
+    err "$f: the game and its series are called Pkmn here (CONTRIBUTING.md)"
+  fi
+
   # Absolute paths of a developer machine. This script is exempt (it contains the patterns).
   if [[ "$f" != tools/audit.sh ]] && grep -IqE '/home/[a-z][a-z0-9_-]*/|/Users/[A-Za-z][A-Za-z0-9_-]*/|[Cc]:\\Users\\' "$f"; then
     err "$f: contains an absolute home directory path"

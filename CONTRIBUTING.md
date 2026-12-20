@@ -9,7 +9,7 @@ Once per clone: `git config core.hooksPath tools/hooks` (an audit before each co
    addresses are fine.
    **Leaked material is strictly forbidden**, and so are the SDK's sources, headers and manuals and whatever is made from
    them, decompilations and libogc among it. What may be used: [docs/SOURCES.md](docs/SOURCES.md).
-2. **English** in code, comments, documents and commit messages.
+2. **English** in code, comments, documents and commit messages. The game and its series are always called **Pkmn**, never by the full word.
 3. **No personal data**: no real or user names, addresses or paths of your machine, in files as in commits. The audit
    looks for your own.
 4. **Rust only**, but for the converter page's own scripts (`web/site`), which a browser wants as JavaScript. `tools/audit.sh` refuses C, C++ and assembly sources. SDL3 is the one library that is not Rust; another
