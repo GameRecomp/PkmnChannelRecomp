@@ -73,6 +73,10 @@ with the stick's way (the first two floating-point registers) unless the hand gl
 
 The stick's way times 0.25 is added to the place. What goes over the edge turns the view, in scenes where it can be turned.
 
+It is drawn in two strips with one texture, over everything, with a matrix that moves it to (`0x08`, `0x0c`, minus `0x1c`) from the camera. Menus and
+texts are drawn at the same distance, so the place alone does not tell it apart. Its models, one for each thing the hand does, are the disc's
+`pch/system_cursor_*.dat`; the textures are in there as the console has them in memory. (`??/pch/system_cursor_win_all.dat` are the words beside the hand.)
+
 ## Videos
 
 The scripts lead a video with commands of their own (the executable names them: `StartStream`, `GetStreamFrame`, `IsStreamDone` ...). One video

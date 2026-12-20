@@ -34,6 +34,8 @@ optimised in them too.
 
 In the window the **mouse** is the hand: left is A, right B, the middle button START; at the picture's edge it pushes, which turns the
 view. A **finger** is the same: a second one is B, a third START. Where the game waits for START before there was a hand, a click is that too.
+Over the hand's scenes the system's own pointer has the hand's look, so it is where the mouse is at once. When the stick or a finger moves the hand, the
+game draws it as always.
 
 **START held for two seconds ends a video.** A shorter press in a video is given to the game when START is let go.
 

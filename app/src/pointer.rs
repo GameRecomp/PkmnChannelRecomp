@@ -5,6 +5,7 @@
 //! lets the game go on as always: what the hand is over, what it may do there and how the view turns when it is pushed
 //! against the edge are the game's own affairs (docs/RESEARCH.md, "The hand").
 
+use rc_gfx::Hand;
 use rc_hw::button;
 use rc_platform::Button;
 use rc_runtime::{physical, Cpu, Machine, Ram, CLOCK};
@@ -14,6 +15,7 @@ use std::rc::Rc;
 /// The hand's fields: where it is, whether it glides to a button by itself, whether there is one.
 const X: u32 = 0x08;
 const Y: u32 = 0x0c;
+const DEPTH: u32 = 0x1c;
 const THERE: u32 = 0x3c;
 const GLIDES: u32 = 0x3e;
 /// How far the picture reaches from its middle in the hand's units.
@@ -25,6 +27,8 @@ const PUSH: f32 = 0.7;
 /// A button is down at least so long, or the game could miss it, and comes so long after the hand got there.
 const LEAST: u64 = CLOCK / 15;
 const AFTER: u64 = CLOCK / 50;
+/// So far from the pointer, in its units, the hand still is where that is: the edge pushes it on.
+const NEAR: f32 = 0.25;
 /// Without a hand for so long the pointer has none.
 const GONE: u64 = CLOCK / 8;
 
@@ -44,6 +48,10 @@ pub struct Pointer {
     arrived: Option<u64>,
     seen: Option<u64>,
     now: u64,
+    /// The hand is where the pointer is, and not where the stick or the game has brought it.
+    follows: bool,
+    /// Who draws it is told where it is.
+    pub drawn: Hand,
 }
 
 /// The console's button for one of the mouse's.
@@ -89,6 +97,11 @@ impl Pointer {
         self.seen.is_some_and(|s| self.now < s + GONE)
     }
 
+    /// Whether it is where the pointer is, too.
+    pub fn follows(&self) -> bool {
+        self.has_hand() && self.follows
+    }
+
     /// The buttons for the game, at this time.
     pub fn buttons(&mut self, now: u64) -> u16 {
         self.now = now;
@@ -118,12 +131,18 @@ impl Pointer {
             return;
         }
         self.seen = Some(self.now);
-        let Some(at) = self.at.filter(|_| self.moved) else {
+        let [x, y, depth] = [X, Y, DEPTH].map(|o| f32::from_bits(ram.word(hand + o)));
+        self.drawn.is_at([x, y, depth]);
+        let at = self.at.map(|at| [at[0] * REACH[0], at[1] * REACH[1]]);
+        self.follows =
+            at.is_some_and(|at| self.moved || (at[0] - x).abs().max((at[1] - y).abs()) < NEAR);
+        let Some(at) = at.filter(|_| self.moved) else {
             return;
         };
         ram.set_number(hand + GLIDES, 1, 0);
-        ram.set_word(hand + X, (at[0] * REACH[0]).to_bits());
-        ram.set_word(hand + Y, (at[1] * REACH[1]).to_bits());
+        ram.set_word(hand + X, at[0].to_bits());
+        ram.set_word(hand + Y, at[1].to_bits());
+        self.drawn.is_at([at[0], at[1], depth]);
         self.moved = false;
         self.arrived = Some(self.now);
     }
@@ -186,6 +205,7 @@ mod tests {
             (place(&ram), ram.number(0x1000 + GLIDES, 1)),
             ([2.0, 1.5], 0)
         );
+        assert!(p.follows());
         // A field later it is pressed, long enough, though it was let go at once; then no more.
         let then = 2000 + AFTER;
         assert_eq!(p.buttons(then), button::A);
@@ -196,6 +216,7 @@ mod tests {
         ram.set_word(0x1000 + X, 1f32.to_bits());
         p.hand(&ram, HAND);
         assert_eq!(place(&ram)[0], 1.0);
+        assert!(!p.follows());
     }
 
     #[test]

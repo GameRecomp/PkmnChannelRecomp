@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Pkmn Channel from the player's own disc.
 
+mod cursor;
 mod game;
 mod headless;
 mod pad;

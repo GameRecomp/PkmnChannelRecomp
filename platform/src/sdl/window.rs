@@ -3,8 +3,12 @@
 
 use super::event;
 use super::Audio;
-use crate::{Event, Frame, Gpu, Key, Next, Stage, WindowOptions};
+use crate::{Event, Frame, Gpu, Key, Next, PointerPicture, Stage, WindowOptions};
 use sdl3::event::Event as Sdl;
+use sdl3::mouse::{Cursor, SystemCursor};
+use sdl3::pixels::PixelFormat;
+use sdl3::surface::Surface;
+use sdl3::sys::surface::SDL_AddSurfaceAlternateImage;
 use std::time::{Duration, Instant};
 use wgpu::rwh::{DisplayHandle, HandleError, HasDisplayHandle, RawDisplayHandle};
 use wgpu::wgt::WgpuHasDisplayHandle;
@@ -13,6 +17,8 @@ use wgpu::wgt::WgpuHasDisplayHandle;
 pub struct Window {
     inner: sdl3::video::Window,
     sdl: sdl3::Sdl,
+    /// Set for as long as it is kept.
+    pointer: Option<Cursor>,
 }
 
 impl Window {
@@ -36,11 +42,58 @@ impl Window {
         self.sdl.mouse().show_cursor(on);
     }
 
+    /// How many pixels one of the window's units has.
+    pub fn density(&self) -> f32 {
+        self.inner.pixel_density()
+    }
+
+    /// The system's pointer looks like this, in the window's units; `fine` is the same in pixels, where there are more.
+    pub fn set_pointer(
+        &mut self,
+        picture: &PointerPicture,
+        fine: Option<&PointerPicture>,
+    ) -> Result<(), String> {
+        let surface = surface(picture)?;
+        if let Some(fine) = fine {
+            let fine = self::surface(fine)?;
+            // SAFETY: both are there, and SDL counts who uses the second one.
+            if !unsafe { SDL_AddSurfaceAlternateImage(surface.raw(), fine.raw()) } {
+                return Err(sdl3::get_error().to_string());
+            }
+        }
+        let [x, y] = picture.hot;
+        let pointer = Cursor::from_surface(&surface, x, y).map_err(|e| e.to_string())?;
+        pointer.set();
+        self.pointer = Some(pointer);
+        Ok(())
+    }
+
+    /// The system's pointer as it is elsewhere.
+    pub fn usual_pointer(&mut self) {
+        self.pointer = Cursor::from_system(SystemCursor::Arrow).ok();
+        if let Some(p) = &self.pointer {
+            p.set();
+        }
+    }
+
     /// Play what `source` gives, at `rate` pairs of samples a second, until the result is dropped.
     pub fn play(&self, rate: u32, source: fn(&mut [f32])) -> Result<Audio, String> {
         let audio = self.sdl.audio().map_err(|e| format!("SDL3's sound: {e}"))?;
         Audio::new(&audio, rate, source)
     }
+}
+
+fn surface(p: &PointerPicture) -> Result<Surface<'static>, String> {
+    let mut surface = Surface::new(p.width, p.height, PixelFormat::RGBA32)
+        .map_err(|e| format!("a picture for the pointer: {e}"))?;
+    let pitch = surface.pitch() as usize;
+    let row = 4 * p.width as usize;
+    surface.with_lock_mut(|to| {
+        for (to, from) in to.chunks_mut(pitch).zip(p.rgba.chunks_exact(row)) {
+            to[..row].copy_from_slice(from);
+        }
+    });
+    Ok(surface)
 }
 
 /// The connection to the system's display: OpenGL draws on a window of Linux only with the one that
@@ -111,6 +164,7 @@ pub fn run(options: &WindowOptions, stage: &mut dyn Stage) -> Result<(), String>
     let mut window = Window {
         inner,
         sdl: sdl.clone(),
+        pointer: None,
     };
     let mut gpu = graphics(&window)?;
     let mut pump = sdl

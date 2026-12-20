@@ -95,4 +95,8 @@ gets slower. The addresses are in the manifest, for each version of the game.
 `pointer.rs`: where the game is about to move its hand, the hand is put where the mouse or the finger is. The button comes a
 field later, as the game would take it for where the hand was. The rest stays the game's.
 
+While the hand is where the mouse is, the system's pointer is the hand: `gfx/src/hand.rs` knows the hand's draws, leaves them out of the picture and
+keeps what they look like; `cursor.rs` makes a picture of it as large as the hand is in the window, for SDL. If that is not possible, the game's hand
+stays in the picture.
+
 `skip.rs`: where the game asks whether a video plays, the video is marked as done once START was held for two seconds.

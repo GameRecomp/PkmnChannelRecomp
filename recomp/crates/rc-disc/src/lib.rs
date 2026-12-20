@@ -121,6 +121,16 @@ impl Disc {
             .find(|f| f.path.eq_ignore_ascii_case(path))
     }
 
+    /// The content of all files whose path begins so.
+    pub fn all(&mut self, begin: &str) -> Result<Vec<Vec<u8>>, Error> {
+        let files = self.files.iter().filter(|f| f.path.starts_with(begin));
+        let places: Vec<_> = files.map(|f| (f.offset.into(), f.size as usize)).collect();
+        places
+            .into_iter()
+            .map(|(offset, size)| self.bytes(offset, size))
+            .collect()
+    }
+
     /// The executable the console starts.
     pub fn executable(&mut self) -> Result<Vec<u8>, Error> {
         let head = self.bytes(self.dol.into(), dol::HEADER)?;

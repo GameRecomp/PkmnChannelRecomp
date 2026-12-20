@@ -2,7 +2,7 @@
 //! Draws with the GPU and looks at the pixels. Where there is no GPU (nor a program that does as if), there
 //! is nothing to test.
 
-use rc_gfx::{Pixels, Renderer, Screens};
+use rc_gfx::{Hand, Pixels, Renderer, Screens};
 use rc_hw::gx::{Draw, Drawer, State};
 use rc_runtime::Ram;
 
@@ -92,6 +92,7 @@ impl Bench {
                 1,
                 false,
                 screens.clone(),
+                Hand::default(),
                 Box::new(|work| work()),
             ),
             device,

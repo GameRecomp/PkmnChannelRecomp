@@ -8,6 +8,7 @@
 //! [`Renderer`] is the part on the game's thread: it reads what the draws need out of the console's memory, at the time the
 //! chip would. What it made of it goes to a thread of its own, the [`Painter`]'s, which alone talks to the GPU.
 
+use crate::hand::{Hand, Texture};
 use crate::paint::{Batch, Look, Order, Painter, Part, Step, UNIFORMS};
 use crate::tev::Key;
 use crate::texture::{smaller, About, Reading};
@@ -116,6 +117,7 @@ pub struct Renderer {
     /// How many pixels are drawn for one of the console's, each way.
     scale: u32,
     screens: Screens,
+    hand: Hand,
     batch: Batch,
     /// What the last draw was made with: the next one often is the same.
     last: Option<Last>,
@@ -172,6 +174,7 @@ impl Renderer {
         scale: u32,
         smooth: bool,
         screens: Screens,
+        hand: Hand,
         work: Work,
     ) -> Renderer {
         let (orders, to_do) = channel::<Order>();
@@ -192,6 +195,7 @@ impl Renderer {
             smooth,
             scale,
             screens,
+            hand,
             batch: Batch::default(),
             last: None,
             lost: Vec::new(),
@@ -387,6 +391,27 @@ impl Renderer {
         })
     }
 
+    /// Whether a draw is of the game's hand, and left out.
+    fn is_hand(&self, ram: &Ram, state: &State, what: &Draw<'_>) -> bool {
+        let Some(vertices) = vertex::read(ram, state, what).collect::<Option<Vec<_>>>() else {
+            return false;
+        };
+        let mut all = Vec::new();
+        triangles(what.primitive, what.count as u32, |t| all.push(t));
+        let about = About {
+            levels: 1,
+            ..About::of(state, 0)
+        };
+        let (data, palette) = (about.read(ram), about.palette(state));
+        let texture = Texture {
+            about: &about,
+            data: &data,
+            palette,
+            hash: hash(&data) ^ hash(palette).rotate_left(1),
+        };
+        self.hand.take(state, &vertices, &all, texture)
+    }
+
     fn triangles(&mut self, ram: &Ram, state: &State, what: &Draw<'_>) {
         let transform = Transform::new(state);
         let first = self.batch.vertices.len() as u32;
@@ -565,6 +590,9 @@ impl Drawer for Renderer {
         if cull == 3 && !flat || self.screens.ignored() {
             return;
         }
+        if !flat && self.hand.may_be(state, what.count) && self.is_hand(ram, state, &what) {
+            return;
+        }
         let now = Last {
             version: state.version,
             epoch: self.epoch,
@@ -625,6 +653,7 @@ impl Drawer for Renderer {
             lines: lines_of(state),
         };
         if shown {
+            self.hand.drawn();
             self.order(Order::Show { part, address });
             if !self.fresh.contains(&address) {
                 self.fresh.push(address);

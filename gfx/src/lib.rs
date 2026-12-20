@@ -5,6 +5,7 @@
 //! does (matrices, light, texture coordinates) on the processor, [`texture`] unpacks textures, [`tev`] makes a
 //! fragment shader of the TEV's settings, and [`Renderer`] puts it together.
 
+mod hand;
 mod paint;
 mod render;
 mod tev;
@@ -12,4 +13,5 @@ mod texture;
 mod transform;
 mod vertex;
 
+pub use hand::{Corner, Hand, Image, Shape};
 pub use render::{Pixels, Renderer, Screens, Work};

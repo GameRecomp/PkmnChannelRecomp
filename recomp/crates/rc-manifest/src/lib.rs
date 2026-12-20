@@ -47,6 +47,8 @@ pub struct Variant {
 pub struct Patches {
     /// The two functions that move the hand: the one for everything, and the one for the stick.
     pub hand: Option<[u32; 2]>,
+    /// How the paths of the files with the hand's models begin.
+    pub hand_files: Option<String>,
     /// The one that says whether a video plays.
     pub video: Option<u32>,
 }

@@ -14,6 +14,16 @@ pub use sdl::{local_time, run, Audio, Window};
 /// wgpu as this crate uses it, so that the stages draw with the same version.
 pub use wgpu;
 
+/// A picture for the system's pointer.
+pub struct PointerPicture {
+    pub width: u32,
+    pub height: u32,
+    /// The pixel that points.
+    pub hot: [i32; 2],
+    /// Rows of red, green, blue, alpha.
+    pub rgba: Vec<u8>,
+}
+
 pub struct WindowOptions {
     pub title: String,
     pub width: u32,

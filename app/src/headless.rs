@@ -4,7 +4,7 @@
 use crate::game::Patches;
 use crate::pointer::Pointer;
 use crate::sound::wav;
-use rc_gfx::{Renderer, Screens};
+use rc_gfx::{Hand, Renderer, Screens};
 use rc_hw::{button, Console, Pad};
 use rc_platform::{wgpu, Button};
 use rc_runtime::{Machine, CLOCK};
@@ -154,6 +154,7 @@ impl Camera {
             scale,
             smooth,
             screens.clone(),
+            Hand::default(),
             Box::new(|work| work()),
         );
         machine.devices().gx.drawer = Some(Box::new(renderer));

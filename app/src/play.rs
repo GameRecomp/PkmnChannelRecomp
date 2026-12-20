@@ -2,12 +2,13 @@
 //! The game in a window. It runs on a thread of its own at the console's speed; the window shows its last
 //! picture and tells it what the player does.
 
+use crate::cursor;
 use crate::game::{self, Options};
 use crate::headless::{pad, point, Press};
 use crate::pad::Input;
 use crate::present::{part, Present};
 use crate::sound;
-use rc_gfx::{Renderer, Screens};
+use rc_gfx::{Hand, Renderer, Screens, Shape};
 use rc_hw::Pad;
 use rc_platform::{Audio, Button, Event, Frame, Gpu, Next, Stage, Window, WindowOptions};
 use rc_runtime::CLOCK;
@@ -20,11 +21,24 @@ struct Shared {
     pad: Pad,
     /// What the mouse did since the game's thread looked last, in its order.
     pointer: Vec<Pointed>,
-    /// The hand in the game follows it.
-    hand: bool,
+    /// It is a finger: the system shows no pointer for it.
+    finger: bool,
+    hand: Where,
+    /// The system does not take the hand's look for its pointer.
+    refused: bool,
     quit: bool,
     /// The game has ended, and why.
     ended: Option<String>,
+}
+
+/// The hand in the game.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum Where {
+    #[default]
+    Nowhere,
+    /// Where the mouse is.
+    AtTheMouse,
+    Elsewhere,
 }
 
 /// The mouse, or a finger.
@@ -63,7 +77,8 @@ pub fn run(
         input: Input::default(),
         size: (1, 1),
         fingers: 0,
-        shown: true,
+        hand: Hand::default(),
+        pointer: Look::Usual,
         present: None,
         audio: None,
         game: None,
@@ -86,8 +101,13 @@ fn game(
     shared: &Mutex<Shared>,
     renderer: Renderer,
     script: &[Press],
+    hand: Hand,
 ) -> Result<(), String> {
-    let (mut machine, patches) = game::start(options).map_err(|e| e.to_string())?;
+    let (mut machine, mut patches) = game::start(options).map_err(|e| e.to_string())?;
+    hand.files(std::mem::take(&mut patches.hand_files));
+    if let Some(p) = &patches.pointer {
+        p.borrow_mut().drawn = hand;
+    }
     machine.devices().gx.drawer = Some(Box::new(renderer));
     // A quarter of a field: so often the player is asked.
     const PART: u64 = CLOCK / 240;
@@ -117,7 +137,13 @@ fn game(
                     }
                 }
                 point(script, now, now + PART, p);
-                s.hand = p.has_hand();
+                s.hand = match (p.has_hand(), p.follows() && !s.finger) {
+                    (false, _) => Where::Nowhere,
+                    (_, true) => Where::AtTheMouse,
+                    (_, false) => Where::Elsewhere,
+                };
+                // The system's pointer is where the mouse is at once, the game's pictures come later.
+                p.drawn.hide(s.hand == Where::AtTheMouse && !s.refused);
             }
             held.buttons = patches.buttons(machine.now(), held.buttons);
             drop(s);
@@ -189,6 +215,25 @@ impl Speed {
     }
 }
 
+/// The system's pointer.
+#[derive(Clone)]
+enum Look {
+    Usual,
+    Hidden,
+    /// As the hand, for this size of the window.
+    Hand(Arc<Shape>, (u32, u32)),
+}
+
+impl PartialEq for Look {
+    fn eq(&self, other: &Look) -> bool {
+        match (self, other) {
+            (Look::Usual, Look::Usual) | (Look::Hidden, Look::Hidden) => true,
+            (Look::Hand(a, x), Look::Hand(b, y)) => Arc::ptr_eq(a, b) && x == y,
+            _ => false,
+        }
+    }
+}
+
 struct Player {
     options: Options,
     /// Pixels drawn for one of the console's, each way; none: what fits the GPU.
@@ -199,10 +244,12 @@ struct Player {
     shared: Arc<Mutex<Shared>>,
     screens: Screens,
     input: Input,
-    /// The window's size in pixels, the fingers on it, and whether the system's pointer is shown.
+    hand: Hand,
+    /// What the system's pointer looks like.
+    pointer: Look,
+    /// The window's size in pixels, and the fingers on it.
     size: (u32, u32),
     fingers: u32,
-    shown: bool,
     present: Option<Present>,
     /// The sound plays for as long as this is there.
     audio: Option<Audio>,
@@ -225,12 +272,14 @@ impl Stage for Player {
             scale,
             !self.options.original,
             self.screens.clone(),
+            self.hand.clone(),
             Box::new(move |work| quiet.work(work)),
         );
         let (options, shared) = (self.options.clone(), self.shared.clone());
         let script = std::mem::take(&mut self.script);
+        let hand = self.hand.clone();
         self.game = Some(std::thread::spawn(move || {
-            let ended = game(&options, &shared, renderer, &script).err();
+            let ended = game(&options, &shared, renderer, &script, hand).err();
             lock(&shared).ended = Some(ended.unwrap_or_default());
         }));
     }
@@ -247,6 +296,7 @@ impl Stage for Player {
         match *event {
             Event::Resized { width, height } => self.size = (width, height),
             Event::PointerMoved { x, y } => {
+                s.finger = self.fingers > 0;
                 let place = place(x, y);
                 // (A fast mouse tells a thousand times a second.)
                 match s.pointer.last_mut() {
@@ -266,6 +316,7 @@ impl Stage for Player {
             // With one finger down a second one is the right button, a third the middle one.
             Event::Finger { down } => {
                 let before = self.fingers;
+                s.finger = true;
                 self.fingers = if down {
                     before + 1
                 } else {
@@ -295,10 +346,15 @@ impl Stage for Player {
             }
             s.hand
         };
-        // Where the hand follows, one pointer is enough.
-        if self.shown == hand {
-            self.shown = !hand;
-            window.show_pointer(self.shown);
+        // One pointer is enough.
+        let look = match (hand, self.hand.shape()) {
+            (Where::Nowhere, _) => Look::Usual,
+            (Where::AtTheMouse, Some(shape)) => Look::Hand(shape, self.size),
+            _ => Look::Hidden,
+        };
+        if self.pointer != look {
+            self.point(window, &look);
+            self.pointer = look;
         }
         let present = self.present.as_mut().expect("made in `enter`");
         if let Some(p) = self.screens.take() {
@@ -306,5 +362,37 @@ impl Stage for Player {
         }
         present.draw(frame.gpu, &frame.view, frame.size);
         Next::Stay
+    }
+}
+
+impl Player {
+    fn point(&self, window: &mut Window, look: &Look) {
+        let shape = match look {
+            Look::Usual => {
+                window.usual_pointer();
+                return window.show_pointer(true);
+            }
+            Look::Hidden => return window.show_pointer(false),
+            Look::Hand(shape, _) => shape,
+        };
+        // As large as the hand was in the picture: in the window's units, and in pixels where those are others.
+        let [w, h] = part(self.size);
+        let density = window.density();
+        let at = |units: f32| {
+            let size = [
+                w * self.size.0 as f32 / units,
+                h * self.size.1 as f32 / units,
+            ];
+            cursor::picture(shape, size)
+        };
+        let fine = if density > 1.0 { at(1.0) } else { None };
+        let set = at(density)
+            .ok_or_else(|| "no picture of that size".to_owned())
+            .and_then(|usual| window.set_pointer(&usual, fine.as_ref()));
+        window.show_pointer(set.is_ok());
+        let before = std::mem::replace(&mut lock(&self.shared).refused, set.is_err());
+        if let (Err(e), false) = (set, before) {
+            eprintln!("[window] the hand is not the system's pointer: {e}");
+        }
     }
 }

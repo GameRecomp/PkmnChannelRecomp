@@ -43,6 +43,8 @@ pub struct Options {
 pub struct Patches {
     /// The mouse as the hand.
     pub pointer: Option<Rc<RefCell<Pointer>>>,
+    /// The files with the hand's models.
+    pub hand_files: Vec<Vec<u8>>,
     /// START ends a video.
     skip: Option<Rc<RefCell<Skip>>>,
 }
@@ -90,6 +92,11 @@ pub fn start(o: &Options) -> Result<Started, Error> {
         let folder = o.generated.join(&manifest.game.id).join(&variant.id);
         translated(&folder, &file)?
     };
+    let at = &variant.patches;
+    let hand_files = match &at.hand_files {
+        Some(begin) => disc.all(begin)?,
+        None => Vec::new(),
+    };
     let mut console = Console::new(disc);
     console.log.on = o.log;
     console.set_language(o.language);
@@ -98,8 +105,8 @@ pub fn start(o: &Options) -> Result<Started, Error> {
     console.insert(Card::new(kept)?);
     let mut machine = Machine::new(console, code);
     boot::boot(&mut machine, &file, variant.region == "pal", o.clock)?;
-    let at = &variant.patches;
     let patches = Patches {
+        hand_files,
         pointer: at.hand.map(|at| pointer::install(&mut machine, at)),
         skip: at.video.map(|at| skip::install(&mut machine, at)),
     };
