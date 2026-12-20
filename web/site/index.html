@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: MIT -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PkmnChannelRecomp</title>
+<meta name="description" content="Pkmn Channel for the GameCube as a native program for Windows, Linux and macOS, from an image of your own disc.">
+<link rel="icon" href="pkmnchannel.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <header>
+    <img src="pkmnchannel.svg" alt="" width="56" height="56">
+    <div>
+      <h1>PkmnChannelRecomp</h1>
+      <p class="lede" data-i18n="lede"></p>
+    </div>
+  </header>
+
+  <p class="dim" data-i18n="local"></p>
+
+  <section class="card">
+    <h2><span class="step">1</span> <span data-i18n="step_system"></span></h2>
+    <fieldset class="systems" id="systems">
+      <legend class="sr-only" data-i18n="step_system"></legend>
+      <label><input type="radio" name="system" value="windows"> Windows
+        <select class="arch" data-system="windows" aria-label="Windows"><option value="">x86-64</option><option value="-arm64">ARM64</option></select></label>
+      <label><input type="radio" name="system" value="linux"> Linux
+        <select class="arch" data-system="linux" aria-label="Linux"><option value="">x86-64</option><option value="-arm64">ARM64</option></select></label>
+      <label><input type="radio" name="system" value="macos"> macOS <small data-i18n="macos"></small></label>
+    </fieldset>
+  </section>
+
+  <section class="card">
+    <h2><span class="step">2</span> <span data-i18n="step_disc"></span></h2>
+    <p data-i18n="disc"></p>
+    <div class="actions">
+      <button type="button" id="choose" data-i18n="choose"></button>
+      <span id="file-name" class="dim"></span>
+      <input type="file" id="file" accept=".iso,.gcm,.gcz" hidden>
+    </div>
+    <p id="file-state" class="state" aria-live="polite"></p>
+    <p class="dim" data-i18n="drop"></p>
+  </section>
+
+  <section class="card">
+    <h2><span class="step">3</span> <span data-i18n="step_get"></span></h2>
+    <p><strong data-i18n="convert"></strong>: <span data-i18n="convert_note"></span></p>
+    <p><strong data-i18n="alone"></strong>: <span data-i18n="alone_note"></span></p>
+    <div class="actions">
+      <button id="start" class="primary" type="button" disabled data-i18n="convert"></button>
+      <a id="alone" class="button" download data-i18n="alone"></a>
+    </div>
+  </section>
+
+  <section id="progress" class="card" hidden aria-live="polite">
+    <h2 data-i18n="progress"></h2>
+    <ol id="stages" class="stages"></ol>
+    <div class="bar-row"><progress id="bar" max="1"></progress><span id="bar-label" class="bar-label"></span></div>
+  </section>
+
+  <p id="error" class="error" role="alert" hidden></p>
+
+  <section id="result" class="card" hidden>
+    <h2 data-i18n="done"></h2>
+    <p id="result-image" class="state"></p>
+    <a id="download" class="primary button" download></a>
+    <p id="result-after"></p>
+    <p class="dim" data-i18n="yours"></p>
+  </section>
+
+  <footer>
+    <p><span data-i18n="footer"></span> <a href="https://github.com/GameRecomp/PkmnChannelRecomp" data-i18n="source"></a></p>
+    <p class="dim">PkmnChannelRecomp @VERSION@</p>
+  </footer>
+</main>
+<script type="module" src="app.js"></script>
+</body>
+</html>

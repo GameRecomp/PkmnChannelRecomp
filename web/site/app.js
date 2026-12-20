@@ -1,0 +1,193 @@
+// SPDX-License-Identifier: MIT
+// The converter page: the player's disc image and its translated code are put with the program for
+// their system (templates/, made by CI) into one archive. The image is not copied for that: the
+// browser takes it from the player's file when the archive is saved. Nothing leaves the machine.
+import { text, translatePage } from './i18n.js';
+
+const $ = (id) => document.getElementById(id);
+const FOLDER = 'PkmnChannelRecomp';
+
+/* The processors whose code each program wants (rc_lift::Target). */
+const MACHINES = {
+  windows: ['x86_64-windows'],
+  'windows-arm64': ['arm64'],
+  linux: ['x86_64-sysv'],
+  'linux-arm64': ['arm64'],
+  macos: ['arm64-apple', 'x86_64-sysv'],
+};
+
+let platforms = {};
+let file = null;
+let good = false;
+let busy = false;
+
+/* ---- the worker: one task at a time ---- */
+let worker = null;
+function job(task, hear = () => {}) {
+  worker ||= new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
+  return new Promise((resolve, reject) => {
+    worker.onerror = (e) => {
+      worker = null;
+      reject(new Error(e.message || text('no_worker')));
+    };
+    worker.onmessage = ({ data }) => {
+      if (data.failed !== undefined) reject(new Error(data.failed));
+      else if (data.done) resolve(data.done);
+      else hear(data);
+    };
+    worker.postMessage(task);
+  });
+}
+
+function showError(message) {
+  $('error').hidden = !message;
+  $('error').textContent = message || '';
+}
+
+/* ---- step 1: the system ---- */
+function build() {
+  const system = document.querySelector('input[name=system]:checked')?.value;
+  if (!system) return null;
+  return system + (document.querySelector(`.arch[data-system=${system}]`)?.value || '');
+}
+
+function guess() {
+  const p = `${navigator.userAgentData?.platform || ''} ${navigator.platform} ${navigator.userAgent}`;
+  if (/mac/i.test(p)) return 'macos';
+  if (/linux|x11/i.test(p)) return 'linux';
+  return 'windows';
+}
+
+/* ---- step 2: the disc ---- */
+function fileState(message, kind) {
+  $('file-state').textContent = message;
+  $('file-state').className = `state ${kind}`;
+}
+
+async function look(chosen) {
+  if (busy || !chosen) return;
+  busy = true;
+  good = false;
+  file = chosen;
+  $('result').hidden = true;
+  $('file-name').textContent = file.name;
+  fileState(text('looking'), '');
+  update();
+  try {
+    await job({ do: 'look', file });
+    good = true;
+    fileState(text('good'), 'good');
+  } catch (e) {
+    /* (A word, and what there is to say more: web/src/lib.rs.) */
+    const [, word, more] = /^(\w+) ?(.*)$/s.exec(e.message) || [];
+    const known = ['packed', 'other', 'version', 'changed', 'unreadable'].includes(word);
+    fileState(known ? text(`bad_${word}`, more) : e.message, 'bad');
+  }
+  busy = false;
+  update();
+}
+
+/* ---- step 3 ---- */
+function update() {
+  const b = build();
+  const there = b && platforms[b];
+  $('start').disabled = busy || !good || !there;
+  $('choose').disabled = busy;
+  $('alone').classList.toggle('off', !there);
+  if (there) {
+    $('alone').href = `templates/${FOLDER}-${b}.zip`;
+    $('alone').download = `${FOLDER}-${b}.zip`;
+  } else {
+    $('alone').removeAttribute('href');
+  }
+  for (const label of document.querySelectorAll('.systems label')) {
+    const input = label.querySelector('input');
+    const options = [...label.querySelectorAll('option')];
+    for (const o of options) o.disabled = !platforms[input.value + o.value];
+    const off = options.length ? options.every((o) => o.disabled) : !platforms[input.value];
+    label.classList.toggle('off', off);
+    input.disabled = off;
+  }
+}
+
+const mib = (n) => `${Math.round(n / 2 ** 20)} MiB`;
+
+async function convert() {
+  const b = build();
+  if (busy || !good || !b) return;
+  busy = true;
+  showError('');
+  $('result').hidden = true;
+  $('progress').hidden = false;
+  $('progress').scrollIntoView({ block: 'nearest' });
+  update();
+  const machines = MACHINES[b];
+  const list = [...machines.map((m) => text('translated', m)), text('read')];
+  $('stages').replaceChildren(...list.map((line) => {
+    const li = document.createElement('li');
+    li.textContent = line;
+    return li;
+  }));
+  const hear = ({ stage, part }) => {
+    [...$('stages').children].forEach((li, i) => {
+      li.className = i < stage ? 'done' : i === stage ? 'now' : '';
+    });
+    $('bar').value = part;
+    $('bar-label').textContent = `${Math.floor(part * 100)} %`;
+  };
+  hear({ stage: 0, part: 0 });
+  try {
+    const answer = await fetch(`templates/${FOLDER}-${b}.zip`);
+    if (!answer.ok) throw new Error(`${text('no_program')} (${answer.status})`);
+    const template = await answer.arrayBuffer();
+    const { pieces, codes, known } = await job({ do: 'convert', template, folder: FOLDER, machines }, hear);
+    const between = [file, ...codes];
+    const parts = pieces.flatMap((piece, i) => (i < between.length ? [piece, between[i]] : [piece]));
+    const archive = new Blob(parts, { type: 'application/zip' });
+    const a = $('download');
+    if (a.href) URL.revokeObjectURL(a.href);
+    a.href = URL.createObjectURL(archive);
+    a.download = `${FOLDER}-${b}.zip`;
+    a.textContent = `${text('save')} ${a.download} (${mib(archive.size)})`;
+    $('result-image').textContent = known === null ? '' : text(known ? 'image_known' : 'image_unknown');
+    $('result-image').className = `state ${known ? 'good' : ''}`;
+    $('result-after').textContent = text(`after_${b.split('-')[0]}`);
+    $('result').hidden = false;
+  } catch (e) {
+    showError(e.message || `${e}`);
+  }
+  $('progress').hidden = true;
+  $('result').scrollIntoView({ block: 'nearest' });
+  busy = false;
+  update();
+}
+
+/* ---- the page ---- */
+translatePage();
+$('choose').onclick = () => $('file').click();
+$('file').onchange = () => {
+  const [chosen] = $('file').files;
+  look(chosen);
+  $('file').value = '';
+};
+$('start').onclick = convert;
+$('systems').onchange = () => {
+  /* (What was made is for another system.) */
+  $('result').hidden = true;
+  update();
+};
+document.addEventListener('dragover', (e) => {
+  e.preventDefault();
+  document.body.classList.add('drop-over');
+});
+document.addEventListener('dragleave', () => document.body.classList.remove('drop-over'));
+document.addEventListener('drop', (e) => {
+  e.preventDefault();
+  document.body.classList.remove('drop-over');
+  look(e.dataTransfer?.files[0]);
+});
+platforms = await fetch('platforms.json', { cache: 'no-cache' }).then((r) => r.json()).catch(() => ({}));
+const input = document.querySelector(`input[name=system][value=${guess()}]`);
+update();
+if (!input.disabled) input.checked = true;
+update();

@@ -58,6 +58,7 @@ the player's folder, written when the menu is closed:
 |---|---|
 | `fullscreen`, `show_speed` | F11; how fast the game goes, in a corner |
 | `aspect` | `auto`: what fills more of the window; `4:3`; `16:9`. F10 goes from one of the last two to the other |
+| `disc` | the image the player has chosen; one that is beside the program goes before it |
 | `resolution` | as `--scale`; 0: 2 with a GPU, else 1 |
 | `smooth_textures` | `false` is `--original` |
 | `volume` | 0 to 100 |
@@ -114,6 +115,20 @@ cargo run -p rc-cli -- extract orig/GPAP01.gcz target/files pch/scripts
 cargo run -p rc-cli -- code orig/GPAP01.gcz       # functions, and how often each instruction is there
 cargo run -p rc-cli -- lift orig/GPAP01.gcz arm64 # for another machine
 ```
+
+## The converter page
+
+`web/`: the player's image and the program become one archive, in the browser. `web/site` is the page, `web/src` its module (the same crates as the
+program's, for `wasm32-unknown-unknown`). It offers no download of the game and asks for the image each time.
+
+```sh
+tools/template.sh target/release/pkmnchannel linux target/templates   # the program without the game, for one system
+tools/build-web.sh target/site target/templates                       # needs the wasm-bindgen-cli of Cargo.lock's version
+python3 -m http.server -d target/site
+```
+
+`.github/workflows/pages.yml` makes the programs for all systems of `platforms.json` and publishes the page with each push to `main`. Android, iOS, the
+Switch and playing in the browser are not there yet: the program itself has to run there first.
 
 ## Releases
 

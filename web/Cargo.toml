@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: MIT
+[package]
+name = "pkmnchannel-web"
+description = "What the converter page does with the player's disc image: look at it, translate its code, pack it"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+flate2.workspace = true
+js-sys.workspace = true
+rc-disc.workspace = true
+rc-lift.workspace = true
+rc-manifest.workspace = true
+sha2.workspace = true
+wasm-bindgen.workspace = true
+
+[lints]
+workspace = true

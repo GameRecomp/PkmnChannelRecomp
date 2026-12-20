@@ -1,0 +1,7 @@
+{
+  "windows": true,
+  "windows-arm64": true,
+  "linux": true,
+  "linux-arm64": true,
+  "macos": true
+}

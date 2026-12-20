@@ -10,11 +10,16 @@ replacement for the GameCube's hardware, written in Rust: wgpu for the picture, 
 
 ## Playing
 
-1. Make an image of your own disc: the European version (`GPAP01`), as `.iso`, `.gcm` or `.gcz`.
-2. Put it beside the program and start that, or drag it onto the program, or `pkmnchannel <image>`.
+Make an image of your own disc: the European version (`GPAP01`), as `.iso`, `.gcm` or `.gcz`. Then, on the
+**[converter page](https://gamerecomp.github.io/PkmnChannelRecomp/)** (Windows, Linux, macOS):
 
-The first start takes a few seconds longer: the game's code is translated then. The game is in your system's language (`--language de` for
-another) and asks for 50 or 60 Hz; 60 is right for today's screens. A saved game keeps the language it was begun in.
+- **Convert** makes one ZIP with the program, your image and the translated code, in your browser: nothing is uploaded. Or
+- **Program only** is the program alone. It asks for your image when it is started (or finds it beside itself) and translates the game's code then,
+  which takes a few seconds, once.
+
+There is nothing of the game on the page: the image always is yours.
+
+The game is in your system's language (`--language de` for another) and asks for 50 or 60 Hz; 60 is right for today's screens. A saved game keeps the language it was begun in.
 
 - The **mouse** or a finger is the hand in the game: left A, right B, the middle button START. A **gamepad** and the keyboard (arrows, X, Z, S, A,
   Enter) work too.

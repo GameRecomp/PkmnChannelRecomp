@@ -1,0 +1,106 @@
+# SPDX-License-Identifier: MIT
+# The converter page on GitHub Pages (tools/build-web.sh): its module, and the program without the game for each system
+# (tools/template.sh), which the page fills with the player's disc image. Nothing of the game is here.
+# The repository's settings need Pages with "GitHub Actions" as the source.
+name: pages
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_PROFILE_RELEASE_STRIP: debuginfo
+
+jobs:
+  program:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # (The oldest Ubuntu there is: what is built there runs on newer systems too.)
+          - { os: ubuntu-22.04, system: linux }
+          - { os: ubuntu-22.04-arm, system: linux-arm64 }
+          - { os: windows-latest, system: windows }
+          - { os: windows-11-arm, system: windows-arm64 }
+          - { os: macos-latest, system: macos }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: What SDL3 is built with (Linux)
+        if: runner.os == 'Linux'
+        run: >
+          sudo apt-get update && sudo apt-get install -y libx11-dev libxext-dev libxrandr-dev libxcursor-dev
+          libxfixes-dev libxi-dev libxss-dev libxtst-dev libxkbcommon-dev libwayland-dev wayland-protocols
+          libegl1-mesa-dev libgles2-mesa-dev libasound2-dev libpulse-dev libudev-dev libdbus-1-dev
+      - run: cargo build --release --locked -p pkmnchannel --features bundled-sdl
+      - name: For Intel too, in one program (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          rustup target add x86_64-apple-darwin
+          cargo build --release --locked -p pkmnchannel --features bundled-sdl --target x86_64-apple-darwin
+          lipo -create -output target/both target/release/pkmnchannel target/x86_64-apple-darwin/release/pkmnchannel
+          mv target/both target/release/pkmnchannel
+          # (Apple's processors run only what is signed.)
+          codesign --force --sign - target/release/pkmnchannel
+      - name: Template
+        shell: bash
+        run: |
+          program=target/release/pkmnchannel
+          if [[ "$RUNNER_OS" == Windows ]]; then program=$program.exe; fi
+          tools/template.sh "$program" ${{ matrix.system }} build/templates
+      - uses: actions/upload-artifact@v4
+        with:
+          name: template-${{ matrix.system }}
+          path: build/templates
+          if-no-files-found: error
+
+  site:
+    # Also if a system failed: the page offers it as off.
+    needs: program
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - name: wasm-bindgen of the version in Cargo.lock
+        run: |
+          version=$(awk '/^name = "wasm-bindgen"$/ { getline; gsub(/[^0-9.]/, ""); print; exit }' Cargo.lock)
+          cargo install wasm-bindgen-cli --version "$version" --locked
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: template-*
+          merge-multiple: true
+          path: build/templates
+      - run: tools/build-web.sh out/web build/templates
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: out/web
+
+  deploy:
+    needs: site
+    if: ${{ !cancelled() && needs.site.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

@@ -3,7 +3,7 @@
 # layer and the program itself (app/). Our own code is Rust only (docs/PLAN.md).
 [workspace]
 resolver = "2"
-members = ["recomp/crates/*", "runtime", "runtime/abi", "hw", "gfx", "platform", "app"]
+members = ["recomp/crates/*", "web", "runtime", "runtime/abi", "hw", "gfx", "platform", "app"]
 
 [workspace.package]
 version = "0.1.0"
@@ -39,6 +39,9 @@ egui-wgpu = { version = "0.38", default-features = false }
 serde_json = "1"
 serde = { version = "1", features = ["derive"] }
 sha2 = "0.10"
+# The converter page: Rust in the browser (docs/PLAN.md).
+wasm-bindgen = "0.2"
+js-sys = "0.3"
 toml = "0.8"
 
 # The recompiler crates forbid unsafe code; the runtime and the platform layer, which need it
@@ -53,6 +56,12 @@ needless_range_loop = "allow"
 
 [profile.release]
 debug = "line-tables-only"
+
+# The converter page translates on one thread, and is loaded over the network.
+[profile.web]
+inherits = "release"
+debug = false
+strip = "debuginfo"
 
 [profile.dev]
 debug = "line-tables-only"

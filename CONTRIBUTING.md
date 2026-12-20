@@ -12,7 +12,7 @@ Once per clone: `git config core.hooksPath tools/hooks` (an audit before each co
 2. **English** in code, comments, documents and commit messages.
 3. **No personal data**: no real or user names, addresses or paths of your machine, in files as in commits. The audit
    looks for your own.
-4. **Rust only.** `tools/audit.sh` refuses C, C++ and assembly sources. SDL3 is the one library that is not Rust; another
+4. **Rust only**, but for the converter page's own scripts (`web/site`), which a browser wants as JavaScript. `tools/audit.sh` refuses C, C++ and assembly sources. SDL3 is the one library that is not Rust; another
    needs an entry in the decision log of [docs/PLAN.md](docs/PLAN.md) first.
 5. **The game's code goes straight to machine code.** No back end writes Rust (or any other source) of it.
 6. **`SPDX-License-Identifier: MIT`** in the first five lines of each source file.

@@ -14,6 +14,10 @@
 
 Dependencies go downwards only. The platform layer knows nothing of games, the recompiler nothing of the host.
 
+`web/` is beside them: the recompiler in a browser, for the converter page. It puts the player's image, the code translated from it and the
+program into a ZIP archive without packing or copying the image (`web/src/zip.rs`). The code is the same byte for byte as made anywhere else; what it knows
+of the state's layout is therefore counted for pointers of 64 bits (`rc_abi::at`).
+
 ## The recompiler (`recomp/`)
 
 | Crate | Job |
@@ -89,6 +93,9 @@ the sound device. The memory card is written to the player's folder once a secon
 `settings.rs` keeps what the player has set, `menu.rs` is the options menu (what is where and what happens, without drawing, so that it can be tested),
 `overlay.rs` draws it over the picture with egui. While it is open the game's thread stands still; after a change to the picture it goes on for a tenth
 of a second, to show it. The renderer takes another size or other textures when a picture begins (`Screens::draw_as`).
+
+`first.rs` has the window before the game: it asks for the disc's image if none is found (in the system's dialog, or dropped on the window), says what is
+wrong with one, and shows how far the code's translation is. The chosen image is kept in `settings.json`.
 
 `headless.rs` is the same without a window and without waiting; the player is a script.
 
