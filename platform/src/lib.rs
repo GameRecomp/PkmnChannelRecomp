@@ -30,7 +30,8 @@ pub use sdl::{languages, local_time, message, run, Audio, Window};
 pub use std::time::Instant;
 #[cfg(target_family = "wasm")]
 pub use web::{
-    languages_of_the_player as languages, local_time, log, message, run, store, Audio, Window,
+    languages_of_the_player as languages, local_time, log, message, orders, run, sound, store,
+    Audio, Window,
 };
 #[cfg(target_family = "wasm")]
 pub use web_time::Instant;
@@ -96,7 +97,4 @@ pub trait Stage {
 
     /// Draw one frame.
     fn frame(&mut self, window: &mut Window, frame: &mut Frame<'_>) -> Next;
-
-    /// It is shown. (Where there are no threads: the time until the next one can be used.)
-    fn after(&mut self) {}
 }

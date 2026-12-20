@@ -21,7 +21,7 @@ const FIRST: u32 = 1;
 const LEAVES: u64 = CLOCK / 15;
 
 /// What the player has set.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Wanted {
     pub rumble: bool,
     pub surround: bool,

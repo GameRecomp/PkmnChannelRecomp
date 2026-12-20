@@ -17,6 +17,8 @@ use crate::present::{part, Present};
 use crate::settings::{Aspect, Background, Kept, Settings, FINEST};
 use crate::sound;
 use crate::wide;
+#[cfg(target_family = "wasm")]
+use rc_gfx::{Away, Post};
 use rc_gfx::{Hand, Renderer, Screens, Shape};
 use rc_hw::{Console, Pad};
 use rc_platform::{
@@ -24,9 +26,14 @@ use rc_platform::{
     WindowOptions, MOBILE,
 };
 use rc_runtime::{Machine, CLOCK};
+use serde::{Deserialize, Serialize};
+#[cfg(target_family = "wasm")]
+use std::cell::RefCell;
 #[cfg(not(target_family = "wasm"))]
 use std::path::Path;
 use std::path::PathBuf;
+#[cfg(target_family = "wasm")]
+use std::rc::Rc;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -66,7 +73,7 @@ struct Shared {
 }
 
 /// The hand in the game.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 enum Where {
     #[default]
     Nowhere,
@@ -76,7 +83,7 @@ enum Where {
 }
 
 /// The mouse, or a finger.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 enum Pointed {
     /// In parts of the picture.
     Moved([f32; 2]),
@@ -84,6 +91,96 @@ enum Pointed {
     Left,
     /// What it did is no longer meant for the game.
     Forgotten,
+}
+
+#[cfg(any(target_family = "wasm", test))]
+/// What of it the window tells the game where they share no memory, as two workers of a browser.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Wish {
+    buttons: u16,
+    sticks: [[u8; 2]; 3],
+    pointer: Vec<Pointed>,
+    finger: bool,
+    refused: bool,
+    ratio: f32,
+    own: Option<Wanted>,
+    paused: bool,
+    parts: u32,
+    quit: bool,
+    volume: u32,
+    /// How pictures are to be drawn.
+    scale: [f32; 2],
+    smooth: bool,
+}
+
+#[cfg(any(target_family = "wasm", test))]
+/// And what the game tells the window.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Told {
+    hand: Where,
+    chosen: bool,
+    title: bool,
+    rumbles: bool,
+    skips: Option<f32>,
+    speed: Option<(u32, u32)>,
+}
+
+#[cfg(any(target_family = "wasm", test))]
+impl Shared {
+    /// What happened since the last time is in it once.
+    fn wish(&mut self, screens: &Screens) -> Wish {
+        let (scale, smooth) = screens.drawn_as();
+        Wish {
+            buttons: self.pad.buttons,
+            sticks: [self.pad.stick, self.pad.c_stick, self.pad.triggers],
+            pointer: std::mem::take(&mut self.pointer),
+            finger: self.finger,
+            refused: self.refused,
+            ratio: self.ratio,
+            own: self.own,
+            paused: self.paused,
+            parts: std::mem::take(&mut self.parts),
+            quit: self.quit,
+            volume: sound::VOLUME.load(Ordering::Relaxed),
+            scale,
+            smooth,
+        }
+    }
+
+    fn follow(&mut self, wish: Wish, screens: &Screens) {
+        let [stick, c_stick, triggers] = wish.sticks;
+        self.pad = Pad {
+            buttons: wish.buttons,
+            stick,
+            c_stick,
+            triggers,
+        };
+        self.pointer.extend(wish.pointer);
+        (self.finger, self.refused) = (wish.finger, wish.refused);
+        (self.ratio, self.own) = (wish.ratio, wish.own);
+        (self.paused, self.quit) = (wish.paused, wish.quit);
+        self.parts = self.parts.max(wish.parts);
+        sound::VOLUME.store(wish.volume, Ordering::Relaxed);
+        screens.draw_as(wish.scale, wish.smooth);
+    }
+
+    fn told(&mut self) -> Told {
+        Told {
+            hand: self.hand,
+            chosen: std::mem::take(&mut self.chosen),
+            title: self.title,
+            rumbles: self.rumbles,
+            skips: self.skips,
+            speed: self.speed,
+        }
+    }
+
+    fn hear(&mut self, told: Told) {
+        self.chosen |= told.chosen;
+        (self.hand, self.title) = (told.hand, told.title);
+        (self.rumbles, self.skips) = (told.rumbles, told.skips);
+        self.speed = told.speed;
+    }
 }
 
 fn lock(s: &Mutex<Shared>) -> MutexGuard<'_, Shared> {
@@ -132,13 +229,125 @@ pub fn run(
     }
 }
 
-/// Show the game that is made so, in a window that goes on by itself: the browser's.
+/// The window in a browser, whose game is in another worker.
 #[cfg(target_family = "wasm")]
-pub fn show(options: &Options, settings: Kept, make: Make) -> Result<(), String> {
-    let (window, mut stage) = player(options, settings, Vec::new());
-    stage.settings.write();
-    stage.make = Some(make);
-    rc_platform::run(&window, Box::new(stage))
+pub struct Front {
+    shared: Arc<Mutex<Shared>>,
+    screens: Screens,
+    hand: Hand,
+    painter: Rc<RefCell<Option<Away>>>,
+}
+
+#[cfg(target_family = "wasm")]
+impl Front {
+    pub fn show(options: &Options, settings: Kept) -> Result<Front, String> {
+        let (window, mut stage) = player(options, settings, Vec::new());
+        stage.settings.write();
+        stage.screens.in_turn();
+        let front = Front {
+            shared: stage.shared.clone(),
+            screens: stage.screens.clone(),
+            hand: stage.hand.clone(),
+            painter: stage.painter.clone(),
+        };
+        rc_platform::run(&window, Box::new(stage))?;
+        Ok(front)
+    }
+
+    pub fn wish(&self) -> Wish {
+        lock(&self.shared).wish(&self.screens)
+    }
+
+    pub fn hear(&self, told: Told) {
+        lock(&self.shared).hear(told);
+    }
+
+    pub fn hand(&self, shape: Option<Shape>) {
+        self.hand.looks(shape.map(Arc::new));
+    }
+
+    /// Draw: how many pictures there were by now.
+    pub fn follow(&self, orders: &[u32]) -> u32 {
+        let mut painter = self.painter.borrow_mut();
+        painter.as_mut().map_or(0, |p| p.follow(orders))
+    }
+
+    pub fn answers(&self) -> Vec<(u32, Vec<u8>)> {
+        let mut painter = self.painter.borrow_mut();
+        painter.as_mut().map_or_else(Vec::new, Away::answers)
+    }
+}
+
+/// The game in a browser, whose window is in another worker.
+#[cfg(target_family = "wasm")]
+pub struct Back {
+    runner: Runner,
+    shared: Arc<Mutex<Shared>>,
+    screens: Screens,
+    hand: Hand,
+    post: Post,
+    /// What the hand looked like when that was told last.
+    shape: Option<Arc<Shape>>,
+}
+
+#[cfg(target_family = "wasm")]
+impl Back {
+    pub fn new(options: &Options, wish: Wish, post: Post, make: Make) -> Result<Back, String> {
+        let (shared, screens) = (Arc::<Mutex<Shared>>::default(), Screens::default());
+        lock(&shared).follow(wish, &screens);
+        let hand = Hand::default();
+        let renderer = Renderer::posting(post.clone(), screens.clone(), hand.clone());
+        Ok(Back {
+            runner: Runner::new(
+                make,
+                options,
+                shared.clone(),
+                renderer,
+                Vec::new(),
+                hand.clone(),
+                screens.clone(),
+            )?,
+            shared,
+            screens,
+            hand,
+            post,
+            shape: None,
+        })
+    }
+
+    /// Go on for as long as is due: then there is time, or there is none and it wants to go on at once; none: it is over.
+    pub fn turn(&mut self) -> Result<Option<bool>, String> {
+        self.runner.in_step();
+        Ok(match self.runner.catch_up()? {
+            Turn::After(left) => Some(!left.is_zero()),
+            Turn::Over => None,
+        })
+    }
+
+    pub fn follow(&self, wish: Wish) {
+        lock(&self.shared).follow(wish, &self.screens);
+    }
+
+    pub fn told(&self) -> Told {
+        lock(&self.shared).told()
+    }
+
+    /// What the hand looks like, if it is another look than before.
+    pub fn shape(&mut self) -> Option<Option<Arc<Shape>>> {
+        let now = self.hand.shape();
+        let same = match (&now, &self.shape) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (a, b) => a.is_none() && b.is_none(),
+        };
+        (!same).then(|| {
+            self.shape = now.clone();
+            now
+        })
+    }
+
+    pub fn post(&self) -> &Post {
+        &self.post
+    }
 }
 
 /// Makes the game's machine, on the thread it runs on.
@@ -190,7 +399,8 @@ fn player(options: &Options, settings: Kept, script: Vec<Press>) -> (WindowOptio
         present: None,
         audio: None,
         game: None,
-        here: None,
+        #[cfg(target_family = "wasm")]
+        painter: Rc::default(),
         make: None,
     };
     // (From the first sound on: the window may never tell that it has the keyboard.)
@@ -295,6 +505,7 @@ fn next_skip(skip: u32, speed: f64, busy: f64) -> u32 {
     }
 }
 
+#[cfg(any(target_family = "wasm", test))]
 /// How far the clock is moved, in fields, when so much of one has passed: to the middle of it, and not so fast that it is seen.
 fn shift(passed: f64) -> f64 {
     ((passed - 0.5) * 0.04).clamp(-0.012, 0.012)
@@ -467,22 +678,22 @@ impl Runner {
         Ok(())
     }
 
-    /// Where there are no threads: as much as is due, but for a while only, as the window wants its turn too. And only
-    /// until there is a picture: one that is followed by another before anybody has seen it was made for nothing.
+    /// Where there is no thread for it alone: as much as is due, but for a while only, as what others tell it waits.
+    #[cfg(target_family = "wasm")]
     fn catch_up(&mut self) -> Result<Turn, String> {
-        const WHILE: Duration = Duration::from_millis(30);
+        const WHILE: Duration = Duration::from_millis(12);
         let began = Instant::now();
         loop {
             match self.turn()? {
-                Turn::After(left)
-                    if left.is_zero() && began.elapsed() < WHILE && !self.screens.is_new() => {}
+                Turn::After(left) if left.is_zero() && began.elapsed() < WHILE => {}
                 turn => return Ok(turn),
             }
         }
     }
 
-    /// The window asks with each picture of the display's. Where that comes about when a field ends, now none has ended and
-    /// now two have, and what moves jerks. So the clock is moved a little each time, until it comes in between.
+    /// This comes with each picture of the display's. Where that is about when a field ends, now none has ended and now two
+    /// have, and what moves jerks. So the clock is moved a little each time, until it comes in between.
+    #[cfg(target_family = "wasm")]
     fn in_step(&mut self) {
         const FIELD: f64 = CLOCK as f64 / 60.0;
         let now = self.began.elapsed().as_secs_f64() * CLOCK as f64;
@@ -625,8 +836,9 @@ struct Player {
     script: Vec<Press>,
     make: Option<Make>,
     game: Option<std::thread::JoinHandle<()>>,
-    /// Where there are no threads.
-    here: Option<Runner>,
+    /// The painter for a game in another worker.
+    #[cfg(target_family = "wasm")]
+    painter: Rc<RefCell<Option<Away>>>,
     shared: Arc<Mutex<Shared>>,
     screens: Screens,
     input: Input,
@@ -645,54 +857,23 @@ struct Player {
 }
 
 impl Stage for Player {
+    #[cfg_attr(target_family = "wasm", allow(unused_variables))]
     fn enter(&mut self, window: &mut Window, gpu: &Gpu) {
-        // (Without a sound device the game runs all the same.)
-        self.audio = window
-            .play(sound::RATE, sound::take)
-            .map_err(|e| eprintln!("[sound] {e}"))
-            .ok();
         self.present = Some(Present::new(gpu));
         self.overlay = Some(Overlay::new(gpu));
         // (A wide picture has 854 pixels from side to side for the console's 640.)
         let most = gpu.device.limits().max_texture_dimension_2d / 854;
         self.finest = most.clamp(1, FINEST);
         (self.side, self.slow) = (gpu.device.limits().max_texture_dimension_2d, gpu.slow);
-        let (device, queue) = (gpu.device.clone(), gpu.queue.clone());
-        let quiet = gpu.quiet.clone();
-        let renderer = Renderer::new(
-            device,
-            queue,
-            self.scale(),
-            self.settings.now.smooth_textures,
+        // (There the game is in another worker, and the sound is the game's.)
+        #[cfg(target_family = "wasm")]
+        self.painter.replace(Some(Away::new(
+            gpu.device.clone(),
+            gpu.queue.clone(),
             self.screens.clone(),
-            self.hand.clone(),
-            Box::new(move |work| quiet.work(work)),
-        );
-        let (options, shared) = (self.options.clone(), self.shared.clone());
-        let make = self.make.take().expect("set before the window is there");
-        let script = std::mem::take(&mut self.script);
-        let (hand, screens) = (self.hand.clone(), self.screens.clone());
-        if cfg!(target_family = "wasm") {
-            let all = (shared.clone(), renderer, script, hand, screens);
-            match Runner::new(make, &options, all.0, all.1, all.2, all.3, all.4) {
-                Ok(runner) => self.here = Some(runner),
-                Err(e) => lock(&shared).ended = Some(e),
-            }
-            return;
-        }
-        self.game = Some(std::thread::spawn(move || {
-            let game = Runner::new(
-                make,
-                &options,
-                shared.clone(),
-                renderer,
-                script,
-                hand,
-                screens,
-            );
-            let ended = game.and_then(Runner::run).err();
-            lock(&shared).ended = Some(ended.unwrap_or_default());
-        }));
+        )));
+        #[cfg(not(target_family = "wasm"))]
+        self.begin(window, gpu);
     }
 
     fn event(&mut self, event: &Event) {
@@ -802,22 +983,7 @@ impl Stage for Player {
         }
     }
 
-    /// Who is late goes on at once: the next picture is ready when it is asked for then.
-    fn after(&mut self) {
-        let late = |g: &Runner| g.late > Duration::from_millis(4);
-        if self.here.as_ref().is_some_and(late) && !self.screens.is_new() {
-            self.work();
-        }
-    }
-
     fn ready(&mut self) -> bool {
-        // (If there is a picture already, it is shown first.)
-        if !self.screens.is_new() {
-            if let Some(game) = &mut self.here {
-                game.in_step();
-            }
-            self.work();
-        }
         let chosen = std::mem::take(&mut lock(&self.shared).chosen);
         if chosen && self.menu.is_none() {
             self.open();
@@ -893,18 +1059,42 @@ impl Stage for Player {
 }
 
 impl Player {
-    /// The game goes on here, where it has no thread.
-    fn work(&mut self) {
-        let Some(game) = &mut self.here else { return };
-        let ended = match game.catch_up() {
-            Ok(Turn::After(_)) => None,
-            Ok(Turn::Over) => Some(String::new()),
-            Err(e) => Some(e),
-        };
-        if ended.is_some() {
-            self.here = None;
-            lock(&self.shared).ended = ended;
-        }
+    /// The game, on a thread of its own, and its sound.
+    #[cfg(not(target_family = "wasm"))]
+    fn begin(&mut self, window: &mut Window, gpu: &Gpu) {
+        // (Without a sound device the game runs all the same.)
+        self.audio = window
+            .play(sound::RATE, sound::take)
+            .map_err(|e| eprintln!("[sound] {e}"))
+            .ok();
+        let (device, queue) = (gpu.device.clone(), gpu.queue.clone());
+        let quiet = gpu.quiet.clone();
+        let renderer = Renderer::new(
+            device,
+            queue,
+            self.scale(),
+            self.settings.now.smooth_textures,
+            self.screens.clone(),
+            self.hand.clone(),
+            Box::new(move |work| quiet.work(work)),
+        );
+        let (options, shared) = (self.options.clone(), self.shared.clone());
+        let make = self.make.take().expect("set before the window is there");
+        let script = std::mem::take(&mut self.script);
+        let (hand, screens) = (self.hand.clone(), self.screens.clone());
+        self.game = Some(std::thread::spawn(move || {
+            let game = Runner::new(
+                make,
+                &options,
+                shared.clone(),
+                renderer,
+                script,
+                hand,
+                screens,
+            );
+            let ended = game.and_then(Runner::run).err();
+            lock(&shared).ended = Some(ended.unwrap_or_default());
+        }));
     }
 
     /// How many pixels are drawn for one of the console's, across and down.
@@ -1059,6 +1249,38 @@ impl Player {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_two_workers_tell_each_other() {
+        let (here, there) = (Screens::default(), Screens::default());
+        here.draw_as([1.4375, 1.607_142_9], true);
+        let mut window = Shared {
+            pointer: vec![
+                Pointed::Moved([0.25, 0.1]),
+                Pointed::Button(Button::Left, true),
+            ],
+            ratio: 1.6,
+            paused: true,
+            parts: SHOW,
+            ..Shared::default()
+        };
+        window.pad.stick = [1, 255];
+        let text = serde_json::to_string(&window.wish(&here)).unwrap();
+        let mut game = Shared::default();
+        game.follow(serde_json::from_str(&text).unwrap(), &there);
+        assert_eq!((game.pad, game.ratio, game.parts), (window.pad, 1.6, SHOW));
+        assert_eq!((game.pointer.len(), game.paused), (2, true));
+        assert_eq!(there.drawn_as(), here.drawn_as());
+        // What happened is told once, and what is not yet done is not forgotten by the next wish.
+        let next = window.wish(&here);
+        assert_eq!((next.pointer.len(), next.parts), (0, 0));
+        game.follow(next, &there);
+        assert_eq!((game.pointer.len(), game.parts), (2, SHOW));
+        (game.chosen, game.skips) = (true, Some(0.5));
+        window.hear(game.told());
+        assert_eq!((window.chosen, window.skips), (true, Some(0.5)));
+        assert!(!game.told().chosen);
+    }
 
     #[test]
     fn the_clock_gets_into_step() {

@@ -2,7 +2,7 @@
 //! A browser's page as the window. The program runs in a worker of it, on a canvas the page has given away, which wgpu draws
 //! on with WebGL2.
 //!
-//! The page drives it (web/site/play.js): [`run`] only sets the stage up; then [`rc_turn`] is called for each picture and
+//! The page drives it (web/site/window.js): [`run`] only sets the stage up; then [`rc_turn`] is called for each picture and
 //! [`rc_event`] for what the player does. What the program wants of the page is in `rcHost`, an object of the worker's.
 
 use crate::{
@@ -27,8 +27,11 @@ extern "C" {
     #[wasm_bindgen(js_namespace = rcHost)]
     fn rumble(on: bool);
     /// Sound of so many pairs of samples a second, asked for by `rc_sound`; 0: none.
+    #[wasm_bindgen(js_namespace = rcHost, js_name = sound)]
+    fn wants_sound(rate: u32);
+    /// For the other worker: only a view, to be copied.
     #[wasm_bindgen(js_namespace = rcHost)]
-    fn sound(rate: u32);
+    fn draw(orders: &[u32]);
     #[wasm_bindgen(js_namespace = rcHost)]
     fn say(text: &str);
     /// The player's languages, with commas.
@@ -119,13 +122,18 @@ impl Window {
 
     /// (The page has the player's file before the window is there.)
     pub fn choose_file(&self, _name: &str, _ends: &[&str]) {}
+}
 
-    /// Play what `source` gives, at `rate` pairs of samples a second, until the result is dropped.
-    pub fn play(&self, rate: u32, source: fn(&mut [f32])) -> Result<Audio, String> {
-        SOUND.set(Some(source));
-        sound(rate);
-        Ok(Audio(()))
-    }
+/// Play what `source` gives, at `rate` pairs of samples a second, until the result is dropped. (It needs no window.)
+pub fn sound(rate: u32, source: fn(&mut [f32])) -> Audio {
+    SOUND.set(Some(source));
+    wants_sound(rate);
+    Audio(())
+}
+
+/// Give away what the worker with the canvas is to draw.
+pub fn orders(all: &[u32]) {
+    draw(all);
 }
 
 /// Sound that plays for as long as this is kept.
@@ -134,7 +142,7 @@ pub struct Audio(());
 impl Drop for Audio {
     fn drop(&mut self) {
         SOUND.set(None);
-        sound(0);
+        wants_sound(0);
     }
 }
 
@@ -238,7 +246,6 @@ pub fn rc_turn() -> bool {
         };
         let next = s.stage.frame(&mut s.window, &mut frame);
         s.gpu.queue.present(picture);
-        s.stage.after();
         if next == Next::Quit {
             *shown = None;
             return false;

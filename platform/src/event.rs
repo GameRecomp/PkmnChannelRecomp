@@ -47,7 +47,7 @@ pub struct Modifiers {
 }
 
 /// The mouse's, or a finger's: the first one on the screen is the left button.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Button {
     Left,
     Middle,

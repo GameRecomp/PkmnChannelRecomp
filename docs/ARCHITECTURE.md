@@ -20,13 +20,23 @@ of the state's layout is therefore counted for pointers of 64 bits (`rc_abi::at`
 
 ### In a browser
 
-The same program (`app`, as a library) is a WebAssembly module in a worker of the page (`web/site/game.js`), and draws with wgpu on WebGL2. `platform/src/web.rs` is
-its window: the page (`player.js`) gives it the player's input and does what it asks for. The translated code is a second module in the same
-memory and table of functions. There are no threads, as a page would need headers for them that simple hosts do not send:
+The same program (`app`, as a library) is a WebAssembly module, twice, in two workers of the page. They share no memory: a page would need headers for that which
+simple hosts do not send. What elsewhere are threads are messages here (`app/src/web.rs`):
 
-- the game's time goes on in the window's turn (`Runner::catch_up`), and the painter does at once what is ordered;
-- nobody can wait for the GPU: what the game looks at itself comes into memory later, and only then the game is told that everything is drawn
+| Worker | What it has |
+|---|---|
+| `web/site/window.js` (`play::Front`) | the canvas, the drawing (wgpu on WebGL2), the menu, what the player does, the settings |
+| `web/site/game.js` (`play::Back`) | the game, its sound, the memory card; its translated code is a second module in the same memory and table of functions |
+
+- The game tells the painter by bytes what to draw (`gfx/src/wire.rs`): a picture's draws would be some 12 MB, but only what changes from one to the next is
+  written, which is one or two. One message a picture, as each costs a millisecond in some browsers. `gfx::Post` is the game's end, `gfx::Away` the painter's.
+- The game never waits for the painter: if that has two pictures before it, the next one is left out.
+- The window tells what the player does and wants (`Wish`), the game what the window has to know (`Told`), each when it changes.
+- Pictures that come a little early wait for their turn (`Screens::in_turn`), so that they are shown evenly.
+- Nobody can wait for the GPU: what the game looks at itself comes into memory later, and only then the game is told that everything is drawn
   (`Drawer::arrived`).
+
+`platform/src/web.rs` is the window: the page (`player.js`) brings the player's input and does what is asked for.
 
 The browser's storage for the page has two folders. `pkmnchannel` has the memory card and the settings. `pkmnchannel-disc` (`web/site/kept.js`) has what can be
 made again: the player's image, copied by a worker of its own (`keep.js`) while the page goes on, with a note beside it once it is whole; and the translated code for each machine it was
@@ -123,9 +133,8 @@ of a second, to show it. The renderer takes another size or other textures when 
 `first.rs` has the window before the game: it asks for the disc's image if none is found (in the system's dialog, or dropped on the window), says what is
 wrong with one, and shows how far the code's translation is. The chosen image is kept in `settings.json`.
 
-**In a browser** the display asks for pictures (`Runner::catch_up`): the game goes on until there is one and no further, as another would hide it, and its clock
-is moved by parts of a millisecond until fields end in between the display's pictures (`in_step`). Who is late makes the next picture right after
-one is shown.
+**In a browser** the game goes on with each of the display's pictures (`Runner::catch_up`), and its clock is moved by parts of a millisecond until fields end
+in between them (`in_step`).
 
 **Too slow?** Then pictures are left out (`Pace`), up to three in a row; if even that is not enough, only every other one, for then it jerks without being fast. The game draws every picture anew, so nothing is missing in the next one. Where
 one was left out the painter still has an older one: that must not be shown (`Renderer::stale`).
@@ -133,7 +142,7 @@ one was left out the painter still has an older one: that must not be shown (`Re
 ### The systems
 
 `platform/` is the same for all: a window, its events, sound, the GPU. `sdl/` is for the desktop, Android and iOS, `horizon/` for the Switch (its
-system's libraries, OpenGL ES, no SDL), `web.rs` for the browser (no threads: `Runner::catch_up` runs the game in the page's turns).
+system's libraries, OpenGL ES, no SDL), `web.rs` for the browser (two workers, above).
 
 | | Where the code is | Where the image is |
 |---|---|---|

@@ -1,17 +1,19 @@
 // SPDX-License-Identifier: MIT
-// The game in the page: the canvas over everything, and between it and the game's worker (game.js) the
-// player's keys, mouse, fingers and gamepad, the sound, and what the program asks for.
+// The game in the page: the canvas over everything, and two workers: window.js draws on it and gets what the player does,
+// game.js is the game. Between them and the page are the player's keys, mouse, fingers and gamepad, the sound, and what the program asks for.
 import { KEYS, modifiers } from './keys.js';
 import { text } from './i18n.js';
 
 const $ = (id) => document.getElementById(id);
 /* Pixels of the canvas for one of the page's units. */
 const dense = () => window.devicePixelRatio || 1;
-/* What the game's worker said (for trials). */
+/* What the workers said (for trials). */
 window.logged = [];
 
 export function playHere(file, { language, speed }, over) {
-  const worker = new Worker(new URL('./game.js', import.meta.url), { type: 'module' });
+  const front = new Worker(new URL('./window.js', import.meta.url), { type: 'module' });
+  const game = new Worker(new URL('./game.js', import.meta.url), { type: 'module' });
+  const workers = [front, game];
   const canvas = document.createElement('canvas');
   const stage = $('stage');
   stage.replaceChildren(canvas);
@@ -19,7 +21,7 @@ export function playHere(file, { language, speed }, over) {
   document.body.classList.add('plays');
   const gone = new AbortController();
   const on = (what, name, then, more = {}) => what.addEventListener(name, then, { signal: gone.signal, ...more });
-  const send = (...event) => worker.postMessage({ event });
+  const send = (...event) => front.postMessage({ event });
   const note = (message, bad = false) => {
     $('note').textContent = message;
     $('note').classList.toggle('bad', bad);
@@ -40,7 +42,7 @@ export function playHere(file, { language, speed }, over) {
     node.connect(made.destination);
     const { port1, port2 } = new MessageChannel();
     node.port.postMessage(port1, [port1]);
-    worker.postMessage({ port: port2 }, [port2]);
+    game.postMessage({ port: port2 }, [port2]);
     /* (A browser lets sound begin only after the player did something.) */
     wake();
   }
@@ -79,16 +81,23 @@ export function playHere(file, { language, speed }, over) {
     part: (part) => note(`${text('translating')} ${Math.floor(part * 100)} %`),
     starts: () => note(text('starting')),
     plays: () => { note(''); window.plays = true; size(); },
-    stats: (s) => { window.stats = s; },
+    stats: (s) => { window.stats = { ...window.stats, [s.of]: s }; },
+    /* (The window is there: the game may begin.) */
+    shows: (what) => begin(what),
     failed: (message) => { window.logged.push(`failed: ${message}`); end(message); },
+    /* (The game ends when the window has told it so, and all is written then.) */
+    closed: () => {},
     over: () => end(),
   };
-  worker.onmessage = ({ data }) => Object.entries(data).forEach(([name, what]) => asks[name]?.(what));
-  worker.onerror = (e) => asks.failed(e.message || text('no_worker'));
-  window.askStats = () => worker.postMessage({ stats: true });
+  for (const worker of workers) {
+    worker.onmessage = ({ data }) => Object.entries(data).forEach(([name, what]) => asks[name]?.(what));
+    worker.onerror = (e) => asks.failed(e.message || text('no_worker'));
+  }
+  window.askStats = () => workers.forEach((w) => w.postMessage({ stats: true }));
 
   function end(message) {
-    worker.terminate();
+    if (gone.signal.aborted) return;
+    workers.forEach((w) => w.terminate());
     gone.abort();
     sound(0);
     if (document.fullscreenElement) document.exitFullscreen?.();
@@ -154,7 +163,7 @@ export function playHere(file, { language, speed }, over) {
   on(window, 'keyup', key(false));
   on(window, 'focus', () => send(1, 1));
   on(window, 'blur', () => send(1, 0));
-  on(document, 'visibilitychange', () => worker.postMessage({ hidden: document.hidden }));
+  on(document, 'visibilitychange', () => workers.forEach((w) => w.postMessage({ hidden: document.hidden })));
   on(window, 'beforeunload', (e) => { if (window.plays) e.preventDefault(); });
   /* A browser has to be asked for what gamepads do. */
   const before = { buttons: [], axes: [] };
@@ -183,5 +192,13 @@ export function playHere(file, { language, speed }, over) {
   navigator.storage?.persist?.();
   [canvas.width, canvas.height] = [stage.clientWidth * dense(), stage.clientHeight * dense()].map(Math.round);
   const given = canvas.transferControlToOffscreen();
-  worker.postMessage({ start: { file, canvas: given, language, speed } }, [given]);
+  const { port1, port2 } = new MessageChannel();
+  let module = null;
+  const begin = (what) => game.postMessage({ start: { module, port: port2, file, speed, ...what } }, [port2]);
+  /* (Both have the same program: it is made ready once.) */
+  const program = new URL('./pkmnchannel_web_bg.wasm', import.meta.url);
+  fetch(program).then((r) => r.arrayBuffer()).then((b) => WebAssembly.compile(b)).then((m) => {
+    module = m;
+    front.postMessage({ start: { module, port: port1, canvas: given, language } }, [port1, given]);
+  }).catch((e) => asks.failed(`${e?.message || e}`));
 }

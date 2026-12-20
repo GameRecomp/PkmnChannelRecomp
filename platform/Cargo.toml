@@ -15,6 +15,7 @@ bundled-sdl = ["sdl3/build-from-source-static"]
 
 [dependencies]
 pollster.workspace = true
+serde.workspace = true
 wgpu.workspace = true
 
 [target.'cfg(not(any(target_os = "horizon", target_family = "wasm")))'.dependencies]
@@ -30,7 +31,7 @@ sdl3 = { workspace = true, features = ["build-from-source"] }
 raw-window-handle = "0.6"
 wgpu-hal = { version = "30", features = ["gles"] }
 
-# A browser: the page's canvas, drawn on with WebGL2, its events and its clock (web/site/play.js). There are no threads, so
+# A browser: the page's canvas, drawn on with WebGL2, its events and its clock (web/site/player.js). There are no threads, so
 # what wgpu says not to go to another one does not.
 [target.'cfg(target_family = "wasm")'.dependencies]
 wgpu = { workspace = true, features = ["webgl", "fragile-send-sync-non-atomic-wasm"] }

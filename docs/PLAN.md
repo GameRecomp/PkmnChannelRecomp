@@ -61,7 +61,7 @@ program, the Pkmn mini, the later days; a real GPU, a sound device and a gamepad
 
 ### What the lifter leaves for later
 
-- In a browser the opening's meadow took all of one core where it was measured (a laptop's, in a virtual machine), for the game's code alone. The painter could have a worker of its own there.
+- In a browser the opening's meadow took all of one core where it was measured (a laptop's, in a virtual machine), for the game's code alone. The drawing is in another worker by now.
 - Condition fields are written back at every block's end, also where the next block sets them again. (Tried: it gains nothing that can be measured.)
 - A call goes to the dispatcher and back; `return_call` to a known function would save that.
 - The quantised loads and stores of integers and the indexed ones go to the interpreter.
@@ -103,6 +103,7 @@ program, the Pkmn mini, the later days; a real GPU, a sound device and a gamepad
 | 2026-12-20 | **A, the left mouse button and a finger end a video too, and a ring shows it** (asked for by the maintainer). A waits as START does, but only where the game shows no hand: there a press must arrive at once. A finger that strays counts as held, but is no press when it is lifted. |
 | 2026-12-20 | **Auto is the window's own shape and size** (asked for by the maintainer), no longer the better one of 4 to 3 and 16 to 9, and no longer twice the console's pixels. Wider than 32 to 9 it does not get, and higher than 4 to 3 neither: the game's rooms are not made for that. |
 | 2026-12-20 | **The page keeps the image and the translated code in the browser** (asked for by the maintainer, as the sister projects): chosen once, translated again only if the lifter or the patched functions are others. Nothing of it leaves the browser, and a button removes it. |
+| 2026-12-20 | **In a browser the window and the drawing have a worker of their own** (asked for by the maintainer), as they have threads elsewhere. Without shared memory, which needs headers GitHub Pages does not send: the game's end writes what the painter is to do as bytes. In the same scene 18 pictures a second instead of 14, at 60 % speed instead of 50. |
 | 2026-12-20 | **Measured in a browser, then changed** (the maintainer saw it stutter). What helped: no picture that nobody sees, a clock in step with the display, textures bound only where they are read, branch hints (a quarter less time for the game's code in V8). What did not, and was left out again: registers kept from block to block, condition fields that nobody reads, one look at an address for several accesses: processors and browsers do that themselves. |
 | 2026-12-20 | **Automatic is exact** (asked for by the maintainer): as many pixels as the window shows, no longer the next whole number of the console's. |
 | 2026-12-20 | **Always 60 fields, without the question** (asked for by the maintainer), by the game's own way after a restart. Runs without a window do the same, so scripts from before begin about 12 seconds earlier now. |

@@ -1,65 +1,24 @@
 // SPDX-License-Identifier: MIT
-// The game's worker: the program (web/src, app) with the game's translated code as a second module in its
-// memory and its table of functions. It draws on the canvas the page (player.js) has given it.
+// The worker with the game: the program with the game's translated code as a second module in its memory and its table of
+// functions. What is to be drawn goes to the worker with the canvas (window.js).
 import init, {
-  take, executable, translate, is_current, module_of, functions_of, play, rc_turn, rc_event, rc_sound,
+  take, executable, translate, is_current, module_of, functions_of, rc_sound,
+  game_start, game_turn, game_follow, game_told, game_hand, game_drawn, game_answer,
 } from './pkmnchannel_web.js';
-import { codeFor, write } from './kept.js';
+import { codeFor } from './kept.js';
+import { say, openFolder, written, hostWith, failed, hide, nextPicture, worked, tellStats } from './host.js';
 
 const VERSION = '@VERSION@';
-const say = (message) => postMessage(message);
-
-/* ---- what the program keeps: the memory card, the settings. Read once, written behind its back. ---- */
-const kept = new Map();
-let folder = null;
-let writing = Promise.resolve();
-
-async function openFolder() {
-  try {
-    folder = await (await navigator.storage.getDirectory()).getDirectoryHandle('pkmnchannel', { create: true });
-    /* (The code was here once.) */
-    await folder.removeEntry('code-wasm32.blob').catch(() => {});
-    for await (const [name, handle] of folder.entries()) {
-      if (handle.kind === 'file') kept.set(name, new Uint8Array(await (await handle.getFile()).arrayBuffer()));
-    }
-  } catch (e) {
-    folder = null;
-    say({ log: `nothing is kept: ${e}` });
-  }
-}
-
-function writeFile(name, data) {
-  writing = writing.then(() => write(folder, name, [data])).catch((e) => say({ log: `${name} is not kept: ${e}` }));
-  return writing;
-}
-
-/* ---- what the program wants of the page ---- */
-let canvas = null;
-globalThis.rcHost = {
-  title: (title) => say({ title }),
-  fullscreen: (fullscreen) => say({ fullscreen }),
-  pointer: (pointer) => say({ pointer }),
-  shape: (rgba, width, height, x, y) => {
-    say({ shape: width ? { rgba: new Uint8ClampedArray(rgba), width, height, x, y } : null });
+let canvas = null; /* the port to the worker that has it */
+hostWith({
+  draw: (view) => {
+    const orders = view.slice();
+    canvas.postMessage({ orders }, [orders.buffer]);
   },
-  rumble: (rumble) => say({ rumble }),
-  sound: (sound) => say({ sound }),
-  say: (log) => say({ log }),
-  languages: () => navigator.languages.join(','),
-  load: (name) => kept.get(name),
-  keep: (name, data) => {
-    if (!folder) return false;
-    const copy = data.slice();
-    kept.set(name, copy);
-    writeFile(name, copy);
-    return true;
-  },
-  canvas: () => canvas,
-};
+});
 
-/* ---- the game ---- */
-async function start({ file, language, speed }) {
-  const wasm = await init({ module_or_path: new URL('pkmnchannel_web_bg.wasm', import.meta.url) });
+async function start({ module: program_module, port, file, language, speed, wish }) {
+  const wasm = await init({ module_or_path: program_module });
   await openFolder();
   const reader = new FileReaderSync();
   let told = 0;
@@ -88,57 +47,59 @@ async function start({ file, language, speed }) {
   const first = table.length;
   table.grow(functions_of(code, program));
   await WebAssembly.instantiate(module, { program: { memory, table, base: first } });
-  play(file.size, code, program, first, language, speed);
-  plays = true;
-  for (const data of early.splice(0)) onmessage({ data });
+  canvas = port;
+  game_start(file.size, code, program, first, language, speed, wish);
+  canvas.onmessage = ({ data }) => {
+    try {
+      hear(data);
+    } catch (e) {
+      failed(e);
+    }
+  };
   say({ plays: true });
   turn();
 }
 
-/* A browser draws nothing for a page nobody sees: the game goes on by the clock then. */
-let hidden = false;
-const next = () => {
-  if (hidden || !globalThis.requestAnimationFrame) setTimeout(turn, 8);
-  else requestAnimationFrame(turn);
-};
-let stats = { turns: 0, worked: 0 };
-function turn() {
-  const began = performance.now();
-  let goes = false;
-  try {
-    goes = rc_turn();
-  } catch (e) {
-    say({ failed: `${e?.message || e}` });
-    return;
-  }
-  stats.turns += 1;
-  stats.worked += performance.now() - began;
-  if (goes) next();
-  else writing.then(() => say({ over: true }));
+function hear({ drawn, wish, answer }) {
+  if (drawn !== undefined) game_drawn(drawn);
+  if (wish !== undefined) game_follow(wish);
+  if (answer) game_answer(...answer);
 }
 
-/* What comes before the program is there waits for it. */
-let plays = false;
-const early = [];
+/* Who is late goes on at once, but after the messages that wait: a timer would come later than that. */
+const soon = new MessageChannel();
+soon.port1.onmessage = () => turn();
+
+function turn() {
+  const began = performance.now();
+  let state = 0;
+  try {
+    state = game_turn();
+    const told = game_told();
+    const hand = game_hand();
+    if (told !== undefined || hand !== undefined) canvas.postMessage({ told, hand });
+  } catch (e) {
+    failed(e);
+    return;
+  }
+  worked(began);
+  if (state === 1) nextPicture(turn);
+  else if (state === 2) soon.port2.postMessage(0);
+  else written().then(() => say({ over: true }));
+}
+
 onmessage = ({ data }) => {
-  if (!plays && !data.start && !('hidden' in data)) {
-    early.push(data);
-  } else if (data.event) {
-    const [kind, a = 0, b = 0, c = 0, d = 0] = data.event;
-    rc_event(kind, a, b, c, d);
-  } else if (data.port) {
+  if (data.port) {
     data.port.onmessage = (m) => {
       const samples = rc_sound(m.data);
       data.port.postMessage(samples, [samples.buffer]);
     };
   } else if ('hidden' in data) {
-    hidden = data.hidden;
+    hide(data.hidden);
   } else if (data.stats) {
-    say({ stats });
-    stats = { turns: 0, worked: 0 };
+    tellStats('game');
   } else if (data.start) {
-    canvas = data.start.canvas;
-    start(data.start).catch((e) => say({ failed: `${e?.message || e}` }));
+    start(data.start).catch(failed);
   }
 };
 say({ log: `the game's worker, ${VERSION}` });
