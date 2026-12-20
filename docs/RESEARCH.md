@@ -129,6 +129,12 @@ the hand goes (3 times the ratio), and what covers the picture far away. So one 
 
 A model's file is read from the disc to where it stays, so the place of a draw's vertices tells which file it is of.
 
+## The television's zoom
+
+`0x800a934c` and `0x800a9460` zoom the television to the whole picture or back (the first argument is the television; the scripts' `method_zoomScreen`
+and `method_forceZoomScreen`). Its word at `0x244` is 3 while it fills the picture (`method_isZoomed`). The title's meadow is such a program: its ground and
+its mountains end just beside a 4 to 3 picture.
+
 ## Videos
 
 The scripts lead a video with commands of their own (the executable names them: `StartStream`, `GetStreamFrame`, `IsStreamDone` ...). One video

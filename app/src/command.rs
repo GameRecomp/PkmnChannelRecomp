@@ -188,10 +188,11 @@ fn run(a: &mut Arguments) -> Result<(), Box<dyn std::error::Error>> {
         game::look(&a.options.disc)?;
     }
     let (mut machine, patches) = game::start(&a.options)?;
-    let ratio = if a.options.wide {
-        wide::WIDE
-    } else {
-        wide::USUAL
+    // (As wide as such a window, where one is named.)
+    let ratio = match (a.options.wide, a.window) {
+        (true, Some((w, h))) => wide::within(w as f32 / h.max(1) as f32),
+        (true, None) => wide::WIDE,
+        (false, _) => wide::USUAL,
     };
     let camera = if a.shots.is_empty() && !a.steps && !a.draw && a.film.is_none() {
         None

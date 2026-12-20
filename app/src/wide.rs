@@ -17,6 +17,9 @@ const LEFT: u32 = 0x0c;
 const RIGHT: u32 = 0x10;
 const RATIO: u32 = 0x44;
 const KIND: u32 = 0x50;
+/// The television's zoom: 3 is all of the picture. (Its programs are made for a television: there is nothing beside them.)
+const ZOOM: u32 = 0x244;
+const ZOOMED: u32 = 3;
 /// The kind with an angle and a ratio.
 const PERSPECTIVE: u64 = 1;
 
@@ -73,6 +76,9 @@ pub struct Wide {
     /// reads back, so it must not be another size.
     paints: Cell<bool>,
     until: Cell<u64>,
+    /// The television, once it has been zoomed, and whether it is now.
+    television: Cell<u32>,
+    zoomed: Cell<bool>,
 }
 
 impl Default for Wide {
@@ -81,6 +87,8 @@ impl Default for Wide {
             ratio: Cell::new(USUAL),
             paints: Cell::default(),
             until: Cell::default(),
+            television: Cell::default(),
+            zoomed: Cell::default(),
         }
     }
 }
@@ -96,7 +104,7 @@ impl Wide {
         if self.paints.take() {
             self.until.set(now + AFTER);
         }
-        let free = now >= self.until.get();
+        let free = now >= self.until.get() && !self.zoomed.get();
         self.ratio.set(if free { within(ratio) } else { USUAL });
         self.ratio.get()
     }
@@ -109,8 +117,25 @@ pub fn install(machine: &mut Machine<Console>, at: &Patches) -> Option<Rc<Wide>>
     let w = wide.clone();
     machine.hook(
         camera,
-        Box::new(move |cpu, ram| used(ram, cpu.gpr[3], w.ratio.get())),
+        Box::new(move |cpu, ram| {
+            let tv = physical(w.television.get());
+            let zoom = if tv == 0 { 0 } else { ram.word(tv + ZOOM) };
+            // (Something else: it is gone.)
+            if zoom > ZOOMED {
+                w.television.set(0);
+            }
+            w.zoomed.set(zoom == ZOOMED);
+            used(
+                ram,
+                cpu.gpr[3],
+                if zoom == ZOOMED { USUAL } else { w.ratio.get() },
+            );
+        }),
     );
+    for &zoom in &at.zoom {
+        let w = wide.clone();
+        machine.hook(zoom, Box::new(move |cpu, _| w.television.set(cpu.gpr[3])));
+    }
     if let Some(painting) = at.painting {
         let w = wide.clone();
         machine.hook(painting, Box::new(move |_, _| w.paints.set(true)));

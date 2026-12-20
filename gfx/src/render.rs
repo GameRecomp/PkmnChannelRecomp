@@ -800,13 +800,15 @@ impl Renderer {
 
     /// A rectangle of one colour, in the console's pixels.
     fn plain(&mut self, look: Look, colour: [f32; 4], depth: f32, [x, y, w, h]: [u32; 4]) {
-        let corners = [(x, y), (x + w, y), (x, y + h), (x + w, y + h)].map(|(cx, cy)| Out {
-            position: [
-                cx as f32 / WIDTH * 2.0 - 1.0,
-                1.0 - cy as f32 / HEIGHT * 2.0,
-                depth,
-                1.0,
-            ],
+        // (A pixel larger all around: the scissors say where it ends.)
+        let [x0, y0, x1, y1] = [
+            x as f32 - 1.0,
+            y as f32 - 1.0,
+            (x + w) as f32 + 1.0,
+            (y + h) as f32 + 1.0,
+        ];
+        let corners = [(x0, y0), (x1, y0), (x0, y1), (x1, y1)].map(|(cx, cy)| Out {
+            position: [cx / WIDTH * 2.0 - 1.0, 1.0 - cy / HEIGHT * 2.0, depth, 1.0],
             colours: [colour; 2],
             coordinates: [[0.0; 3]; 8],
         });
@@ -826,7 +828,12 @@ impl Renderer {
             bound: [(0, USUAL); 8],
             uniforms,
             indices: from..from + 6,
-            scissor: [0, 0, width, height],
+            // Its sides where the scissors' and the copies' are: rarely whole pixels are else divided otherwise.
+            scissor: {
+                let (left, right) = (self.across(x).min(width), self.across(x + w).min(width));
+                let (top, low) = (self.down(y).min(height), self.down(y + h).min(height));
+                [left, top, right - left, low - top]
+            },
         });
     }
 }

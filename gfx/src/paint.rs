@@ -594,7 +594,18 @@ impl Painter {
                     wgpu::CompareFunction::Always
                 }),
                 stencil: Default::default(),
-                bias: Default::default(),
+                // What lies on something and is compared as less or equal without writing depth: the console finds the
+                // same depth for the same plane, a GPU in other triangles a little more or less. So it is a little
+                // nearer, as else it is now there and now not.
+                bias: if on && look.depth & 16 == 0 && matches!(look.depth >> 1 & 7, 1 | 3) {
+                    wgpu::DepthBiasState {
+                        constant: -8,
+                        slope_scale: -4.0,
+                        clamp: 0.0,
+                    }
+                } else {
+                    Default::default()
+                },
             }),
             multisample: wgpu::MultisampleState {
                 count: self.samples,

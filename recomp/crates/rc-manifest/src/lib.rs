@@ -56,6 +56,9 @@ pub struct Patches {
     pub camera: Option<u32>,
     /// The one that makes the painting program's picture.
     pub painting: Option<u32>,
+    /// Those that zoom the television to the whole picture, or back; the first argument is the television.
+    #[serde(default)]
+    pub zoom: Vec<u32>,
     /// How the paths of flat models begin that cover the whole picture, and of the one whose balls wait beside it.
     #[serde(default)]
     pub covers: Vec<String>,
@@ -71,6 +74,7 @@ impl Patches {
         let mut all = Vec::new();
         all.extend(self.hand.iter().flat_map(|h| &h[..2]));
         all.extend(self.video.iter().chain(&self.camera).chain(&self.painting));
+        all.extend(&self.zoom);
         all.extend(self.started.iter().map(|s| s[0]));
         if let Some(s) = &self.settings {
             all.extend([s.panel, s.pressed[0], s.hidden, s.step]);
