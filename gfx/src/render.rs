@@ -11,6 +11,7 @@
 use crate::batch::Batch;
 use crate::hand::{Hand, Texture};
 use crate::paint::{Look, Order, Painter, Part, Step, UNIFORMS};
+use crate::quick::Map;
 use crate::tev::Key;
 use crate::texture::{smaller, About, Reading};
 use crate::transform::{Matrices, Out, Settings, Transform, HEIGHT, WIDTH};
@@ -19,7 +20,6 @@ use crate::wide::{self, Fit};
 use rc_hw::gx::{self, Draw, Drawer, State};
 use rc_runtime::Ram;
 use std::cell::RefCell;
-use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -189,11 +189,11 @@ pub struct Renderer {
     /// The vertices without a position of the draw that is made.
     lost: Vec<u32>,
     next: u64,
-    textures: HashMap<About, Cached>,
-    copies: HashMap<u32, Copied>,
+    textures: Map<About, Cached>,
+    copies: Map<u32, Copied>,
     /// The pictures shown so far, and at which of them nothing had been drawn with the copy at an address.
     pictures: u64,
-    unseen: HashMap<u32, u64>,
+    unseen: Map<u32, u64>,
     awaited: Vec<Awaited>,
     /// Counted up whenever textures in memory may have changed.
     epoch: u64,
@@ -309,10 +309,10 @@ impl Renderer {
             lost: Vec::new(),
             // (0 is the painter's: white.)
             next: 1,
-            textures: HashMap::new(),
-            copies: HashMap::new(),
+            textures: Map::default(),
+            copies: Map::default(),
             pictures: 0,
-            unseen: HashMap::new(),
+            unseen: Map::default(),
             awaited: Vec::new(),
             epoch: 0,
             fresh: Vec::new(),

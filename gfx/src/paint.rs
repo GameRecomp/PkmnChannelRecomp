@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: MIT
 //! The painter: it has the GPU for itself, on a thread of its own, and does what the renderer orders.
 
-use crate::batch::Batch;
+use crate::batch::{Batch, Few, More};
+use crate::quick::Map;
 use crate::render::{target_size, Coming, Renderer, Screens};
 use crate::tev::Key;
 use crate::texture::Reading;
-use std::collections::HashMap;
+use std::mem::offset_of;
 use std::sync::mpsc::Sender;
 
 const COLOUR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
@@ -128,23 +129,25 @@ pub struct Painter {
     target: wgpu::TextureView,
     depth: wgpu::TextureView,
     screens: Screens,
-    modules: HashMap<Option<Key>, wgpu::ShaderModule>,
-    pipelines: HashMap<Look, wgpu::RenderPipeline>,
-    layout: wgpu::PipelineLayout,
+    modules: Map<Option<Key>, wgpu::ShaderModule>,
+    pipelines: Map<Look, wgpu::RenderPipeline>,
     uniform_layout: wgpu::BindGroupLayout,
-    texture_layout: wgpu::BindGroupLayout,
-    samplers: HashMap<Reading, wgpu::Sampler>,
-    groups: HashMap<Bound, wgpu::BindGroup>,
+    /// By the units a shader reads, a bit for each: binding a texture costs, and most shaders have one of the eight.
+    layouts: Map<u8, (wgpu::BindGroupLayout, wgpu::PipelineLayout)>,
+    samplers: Map<Reading, wgpu::Sampler>,
+    groups: Map<(u8, Bound), wgpu::BindGroup>,
     /// The textures by their numbers; number 0 is white.
-    views: HashMap<u64, wgpu::TextureView>,
+    views: Map<u64, wgpu::TextureView>,
     vertices: Kept,
+    /// The coordinates few shaders have.
+    more: Kept,
     indices: Kept,
     uniforms: Kept,
     uniform_group: Option<wgpu::BindGroup>,
     /// The sizes of the copies among the textures.
-    copies: HashMap<u64, (u32, u32)>,
+    copies: Map<u64, (u32, u32)>,
     /// The screen's pictures by their addresses, and those that are out of use.
-    shown: HashMap<u32, wgpu::Texture>,
+    shown: Map<u32, wgpu::Texture>,
     spare: Vec<wgpu::Texture>,
     copier: Copier,
     /// How many of the target's pixels are drawn to: it is a part of one larger at most.
@@ -184,30 +187,6 @@ impl Painter {
                 count: None,
             }],
         });
-        let entry = |i: u32| wgpu::BindGroupLayoutEntry {
-            binding: i,
-            visibility: wgpu::ShaderStages::FRAGMENT,
-            ty: if i < 8 {
-                wgpu::BindingType::Texture {
-                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                    view_dimension: wgpu::TextureViewDimension::D2,
-                    multisampled: false,
-                }
-            } else {
-                wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)
-            },
-            count: None,
-        };
-        let entries: Vec<_> = (0..16).map(entry).collect();
-        let texture_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("textures"),
-            entries: &entries,
-        });
-        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("tev"),
-            bind_group_layouts: &[Some(&uniform_layout), Some(&texture_layout)],
-            immediate_size: 0,
-        });
         let copier = Copier::new(&device, size[1]);
         let threads = std::thread::available_parallelism().map_or(1, |n| n.get() / 2);
         let mut p = Painter {
@@ -217,20 +196,20 @@ impl Painter {
             device,
             queue,
             screens,
-            modules: HashMap::new(),
-            pipelines: HashMap::new(),
-            layout,
+            modules: Map::default(),
+            pipelines: Map::default(),
             uniform_layout,
-            texture_layout,
-            samplers: HashMap::new(),
-            groups: HashMap::new(),
-            views: HashMap::new(),
+            layouts: Map::default(),
+            samplers: Map::default(),
+            groups: Map::default(),
+            views: Map::default(),
             vertices: Kept::new(wgpu::BufferUsages::VERTEX),
+            more: Kept::new(wgpu::BufferUsages::VERTEX),
             indices: Kept::new(wgpu::BufferUsages::INDEX),
             uniforms: Kept::new(wgpu::BufferUsages::UNIFORM),
             uniform_group: None,
-            copies: HashMap::new(),
-            shown: HashMap::new(),
+            copies: Map::default(),
+            shown: Map::default(),
             spare: Vec::new(),
             copier,
             extent,
@@ -261,7 +240,7 @@ impl Painter {
                 self.views.remove(&number);
                 self.copies.remove(&number);
                 self.groups
-                    .retain(|bound, _| bound.iter().all(|b| b.0 != number));
+                    .retain(|(_, bound), _| bound.iter().all(|b| b.0 != number));
             }
             Order::Draw(mut batch) => {
                 self.paint(&mut batch);
@@ -272,7 +251,7 @@ impl Painter {
                 if self.copies.get(&number) != Some(&part.size) {
                     let texture = self.picture(part.size);
                     self.groups
-                        .retain(|bound, _| bound.iter().all(|b| b.0 != number));
+                        .retain(|(_, bound), _| bound.iter().all(|b| b.0 != number));
                     self.views
                         .insert(number, texture.create_view(&Default::default()));
                     self.copies.insert(number, part.size);
@@ -406,36 +385,64 @@ impl Painter {
             .insert(number, t.create_view(&Default::default()));
     }
 
-    fn group(&mut self, bound: &Bound) -> wgpu::BindGroup {
-        if let Some(g) = self.groups.get(bound) {
+    /// The layouts for a shader that reads these units, a bit for each.
+    fn layout(&mut self, units: u8) -> &(wgpu::BindGroupLayout, wgpu::PipelineLayout) {
+        let (device, uniforms) = (&self.device, &self.uniform_layout);
+        self.layouts.entry(units).or_insert_with(|| {
+            let entry = |i: u32| wgpu::BindGroupLayoutEntry {
+                binding: i,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: if i < 8 {
+                    wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    }
+                } else {
+                    wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)
+                },
+                count: None,
+            };
+            let entries: Vec<_> = read(units).flat_map(|i| [i, 8 + i]).map(entry).collect();
+            let textures = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("textures"),
+                entries: &entries,
+            });
+            let whole = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("tev"),
+                bind_group_layouts: &[Some(uniforms), Some(&textures)],
+                immediate_size: 0,
+            });
+            (textures, whole)
+        })
+    }
+
+    fn group(&mut self, units: u8, bound: &Bound) -> wgpu::BindGroup {
+        if let Some(g) = self.groups.get(&(units, *bound)) {
             return g.clone();
         }
-        for &(_, reading) in bound {
-            let device = &self.device;
+        for i in read(units) {
+            let (device, reading) = (&self.device, bound[i as usize].1);
             self.samplers
                 .entry(reading)
                 .or_insert_with(|| sampler(device, &reading));
         }
-        let views = bound
-            .iter()
-            .enumerate()
-            .map(|(i, (number, _))| wgpu::BindGroupEntry {
-                binding: i as u32,
-                resource: wgpu::BindingResource::TextureView(&self.views[number]),
-            });
-        let samplers = bound
-            .iter()
-            .enumerate()
-            .map(|(i, (_, reading))| wgpu::BindGroupEntry {
-                binding: 8 + i as u32,
-                resource: wgpu::BindingResource::Sampler(&self.samplers[reading]),
-            });
+        let layout = self.layout(units).0.clone();
+        let entries: Vec<_> = read(units)
+            .flat_map(|i| {
+                let (number, reading) = &bound[i as usize];
+                let view = wgpu::BindingResource::TextureView(&self.views[number]);
+                let sampler = wgpu::BindingResource::Sampler(&self.samplers[reading]);
+                [(i, view), (8 + i, sampler)]
+            })
+            .map(|(binding, resource)| wgpu::BindGroupEntry { binding, resource })
+            .collect();
         let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: None,
-            layout: &self.texture_layout,
-            entries: &views.chain(samplers).collect::<Vec<_>>(),
+            layout: &layout,
+            entries: &entries,
         });
-        self.groups.insert(*bound, group.clone());
+        self.groups.insert((units, *bound), group.clone());
         group
     }
 
@@ -443,6 +450,7 @@ impl Painter {
         if self.pipelines.contains_key(look) {
             return;
         }
+        let layout = self.layout(units(look)).1.clone();
         let device = &self.device;
         let module = self.modules.entry(look.shader.clone()).or_insert_with(|| {
             let source = match &look.shader {
@@ -454,21 +462,42 @@ impl Painter {
                 source: wgpu::ShaderSource::Wgsl(source.into()),
             })
         });
-        let formats = [wgpu::VertexFormat::Float32x4; 3].into_iter();
-        let formats = formats.chain([wgpu::VertexFormat::Float32x3; 8]);
-        let mut offset = 0;
-        let attributes: Vec<_> = formats
-            .enumerate()
-            .map(|(i, format)| {
-                let at = offset;
-                offset += format.size();
-                wgpu::VertexAttribute {
-                    format,
-                    offset: at,
-                    shader_location: i as u32,
-                }
+        // Who has no more than two coordinates is told that the others are the second one: nobody reads them.
+        let many = needs_more(look);
+        let attribute = |(shader_location, format, offset): (u32, wgpu::VertexFormat, usize)| {
+            wgpu::VertexAttribute {
+                format,
+                offset: offset as u64,
+                shader_location,
+            }
+        };
+        use wgpu::VertexFormat::{Float32x3, Float32x4, Unorm8x4};
+        let mut few = vec![
+            (0, Float32x4, offset_of!(Few, position)),
+            (1, Unorm8x4, offset_of!(Few, colours)),
+            (2, Unorm8x4, offset_of!(Few, colours) + 4),
+            (3, Float32x3, offset_of!(Few, coordinates)),
+            (4, Float32x3, offset_of!(Few, coordinates) + 12),
+        ];
+        let others = 5..11;
+        if !many {
+            let (_, format, at) = few[4];
+            few.extend(others.clone().map(|i| (i, format, at)));
+        }
+        let few: Vec<_> = few.into_iter().map(attribute).collect();
+        let more = others.map(|i| (i, Float32x3, 12 * (i as usize - 5)));
+        let more: Vec<_> = more.map(attribute).collect();
+        let buffer = |size: usize, attributes| {
+            Some(wgpu::VertexBufferLayout {
+                array_stride: size as u64,
+                step_mode: wgpu::VertexStepMode::Vertex,
+                attributes,
             })
-            .collect();
+        };
+        let buffers = [
+            buffer(size_of::<Few>(), &few),
+            buffer(size_of::<More>(), &more),
+        ];
         let mut write = wgpu::ColorWrites::empty();
         write.set(wgpu::ColorWrites::COLOR, look.write[0]);
         write.set(wgpu::ColorWrites::ALPHA, look.write[1]);
@@ -491,16 +520,12 @@ impl Painter {
         let on = look.depth & 1 != 0;
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("tev"),
-            layout: Some(&self.layout),
+            layout: Some(&layout),
             vertex: wgpu::VertexState {
                 module,
                 entry_point: Some("vertex"),
                 compilation_options: Default::default(),
-                buffers: &[Some(wgpu::VertexBufferLayout {
-                    array_stride: offset,
-                    step_mode: wgpu::VertexStepMode::Vertex,
-                    attributes: &attributes,
-                })],
+                buffers: &buffers[..if many { 2 } else { 1 }],
             },
             primitive: wgpu::PrimitiveState {
                 front_face: wgpu::FrontFace::Cw,
@@ -546,10 +571,20 @@ impl Painter {
         for d in &batch.draws {
             self.pipeline(&d.look);
         }
-        let groups: Vec<_> = batch.draws.iter().map(|d| self.group(&d.bound)).collect();
+        let groups: Vec<_> = batch
+            .draws
+            .iter()
+            .map(|d| self.group(units(&d.look), &d.bound))
+            .collect();
         // (Every host we know has its lowest byte first, as the GPU.)
-        let vertices = bytemuck::cast_slice(batch.transformed(self.threads));
-        self.vertices.fill(&self.device, &self.queue, vertices);
+        let many = batch.draws.iter().any(|d| needs_more(&d.look));
+        let (few, more) = batch.transformed(self.threads, many);
+        let few = bytemuck::cast_slice(few);
+        self.vertices.fill(&self.device, &self.queue, few);
+        if many {
+            let more = bytemuck::cast_slice(more);
+            self.more.fill(&self.device, &self.queue, more);
+        }
         let indices = bytemuck::cast_slice(&batch.indices);
         self.indices.fill(&self.device, &self.queue, indices);
         if self
@@ -597,21 +632,50 @@ impl Painter {
                 ..Default::default()
             });
             pass.set_vertex_buffer(0, self.vertices.get().slice(..));
+            if many {
+                pass.set_vertex_buffer(1, self.more.get().slice(..));
+            }
             pass.set_index_buffer(self.indices.get().slice(..), wgpu::IndexFormat::Uint32);
             let [width, height] = self.extent;
             pass.set_viewport(0.0, 0.0, width, height, 0.0, 1.0);
             let steps = batch.draws.iter().zip(&groups);
+            let mut before: Option<&Step> = None;
             for (d, group) in steps.filter(|(d, _)| !d.indices.is_empty()) {
-                pass.set_pipeline(&self.pipelines[&d.look]);
+                // (Each of these costs, in a browser above all.)
+                if before.is_none_or(|b| b.look != d.look) {
+                    pass.set_pipeline(&self.pipelines[&d.look]);
+                }
+                let same = |b: &Step| b.bound == d.bound && units(&b.look) == units(&d.look);
+                if !before.is_some_and(same) {
+                    pass.set_bind_group(1, group, &[]);
+                }
                 pass.set_bind_group(0, &*uniforms, &[d.uniforms]);
-                pass.set_bind_group(1, group, &[]);
-                let [x, y, w, h] = d.scissor;
-                pass.set_scissor_rect(x, y, w, h);
+                if before.is_none_or(|b| b.scissor != d.scissor) {
+                    let [x, y, w, h] = d.scissor;
+                    pass.set_scissor_rect(x, y, w, h);
+                }
+                before = Some(d);
                 pass.draw_indexed(d.indices.clone(), 0, 0..1);
             }
         }
         self.queue.submit([encoder.finish()]);
     }
+}
+
+/// The units a shader reads, a bit for each.
+fn units(look: &Look) -> u8 {
+    look.shader.as_ref().map_or(0, Key::units)
+}
+
+/// Their numbers.
+fn read(units: u8) -> impl Iterator<Item = u32> {
+    (0..8).filter(move |i| units >> i & 1 != 0)
+}
+
+/// Whether a shader has coordinates that are in [`More`].
+fn needs_more(look: &Look) -> bool {
+    let last = look.shader.as_ref().map_or(0, Key::coordinates);
+    last > Few::default().coordinates.len()
 }
 
 /// What is drawn into, and copied from.

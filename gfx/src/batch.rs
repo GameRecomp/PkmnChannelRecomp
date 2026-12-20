@@ -7,6 +7,34 @@ use crate::transform::{Matrices, Out, Settings, Transform};
 use crate::vertex::Vertex;
 use rc_hw::gx::State;
 
+/// A vertex as the GPU gets it, with all that most shaders read. (The console's colours have 8 bits here, too.)
+#[derive(Debug, Clone, Copy, PartialEq, Default, bytemuck::Pod, bytemuck::Zeroable)]
+#[repr(C)]
+pub struct Few {
+    pub position: [f32; 4],
+    pub colours: [[u8; 4]; 2],
+    pub coordinates: [[f32; 3]; 2],
+}
+
+/// The other coordinates.
+pub type More = [[f32; 3]; 6];
+
+/// Where the vertices of a piece, or of a part of one, go.
+type Part<'a> = (Piece, &'a mut [Few], &'a mut [More]);
+
+fn few(v: &Out) -> Few {
+    let part = |c: f32| (c.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+    Few {
+        position: v.position,
+        colours: v.colours.map(|c| c.map(part)),
+        coordinates: [v.coordinates[0], v.coordinates[1]],
+    }
+}
+
+fn more(v: &Out) -> More {
+    std::array::from_fn(|i| v.coordinates[2 + i])
+}
+
 /// Vertices that follow each other, in the same way.
 #[derive(Clone, Copy)]
 struct Piece {
@@ -27,7 +55,8 @@ pub struct Batch {
     made_from: Option<([u64; 2], u32)>,
     count: usize,
     /// As many as there ever were: only the first `count` of them mean something, after `transformed`.
-    vertices: Vec<Out>,
+    vertices: Vec<Few>,
+    more: Vec<More>,
     pub indices: Vec<u32>,
     pub uniforms: Vec<u8>,
     pub draws: Vec<Step>,
@@ -105,23 +134,30 @@ impl Batch {
         first
     }
 
-    /// All vertices as the rasteriser gets them, made by so many threads at most.
-    pub fn transformed(&mut self, threads: usize) -> &[Out] {
+    /// All vertices as the GPU gets them, made by so many threads at most; the second part only if it is wanted.
+    pub fn transformed(&mut self, threads: usize, many: bool) -> (&[Few], &[More]) {
+        let others = if many { self.count } else { 0 };
         if self.vertices.len() < self.count {
-            self.vertices.resize(self.count, Out::default());
+            self.vertices.resize(self.count, Few::default());
+        }
+        if self.more.len() < others {
+            self.more.resize(others, More::default());
         }
         let threads = threads.min(self.raw.len() / FEW).max(1);
         let share = self.count.div_ceil(threads).max(1);
-        let (mut pieces, mut out) = (self.pieces.iter(), &mut self.vertices[..self.count]);
-        let mut jobs: Vec<Vec<(Piece, &mut [Out])>> = Vec::with_capacity(threads);
+        let mut pieces = self.pieces.iter();
+        let (mut out, mut out_more) = (&mut self.vertices[..self.count], &mut self.more[..others]);
+        let mut jobs: Vec<Vec<Part<'_>>> = Vec::with_capacity(threads);
         let (mut job, mut size) = (Vec::new(), 0);
         let mut rest = pieces.next().copied();
         while let Some(p) = rest {
             // (A long piece is divided.)
             let n = p.count.min(share - size);
-            let (these, others) = std::mem::take(&mut out).split_at_mut(n);
-            out = others;
-            job.push((Piece { count: n, ..p }, these));
+            let (these, after) = std::mem::take(&mut out).split_at_mut(n);
+            let (these_more, after_more) =
+                std::mem::take(&mut out_more).split_at_mut(if many { n } else { 0 });
+            (out, out_more) = (after, after_more);
+            job.push((Piece { count: n, ..p }, these, these_more));
             size += n;
             rest = if n < p.count {
                 Some(Piece {
@@ -140,32 +176,39 @@ impl Batch {
         jobs.push(job);
         let (raw, ready) = (&self.raw, &self.ready);
         let (matrices, settings) = (&self.matrices, &self.settings);
-        let work = |job: Vec<(Piece, &mut [Out])>| {
-            for (p, out) in job {
+        let work = |job: Vec<Part<'_>>| {
+            for (p, out, out_more) in job {
+                let mut put = |i: usize, v: &Out| {
+                    out[i] = few(v);
+                    if let Some(to) = out_more.get_mut(i) {
+                        *to = more(v);
+                    }
+                };
                 let Some((from, m, s)) = p.raw else {
-                    out.copy_from_slice(&ready[p.ready..p.ready + p.count]);
+                    let these = &ready[p.ready..p.ready + p.count];
+                    these.iter().enumerate().for_each(|(i, v)| put(i, v));
                     continue;
                 };
                 let transform = Transform::new(&matrices[m], &settings[s]);
-                for (o, v) in out.iter_mut().zip(&raw[from..from + p.count]) {
-                    *o = transform.vertex(v);
+                for (i, v) in raw[from..from + p.count].iter().enumerate() {
+                    put(i, &transform.vertex(v));
                 }
             }
         };
         // (There may be no threads at all.)
         if jobs.len() == 1 {
             jobs.into_iter().for_each(work);
-            return &self.vertices[..self.count];
+        } else {
+            std::thread::scope(|scope| {
+                let mut jobs = jobs.into_iter();
+                let own = jobs.next();
+                for job in jobs.filter(|j| !j.is_empty()) {
+                    scope.spawn(|| work(job));
+                }
+                own.map(work);
+            });
         }
-        std::thread::scope(|scope| {
-            let mut jobs = jobs.into_iter();
-            let own = jobs.next();
-            for job in jobs.filter(|j| !j.is_empty()) {
-                scope.spawn(|| work(job));
-            }
-            own.map(work);
-        });
-        &self.vertices[..self.count]
+        (&self.vertices[..self.count], &self.more[..others])
     }
 }
 
@@ -212,9 +255,10 @@ mod tests {
             b.read(&s, v, &mut lost);
         }
         assert_eq!(lost.len(), 3000 / 7);
-        let one = b.transformed(1).to_vec();
-        let many = b.transformed(7).to_vec();
-        assert!(one == many);
+        let of = |(few, more): (&[Few], &[More])| (few.to_vec(), more.to_vec());
+        let (one, more) = of(b.transformed(1, true));
+        assert!((one.clone(), more) == of(b.transformed(7, true)));
+        assert!((one.clone(), vec![]) == of(b.transformed(7, false)));
         let mut at = 0;
         let mut moved = 0;
         for n in 0..3000 {

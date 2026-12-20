@@ -8,6 +8,7 @@
 mod batch;
 mod hand;
 mod paint;
+mod quick;
 mod render;
 mod tev;
 mod texture;

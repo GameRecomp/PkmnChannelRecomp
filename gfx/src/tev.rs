@@ -113,6 +113,23 @@ impl Key {
         self.indirect.iter().map(of)
     }
 
+    /// The units that are read, a bit for each.
+    pub fn units(&self) -> u8 {
+        let stages = self.stages.iter().filter_map(|s| s.texture);
+        let movers = self.indirect.iter().map(|i| i.unit);
+        let all = stages.map(|t| t.0).chain(movers);
+        all.fold(0, |units, u| units | 1 << u)
+    }
+
+    /// How many coordinates there must be: one more than the number of the last one that is read.
+    pub fn coordinates(&self) -> usize {
+        let stages = self.stages.iter();
+        let stages = stages.flat_map(|s| [s.texture.map(|t| t.1), s.coordinate]);
+        let movers = self.indirect.iter().map(|i| i.coordinate);
+        let last = stages.flatten().chain(movers).max();
+        last.map_or(0, |c| usize::from(c) + 1)
+    }
+
     /// Whether the shader says the depth: it must not be compared before.
     fn says_depth(&self) -> bool {
         self.depth[0] != 0 && self.textures().next().is_some()
