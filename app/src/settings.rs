@@ -41,6 +41,47 @@ pub enum Aspect {
     Wide,
 }
 
+/// How many pictures a second the window shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Rate {
+    /// Each one at once.
+    #[serde(rename = "unlimited")]
+    Unlimited,
+    #[serde(rename = "30")]
+    R30,
+    #[serde(rename = "50")]
+    R50,
+    #[serde(rename = "60")]
+    R60,
+    #[serde(rename = "120")]
+    R120,
+    /// As the display takes them.
+    #[serde(rename = "vsync")]
+    Vsync,
+}
+
+impl Rate {
+    pub const ALL: [Rate; 6] = [
+        Rate::Unlimited,
+        Rate::R30,
+        Rate::R50,
+        Rate::R60,
+        Rate::R120,
+        Rate::Vsync,
+    ];
+
+    /// So many at most.
+    pub fn most(self) -> Option<u32> {
+        match self {
+            Rate::Unlimited | Rate::Vsync => None,
+            Rate::R30 => Some(30),
+            Rate::R50 => Some(50),
+            Rate::R60 => Some(60),
+            Rate::R120 => Some(120),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Settings {
     /// The image of the disc the player has chosen; empty: none.
@@ -50,6 +91,7 @@ pub struct Settings {
     /// Pixels for one of the console's each way; 0: as many as the window has.
     pub resolution: u32,
     pub smooth_textures: bool,
+    pub fps: Rate,
     /// How fast the game goes, and how many pictures a second there are.
     pub show_speed: bool,
     pub show_fps: bool,
@@ -79,6 +121,7 @@ impl Default for Settings {
             aspect: Aspect::Auto,
             resolution: 0,
             smooth_textures: true,
+            fps: Rate::Unlimited,
             show_speed: false,
             show_fps: false,
             volume: 100,

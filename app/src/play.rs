@@ -14,7 +14,7 @@ use crate::overlay::{self, Overlay, Scene};
 use crate::own::Wanted;
 use crate::pad::Input;
 use crate::present::{part, Present};
-use crate::settings::{Aspect, Background, Kept, Settings, FINEST};
+use crate::settings::{Aspect, Background, Kept, Rate, Settings, FINEST};
 use crate::sound;
 use crate::wide;
 #[cfg(target_family = "wasm")]
@@ -65,6 +65,8 @@ struct Shared {
     paused: bool,
     /// But goes on for so many of its parts, to show what was changed.
     parts: u32,
+    /// So many pictures are left out after each in any case: nobody wants to see them.
+    sparse: u32,
     /// In percent of the console's, and pictures a second.
     speed: Option<(u32, u32)>,
     quit: bool,
@@ -106,6 +108,7 @@ pub struct Wish {
     own: Option<Wanted>,
     paused: bool,
     parts: u32,
+    sparse: u32,
     quit: bool,
     volume: u32,
     /// How pictures are to be drawn.
@@ -140,6 +143,7 @@ impl Shared {
             own: self.own,
             paused: self.paused,
             parts: std::mem::take(&mut self.parts),
+            sparse: self.sparse,
             quit: self.quit,
             volume: sound::VOLUME.load(Ordering::Relaxed),
             scale,
@@ -160,6 +164,7 @@ impl Shared {
         (self.ratio, self.own) = (wish.ratio, wish.own);
         (self.paused, self.quit) = (wish.paused, wish.quit);
         self.parts = self.parts.max(wish.parts);
+        self.sparse = wish.sparse;
         sound::VOLUME.store(wish.volume, Ordering::Relaxed);
         screens.draw_as(wish.scale, wish.smooth);
     }
@@ -389,6 +394,9 @@ fn player(options: &Options, settings: Kept, script: Vec<Press>) -> (WindowOptio
         script,
         shared,
         screens: Screens::default(),
+        limit: Limit::default(),
+        seen: (Instant::now(), 0),
+        fps: 0,
         size,
         language: options.language,
         fingers: 0,
@@ -561,7 +569,7 @@ impl Runner {
         let Runner {
             machine, patches, ..
         } = self;
-        let all;
+        let (all, sparse);
         {
             let mut s = lock(&self.shared);
             if s.quit {
@@ -598,6 +606,7 @@ impl Runner {
             self.rests = false;
             s.parts = s.parts.saturating_sub(1);
             all = s.parts > 0;
+            sparse = s.sparse;
             let mut held = s.pad;
             let scripted = pad(&self.script, machine.now());
             held.buttons |= scripted.buttons;
@@ -647,7 +656,7 @@ impl Runner {
             .skip(if all || patches.needs_all(machine.now()) {
                 0
             } else {
-                skip
+                skip.max(sparse)
             });
         let fields = machine.devices().fields();
         if fields != self.fields {
@@ -807,6 +816,29 @@ fn shown(window: (u32, u32), ratio: f32) -> [u32; 2] {
     [w * window.0 as f32, h * window.1 as f32].map(|v| v.round() as u32)
 }
 
+/// Keeps the window from showing more pictures than the player wants.
+#[derive(Default)]
+struct Limit {
+    /// When the next one may come.
+    next: Option<Instant>,
+}
+
+impl Limit {
+    fn allows(&mut self, most: Option<u32>, now: Instant) -> bool {
+        let Some(most) = most else { return true };
+        let each = Duration::from_secs(1) / most;
+        // (About as often as the game makes them one or the other comes a little early: it is not to wait for that.)
+        let early = Duration::from_millis(1);
+        let next = self.next.unwrap_or(now);
+        if now + early < next {
+            return false;
+        }
+        // In step with the last ones, if it is not long ago.
+        self.next = Some(next.max(now.checked_sub(each).unwrap_or(now)) + each);
+        true
+    }
+}
+
 struct Player {
     options: Options,
     settings: Kept,
@@ -841,6 +873,11 @@ struct Player {
     painter: Rc<RefCell<Option<Away>>>,
     shared: Arc<Mutex<Shared>>,
     screens: Screens,
+    limit: Limit,
+    /// Pictures shown since then.
+    seen: (Instant, u32),
+    /// And in a second before that.
+    fps: u32,
     input: Input,
     hand: Hand,
     /// What the system's pointer looks like, and what the hand looked like first.
@@ -991,10 +1028,26 @@ impl Stage for Player {
         let mut s = lock(&self.shared);
         // (Here, as this is asked all the time.)
         s.pad = self.input.pad();
-        let over = std::mem::take(&mut self.changed)
+        if s.ended.is_some() {
+            return true;
+        }
+        let new = self.changed
             || s.skips != self.skips
-            || self.settings.now.counts() && s.speed != self.speed;
-        over || self.screens.is_new() || s.ended.is_some()
+            || self.settings.now.counts() && s.speed != self.speed
+            || self.screens.is_new();
+        if !new
+            || !self
+                .limit
+                .allows(self.settings.now.fps.most(), Instant::now())
+        {
+            return false;
+        }
+        self.changed = false;
+        true
+    }
+
+    fn waits(&self) -> bool {
+        self.settings.now.fps == Rate::Vsync
     }
 
     fn frame(&mut self, window: &mut Window, frame: &mut Frame<'_>) -> Next {
@@ -1008,7 +1061,12 @@ impl Stage for Player {
             if s.ended.is_some() || s.quit {
                 return Next::Quit;
             }
-            (self.speed, self.skips) = (s.speed, s.skips);
+            self.skips = s.skips;
+            if s.speed != self.speed || self.seen.0.elapsed() > Duration::from_secs(2) {
+                self.speed = s.speed;
+                let (since, seen) = std::mem::replace(&mut self.seen, (Instant::now(), 0));
+                self.fps = (f64::from(seen) / since.elapsed().as_secs_f64()).round() as u32;
+            }
             (s.hand, s.title, s.rumbles && !s.paused)
         };
         window.rumble(rumbles);
@@ -1037,13 +1095,17 @@ impl Stage for Player {
         let present = self.present.as_mut().expect("made in `enter`");
         if let Some(p) = self.screens.take() {
             present.take(frame.gpu, &p);
+            self.seen.1 += 1;
         }
         present.draw(frame.gpu, &frame.view, frame.size, ratio);
         let scene = Scene {
             menu: self.menu.as_ref(),
             settings: &self.settings.now,
             language: self.language,
-            speed: self.speed.filter(|_| self.settings.now.counts()),
+            speed: self
+                .speed
+                .filter(|_| self.settings.now.counts())
+                .map(|(speed, _)| (speed, self.fps)),
             ratio: self.settings.now.ratio(self.size),
             pixels: self.pixels(),
             title,
@@ -1192,6 +1254,11 @@ impl Player {
         let mut s = lock(&self.shared);
         let other = s.ratio != ratio || self.drawn != scale || smooth;
         s.ratio = ratio;
+        // (The game makes 60.)
+        s.sparse = now
+            .fps
+            .most()
+            .map_or(0, |most| (60 / most).saturating_sub(1));
         s.own = Some(Wanted {
             rumble: now.rumble,
             surround: now.surround,
@@ -1280,6 +1347,36 @@ mod tests {
         window.hear(game.told());
         assert_eq!((window.chosen, window.skips), (true, Some(0.5)));
         assert!(!game.told().chosen);
+    }
+
+    #[test]
+    fn no_more_than_wanted() {
+        // Asked each millisecond, with a new picture 60 times a second.
+        let shown = |most| {
+            let (mut limit, begin) = (Limit::default(), Instant::now());
+            let (mut made, mut taken, mut count) = (0, 0, 0);
+            for ms in 0..10_000 {
+                made = made.max(ms * 60 / 1000 + 1);
+                if made > taken && limit.allows(most, begin + Duration::from_millis(ms)) {
+                    (taken, count) = (made, count + 1);
+                }
+            }
+            count
+        };
+        assert_eq!(
+            (shown(None), shown(Some(120)), shown(Some(60))),
+            (600, 600, 600)
+        );
+        assert!(
+            (498..=502).contains(&shown(Some(50))),
+            "{}",
+            shown(Some(50))
+        );
+        assert!(
+            (299..=302).contains(&shown(Some(30))),
+            "{}",
+            shown(Some(30))
+        );
     }
 
     #[test]

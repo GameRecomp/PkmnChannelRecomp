@@ -119,6 +119,7 @@ pub fn run(_options: &WindowOptions, stage: &mut dyn Stage) -> Result<(), String
             std::thread::sleep(Duration::from_millis(1));
             continue;
         }
+        gpu.wait(stage.waits());
         let Some(picture) = gpu.acquire()? else {
             std::thread::sleep(Duration::from_millis(10));
             continue;

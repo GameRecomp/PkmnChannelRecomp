@@ -95,6 +95,11 @@ pub trait Stage {
         true
     }
 
+    /// Whether each picture waits for the display to take it. Else it is there at once.
+    fn waits(&self) -> bool {
+        false
+    }
+
     /// Draw one frame.
     fn frame(&mut self, window: &mut Window, frame: &mut Frame<'_>) -> Next;
 }

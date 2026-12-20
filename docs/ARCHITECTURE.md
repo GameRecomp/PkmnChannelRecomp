@@ -44,6 +44,10 @@ made again: the player's image, copied by a worker of its own (`keep.js`) while 
 wanted for, which packages use too. A blob says itself whether it is still right: by the executable, the lifter's sources and, in WebAssembly, the functions that
 are patched, as others call them directly there. A new version of the page alone translates nothing again.
 
+**How many pictures a second** the window shows is a setting (`fps`). Without a limit a new picture is shown at once, without waiting for the display (wgpu's
+`Mailbox` where there is one, else what does not wait); `vsync` waits for it. A limit is kept by `Limit` in `app/src/play.rs`, and with 30 the game leaves every second picture
+out, as nobody would see it.
+
 **Too slow for every picture** (on any system): `Pace` leaves some out, up to three of four, so that the game and its sound keep their speed. Not while the game
 reads its pictures back.
 

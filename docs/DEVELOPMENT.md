@@ -59,6 +59,7 @@ the player's folder, written when the menu is closed:
 | Setting | What |
 |---|---|
 | `fullscreen` | F11 |
+| `fps` | how many pictures a second the window shows: `unlimited` (each at once), `30`, `50`, `60`, `120`, or `vsync` (as the display takes them). The game makes 60 |
 | `show_speed`, `show_fps` | in a corner: how fast the game goes, in percent; how many pictures a second it shows |
 | `aspect` | `auto`: as wide as the window, from 4:3 to 32:9; `4:3`; `16:9`. F10 goes from one of the last two to the other |
 | `disc` | the image the player has chosen; one that is beside the program goes before it |

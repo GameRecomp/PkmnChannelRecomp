@@ -47,6 +47,8 @@ pub struct Gpu {
     pub slow: bool,
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
+    /// How pictures come to the display without waiting for it.
+    at_once: wgpu::PresentMode,
 }
 
 /// One frame being drawn.
@@ -99,12 +101,14 @@ impl Gpu {
             .ok_or("the graphics adapter cannot draw on this window")?;
         // The game's colours are sRGB values already: no conversion on the way to the screen.
         config.format = config.format.remove_srgb_suffix();
-        // With OpenGL waiting for the display would keep the driver from the threads that draw.
-        config.present_mode = if adapter.get_info().backend == wgpu::Backend::Gl {
-            wgpu::PresentMode::AutoNoVsync
+        // The newest picture when the display takes one, without waiting; else at once, even in the middle of one.
+        let there = surface.get_capabilities(&adapter).present_modes;
+        let at_once = if there.contains(&wgpu::PresentMode::Mailbox) {
+            wgpu::PresentMode::Mailbox
         } else {
-            wgpu::PresentMode::AutoVsync
+            wgpu::PresentMode::AutoNoVsync
         };
+        config.present_mode = at_once;
         surface.configure(&device, &config);
         Ok(Gpu {
             device,
@@ -114,6 +118,7 @@ impl Gpu {
             slow: slow(&adapter),
             surface,
             config,
+            at_once,
         })
     }
 
@@ -138,6 +143,19 @@ impl Gpu {
     pub(crate) fn resize(&mut self, size: (u32, u32)) {
         if size.0 > 0 && size.1 > 0 && size != (self.config.width, self.config.height) {
             (self.config.width, self.config.height) = size;
+            self.configure();
+        }
+    }
+
+    /// Pictures wait for the display from now on, or do not. (With OpenGL nobody else has the driver in the meantime.)
+    pub(crate) fn wait(&mut self, waits: bool) {
+        let mode = if waits {
+            wgpu::PresentMode::AutoVsync
+        } else {
+            self.at_once
+        };
+        if mode != self.config.present_mode {
+            self.config.present_mode = mode;
             self.configure();
         }
     }

@@ -5,7 +5,7 @@
 use crate::first::Shown;
 use crate::menu::{bar, Menu, Page, Rect, Row, PAGES, SIZE};
 use crate::pad::{button_label, ACTIONS};
-use crate::settings::{Aspect, Background, Settings, SYSTEM};
+use crate::settings::{Aspect, Background, Rate, Settings, SYSTEM};
 use crate::words::{self, Word};
 use egui::{pos2, vec2, Align2, Color32, FontId, Painter, Pos2, Stroke};
 use rc_platform::{wgpu, Frame, Gpu, Key};
@@ -485,6 +485,14 @@ impl Pen {
                 (words::RESOLUTION, value)
             }
             Row::Smooth => (words::SMOOTH, on(s.smooth_textures)),
+            Row::Rate => {
+                let value = match (s.fps, s.fps.most()) {
+                    (_, Some(most)) => most.to_string(),
+                    (Rate::Vsync, _) => self.word(words::VSYNC).to_owned(),
+                    _ => self.word(words::UNLIMITED).to_owned(),
+                };
+                (words::RATE, value)
+            }
             Row::Speed => (words::SPEED, on(s.show_speed)),
             Row::Fps => (words::FPS, on(s.show_fps)),
             Row::Volume => (words::VOLUME, format!("{} %", s.volume)),

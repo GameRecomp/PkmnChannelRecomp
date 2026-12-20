@@ -34,6 +34,9 @@ words! {
     SHAPE: "Format", "Format", "Format", "Formato", "Formato";
     RESOLUTION: "Resolution", "Auflösung", "Résolution", "Resolución", "Risoluzione";
     SMOOTH: "Smooth small textures", "Kleine Texturen glätten", "Lisser les petites textures", "Suavizar texturas pequeñas", "Ammorbidisci texture piccole";
+    RATE: "Pictures a second", "Bilder pro Sekunde", "Images par seconde", "Imágenes por segundo", "Immagini al secondo";
+    UNLIMITED: "unlimited", "unbegrenzt", "illimité", "sin límite", "illimitate";
+    VSYNC: "VSync", "VSync", "VSync", "VSync", "VSync";
     SPEED: "Show speed", "Tempo anzeigen", "Afficher la vitesse", "Mostrar velocidad", "Mostra velocità";
     FPS: "Show FPS", "FPS anzeigen", "Afficher les FPS", "Mostrar los FPS", "Mostra gli FPS";
     SURROUND: "Surround sound", "Surround sound", "Surround sound", "Surround sound", "Surround sound";

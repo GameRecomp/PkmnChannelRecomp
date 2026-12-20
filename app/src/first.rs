@@ -245,6 +245,10 @@ impl<S: Stage> Stage for First<S> {
         }
     }
 
+    fn waits(&self) -> bool {
+        self.stage.waits()
+    }
+
     fn frame(&mut self, window: &mut Window, frame: &mut Frame<'_>) -> Next {
         let ended = match &mut self.state {
             State::Work { thread, .. } => thread.take_if(|t| t.is_finished()).map(|t| {

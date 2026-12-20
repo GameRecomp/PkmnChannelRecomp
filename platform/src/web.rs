@@ -230,6 +230,7 @@ pub fn rc_turn() -> bool {
         if !s.stage.ready() {
             return true;
         }
+        s.gpu.wait(s.stage.waits());
         let picture = match s.gpu.acquire() {
             Ok(Some(p)) => p,
             Ok(None) => return true,

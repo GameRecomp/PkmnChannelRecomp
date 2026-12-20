@@ -5,7 +5,7 @@
 //! more than one column.
 
 use crate::pad::{button_name, ACTIONS};
-use crate::settings::{Aspect, Background, Settings, DEAD_ZONES, SYSTEM};
+use crate::settings::{Aspect, Background, Rate, Settings, DEAD_ZONES, SYSTEM};
 use crate::{game::LANGUAGES, words, words::Word};
 use rc_platform::{Button, Event, GamepadAxis, GamepadButton, Key};
 
@@ -32,6 +32,7 @@ pub enum Row {
     Shape,
     Resolution,
     Smooth,
+    Rate,
     Speed,
     Fps,
     Volume,
@@ -135,6 +136,7 @@ impl Menu {
                 Row::Shape,
                 Row::Resolution,
                 Row::Smooth,
+                Row::Rate,
                 Row::Speed,
                 Row::Fps,
             ]),
@@ -401,6 +403,10 @@ impl Menu {
                 s.resolution = around(now as usize, self.finest as usize + 1) as u32;
             }
             Row::Smooth => s.smooth_textures = !s.smooth_textures,
+            Row::Rate => {
+                let now = Rate::ALL.iter().position(|r| *r == s.fps);
+                s.fps = Rate::ALL[around(now.unwrap_or(0), Rate::ALL.len())];
+            }
             Row::Speed => s.show_speed = !s.show_speed,
             Row::Fps => s.show_fps = !s.show_fps,
             Row::Volume => s.volume = number(s.volume, 5).min(100),
@@ -431,8 +437,7 @@ impl Menu {
             Page::Picture => {
                 (s.fullscreen, s.aspect) = (new.fullscreen, new.aspect);
                 (s.resolution, s.smooth_textures) = (new.resolution, new.smooth_textures);
-                s.show_speed = new.show_speed;
-                s.show_fps = new.show_fps;
+                (s.fps, s.show_speed, s.show_fps) = (new.fps, new.show_speed, new.show_fps);
             }
             Page::Sound => {
                 (s.volume, s.surround, s.background) = (new.volume, new.surround, new.background);
