@@ -73,6 +73,21 @@ with the stick's way (the first two floating-point registers) unless the hand gl
 
 The stick's way times 0.25 is added to the place. What goes over the edge turns the view, in scenes where it can be turned.
 
+## Videos
+
+The scripts lead a video with commands of their own (the executable names them: `StartStream`, `GetStreamFrame`, `IsStreamDone` ...). One video
+is an object, which the game's function at `0x800237e4` (does it play?) gets; scripts call it through several of the commands in each picture.
+
+| Offset | What |
+|---|---|
+| `0x09` | a byte: it is done. Set when the last picture is shown, cleared when a video starts |
+| `0x18` | the player, whose `0x3a0` says whether it plays, and whose `0x28` how many microseconds a picture is shown |
+| `0x158`, `0x160` | the numbers of the group of pictures and of the picture that is shown |
+| `0x16c` | the last picture's number |
+
+A script waits for the byte at `0x09` and for nothing else: to stop the player, or to tell it the last picture's number, leaves it waiting
+for ever. Once it is set the script halts the video and fades to what comes next.
+
 ## The player's way
 
 **(open)** In the title's demo the partner jumps at 34.7 s and stands upright in the next picture, with nothing in between. The same in each run; whether

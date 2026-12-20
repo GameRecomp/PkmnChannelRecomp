@@ -92,5 +92,7 @@ the sound device. The memory card is written to the player's folder once a secon
 `Machine::hook` calls something of ours when the game comes to a function: the function is taken out of the dispatcher's table, so nothing else
 gets slower. The addresses are in the manifest, for each version of the game.
 
-`pointer.rs` is the only one so far: where the game is about to move its hand, the hand is put where the mouse or the finger is. The button comes a
+`pointer.rs`: where the game is about to move its hand, the hand is put where the mouse or the finger is. The button comes a
 field later, as the game would take it for where the hand was. The rest stays the game's.
+
+`skip.rs`: where the game asks whether a video plays, the video is marked as done once START was held for two seconds.

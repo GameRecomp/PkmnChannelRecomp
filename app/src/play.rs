@@ -87,7 +87,7 @@ fn game(
     renderer: Renderer,
     script: &[Press],
 ) -> Result<(), String> {
-    let (mut machine, pointer) = game::start(options).map_err(|e| e.to_string())?;
+    let (mut machine, patches) = game::start(options).map_err(|e| e.to_string())?;
     machine.devices().gx.drawer = Some(Box::new(renderer));
     // A quarter of a field: so often the player is asked.
     const PART: u64 = CLOCK / 240;
@@ -107,7 +107,7 @@ fn game(
                 held.stick = scripted.stick;
             }
             let pointed = std::mem::take(&mut s.pointer);
-            if let Some(p) = &pointer {
+            if let Some(p) = &patches.pointer {
                 let (p, now) = (&mut *p.borrow_mut(), machine.now());
                 for what in pointed {
                     match what {
@@ -117,9 +117,9 @@ fn game(
                     }
                 }
                 point(script, now, now + PART, p);
-                held.buttons |= p.buttons(now);
                 s.hand = p.has_hand();
             }
+            held.buttons = patches.buttons(machine.now(), held.buttons);
             drop(s);
             machine.devices().set_pads([Some(held), None, None, None]);
         }

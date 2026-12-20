@@ -19,7 +19,7 @@ optimised in them too.
 |---|---|
 | `--language en\|de\|fr\|es\|it` | the console's language |
 | `--headless <seconds>` | no window: so many seconds of the console's time, as fast as it goes, then what was counted |
-| `--input '5:start 7.5:a'` | what the player does, in a window too: seconds and buttons (or `stick-left` and so on, or `click@320,240` and `move@320,240` in a picture of 640 by 480), each held for 0.2 s |
+| `--input '5:start 7.5:a'` | what the player does, in a window too: seconds and buttons (or `stick-left` and so on, or `click@320,240` and `move@320,240` in a picture of 640 by 480), each held for 0.2 s, or as long as `146:start*2.5` says |
 | `--screenshot '5:a.ppm 7.5:b.ppm'` | pictures of such a run; only what is near one is drawn |
 | `--film 12.5:60:folder` | every field from then on, so many, as pictures with numbers: to look for what flickers |
 | `--sound <file>` | its sound as a WAV file |
@@ -34,6 +34,8 @@ optimised in them too.
 
 In the window the **mouse** is the hand: left is A, right B, the middle button START; at the picture's edge it pushes, which turns the
 view. A **finger** is the same: a second one is B, a third START. Where the game waits for START before there was a hand, a click is that too.
+
+**START held for two seconds ends a video.** A shorter press in a video is given to the game when START is let go.
 
 With a gamepad by its buttons' places (A is the lowest), or the keyboard:
 

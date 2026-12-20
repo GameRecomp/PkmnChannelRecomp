@@ -47,6 +47,8 @@ pub struct Variant {
 pub struct Patches {
     /// The two functions that move the hand: the one for everything, and the one for the stick.
     pub hand: Option<[u32; 2]>,
+    /// The one that says whether a video plays.
+    pub video: Option<u32>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

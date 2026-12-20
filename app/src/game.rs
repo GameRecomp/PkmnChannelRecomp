@@ -2,6 +2,7 @@
 //! The game: its disc, its translated code, and the console it runs on.
 
 use crate::pointer::{self, Pointer};
+use crate::skip::{self, Skip};
 use rc_disc::Disc;
 use rc_hw::{boot, Card, Console, Pad};
 use rc_lift::{blob, Compiler, Target};
@@ -37,8 +38,30 @@ pub struct Options {
     pub clock: u32,
 }
 
-/// The game, ready to run, and what the mouse can do in it (none: this version of the game has no patch for it).
-pub type Started = (Machine<Console>, Option<Rc<RefCell<Pointer>>>);
+/// What we add to the game; none where this version of it has no addresses for it.
+#[derive(Default)]
+pub struct Patches {
+    /// The mouse as the hand.
+    pub pointer: Option<Rc<RefCell<Pointer>>>,
+    /// START ends a video.
+    skip: Option<Rc<RefCell<Skip>>>,
+}
+
+impl Patches {
+    /// The buttons for the game, of those the player holds.
+    pub fn buttons(&self, now: u64, mut buttons: u16) -> u16 {
+        if let Some(p) = &self.pointer {
+            buttons |= p.borrow_mut().buttons(now);
+        }
+        match &self.skip {
+            Some(s) => s.borrow_mut().buttons(now, buttons),
+            None => buttons,
+        }
+    }
+}
+
+/// The game, ready to run.
+pub type Started = (Machine<Console>, Patches);
 
 pub fn start(o: &Options) -> Result<Started, Error> {
     let mut disc = Disc::open(&o.disc).map_err(|e| format!("{}: {e}", o.disc.display()))?;
@@ -75,11 +98,12 @@ pub fn start(o: &Options) -> Result<Started, Error> {
     console.insert(Card::new(kept)?);
     let mut machine = Machine::new(console, code);
     boot::boot(&mut machine, &file, variant.region == "pal", o.clock)?;
-    let pointer = variant
-        .patches
-        .hand
-        .map(|at| pointer::install(&mut machine, at));
-    Ok((machine, pointer))
+    let at = &variant.patches;
+    let patches = Patches {
+        pointer: at.hand.map(|at| pointer::install(&mut machine, at)),
+        skip: at.video.map(|at| skip::install(&mut machine, at)),
+    };
+    Ok((machine, patches))
 }
 
 /// The executable's translated code: what was kept, or made now and kept.

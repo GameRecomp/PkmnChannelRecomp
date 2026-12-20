@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: MIT
 //! A run without a window, for trials: so many seconds of the console's time, as fast as it goes.
 
+use crate::game::Patches;
 use crate::pointer::Pointer;
 use crate::sound::wav;
 use rc_gfx::{Renderer, Screens};
 use rc_hw::{button, Console, Pad};
 use rc_platform::{wgpu, Button};
 use rc_runtime::{Machine, CLOCK};
-use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -15,6 +15,7 @@ use std::time::Instant;
 #[derive(Clone)]
 pub struct Press {
     at: u64,
+    long: u64,
     buttons: u16,
     /// Which way the stick is pushed: right and up.
     stick: (i8, i8),
@@ -23,7 +24,7 @@ pub struct Press {
     click: bool,
 }
 
-/// How long a button is held.
+/// How long a button is held, if the script does not say so.
 const HELD: u64 = CLOCK / 5;
 
 /// What the player does: `5:start 7.5:stick-left`, each a time in seconds and a button, or a way of the stick.
@@ -37,6 +38,7 @@ pub fn script(text: &str) -> Option<Vec<Press>> {
             let (x, y) = place.split_once(',')?;
             return Some(Press {
                 at,
+                long: HELD,
                 buttons: 0,
                 stick: (0, 0),
                 point: Some([
@@ -50,6 +52,11 @@ pub fn script(text: &str) -> Option<Vec<Press>> {
                 },
             });
         }
+        // `start*2.5`: held for so long.
+        let (name, long) = match name.split_once('*') {
+            Some((name, long)) => (name, (long.parse::<f64>().ok()? * CLOCK as f64) as u64),
+            None => (name, HELD),
+        };
         let stick = match name {
             "stick-left" => (-100, 0),
             "stick-right" => (100, 0),
@@ -75,6 +82,7 @@ pub fn script(text: &str) -> Option<Vec<Press>> {
         };
         Some(Press {
             at,
+            long,
             buttons,
             stick,
             point: None,
@@ -204,7 +212,9 @@ impl Camera {
 }
 
 pub fn pad(script: &[Press], now: u64) -> Pad {
-    let held = script.iter().filter(|p| (p.at..p.at + HELD).contains(&now));
+    let held = script
+        .iter()
+        .filter(|p| (p.at..p.at + p.long).contains(&now));
     let mut pad = Pad::default();
     for p in held {
         pad.buttons |= p.buttons;
@@ -232,7 +242,7 @@ pub fn point(script: &[Press], from: u64, to: u64, pointer: &mut Pointer) {
 
 pub fn run(
     machine: &mut Machine<Console>,
-    pointer: Option<&RefCell<Pointer>>,
+    patches: &Patches,
     seconds: f64,
     script: &[Press],
     mut camera: Option<Camera>,
@@ -246,11 +256,10 @@ pub fn run(
         let part = left.min(CLOCK / 240);
         let now = machine.now();
         let mut pad = pad(script, now);
-        if let Some(p) = pointer {
-            let p = &mut *p.borrow_mut();
-            point(script, now, now + part, p);
-            pad.buttons |= p.buttons(now);
+        if let Some(p) = &patches.pointer {
+            point(script, now, now + part, &mut p.borrow_mut());
         }
+        pad.buttons = patches.buttons(now, pad.buttons);
         machine.devices().set_pads([Some(pad), None, None, None]);
         if let Err(fault) = machine.run(part) {
             report(machine, began);
