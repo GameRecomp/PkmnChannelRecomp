@@ -79,7 +79,7 @@ with the stick's way (the first two floating-point registers) unless the hand gl
 | `0x3e` | a byte: it glides to a button; pushing the stick ends that |
 
 The stick's way, if it is more than 0.125, times 0.25 is added to the place. The view turns by what goes over a border, which is 1.25 (`0x20`) from the
-picture's side and 0.625 (`0x24`) from its upper and lower edge, but only if the hand was within it before: one that is put beyond it turns nothing. The
+picture's side and 0.625 (`0x24`) from its upper and lower edge (in a wide picture 1.67 from the side, as large a part of it), but only if the hand was within it before: one that is put beyond it turns nothing. The
 scene says whether the view can be turned: the word at `0xe4` of what `0x0c` of the object at `0x8033dac0` points to is 0 then. Before a question the
 game puts the hand on an answer itself.
 

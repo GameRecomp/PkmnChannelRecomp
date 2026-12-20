@@ -20,7 +20,8 @@ use std::rc::Rc;
 const X: u32 = 0x08;
 const Y: u32 = 0x0c;
 const DEPTH: u32 = 0x1c;
-/// How much of the picture's half is beyond the places from where the hand turns the view, each way.
+/// How much of the usual picture's half is beyond the places from where the hand turns the view, each way; of a wide one
+/// it is as large a part.
 const MARGIN: [u32; 2] = [0x20, 0x24];
 const THERE: u32 = 0x3c;
 const GLIDES: u32 = 0x3e;
@@ -303,7 +304,8 @@ impl Pointer {
                 continue;
             }
             // The view turns when the hand comes over a border from within, so it has to be there first.
-            let border = reach[i] - f32::from_bits(ram.word(hand + MARGIN[i]));
+            let margin = f32::from_bits(ram.word(hand + MARGIN[i]));
+            let border = reach[i] * (1.0 - margin / [REACH * USUAL, REACH][i]);
             let place = border * 0.999 * at[i].signum();
             ram.set_word(hand + [X, Y][i], place.to_bits());
             let push = f64::from((PUSH[0] + (PUSH[1] - PUSH[0]) * over) * at[i].signum());
@@ -525,7 +527,7 @@ mod tests {
         cpu.set_f(1, 0, 0.0);
         p.stick(&mut cpu, &ram);
         let x = place(&ram)[0];
-        assert!(x < 4.084 && x + cpu.f(1, 0) as f32 * 0.25 > 4.084, "{x}");
+        assert!(x < 3.667 && x + cpu.f(1, 0) as f32 * 0.25 > 3.667, "{x}");
         p.ratio = USUAL;
         // Not against the stick itself, and not from outside.
         cpu.set_f(1, 0, -1.0);
