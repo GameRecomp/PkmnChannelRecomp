@@ -5,7 +5,7 @@
 The game's PowerPC code is translated ahead of time ("static recompilation") straight to machine code and runs on a
 replacement for the GameCube's hardware, written in Rust: wgpu for the picture, SDL3 for the window, input and sound.
 
-> Unofficial fan project. Not affiliated with Nintendo, The Pkmn Company, Creatures, GAME FREAK or Ambrella.
+> Unofficial fan project. Not affiliated with the rights holders.
 > This repository contains **no game code and no game data**. You need an image of your own disc.
 
 ## Playing

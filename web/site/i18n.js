@@ -117,11 +117,11 @@ const TEXTS = {
     'Il file contiene la tua copia del gioco: è solo per te, non va distribuito.',
   ],
   footer: [
-    'An unofficial fan project, not affiliated with Nintendo, The Pkmn Company, Creatures, GAME FREAK or Ambrella.',
-    'Ein inoffizielles Fanprojekt ohne Verbindung zu Nintendo, The Pkmn Company, Creatures, GAME FREAK oder Ambrella.',
-    'Un projet de fans non officiel, sans lien avec Nintendo, The Pkmn Company, Creatures, GAME FREAK ou Ambrella.',
-    'Un proyecto de fans no oficial, sin relación con Nintendo, The Pkmn Company, Creatures, GAME FREAK ni Ambrella.',
-    'Un progetto amatoriale non ufficiale, non affiliato a Nintendo, The Pkmn Company, Creatures, GAME FREAK o Ambrella.',
+    'An unofficial fan project, not affiliated with the rights holders.',
+    'Ein inoffizielles Fanprojekt ohne Verbindung zu den Rechteinhabern.',
+    'Un projet de fans non officiel, sans lien avec les ayants droit.',
+    'Un proyecto de fans no oficial, sin relación con los titulares de los derechos.',
+    'Un progetto amatoriale non ufficiale, non affiliato ai titolari dei diritti.',
   ],
   source: [
     'Source code',
