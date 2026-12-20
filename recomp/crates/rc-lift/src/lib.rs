@@ -205,7 +205,7 @@ impl Compiler {
         word: &dyn Fn(u32) -> u32,
         chain: emit::Chain<'_>,
         signatures: &mut wasm::Signatures,
-    ) -> Result<Vec<u8>, Error> {
+    ) -> Result<wasm::Body, Error> {
         self.build(scratch, f, word, Some(chain));
         let ctx = &mut scratch.context;
         let failed = |e: String| Error(format!("function {:#010x}: {e}", f.start));
@@ -301,6 +301,7 @@ impl Compiler {
             first: entries().min().unwrap_or(0),
             end: entries().max().map_or(0, |e| e + 4),
             numbers: &numbers,
+            helpers: functions.len() as u32,
         };
         let mut bodies = Vec::new();
         for (i, f) in functions.iter().enumerate() {

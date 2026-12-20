@@ -4,8 +4,8 @@
 use crate::state::{trusted, Field, Known};
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{
-    types, AbiParam, Block, ExtFuncData, ExternalName, FuncRef, InstBuilder, SigRef, Signature,
-    UserExternalName, Value,
+    types, AbiParam, Block, ExtFuncData, ExternalName, FuncRef, Inst, InstBuilder, SigRef,
+    Signature, UserExternalName, Value,
 };
 use cranelift_codegen::isa::CallConv;
 use cranelift_frontend::{FunctionBuilder, Switch};
@@ -38,7 +38,13 @@ pub struct Chain<'a> {
     pub end: u32,
     /// The numbers of the functions by their entries: those that may be called without the table.
     pub numbers: &'a HashMap<u32, u32>,
+    /// The number of the first one that only calls a helper ([`HELPERS`]).
+    pub helpers: u32,
 }
+
+/// Where the state has the helpers that are functions of their own there: they are called at every access to memory, in a way
+/// that is hardly ever gone, so there must not be much of it.
+pub const HELPERS: [i32; 4] = [at::READ, at::WRITE, at::PIPE_FULL, at::INTERPRET];
 
 /// A function to go to: one whose number is known, or one from the table.
 enum Next {
@@ -403,14 +409,7 @@ impl Emitter<'_, '_> {
         let number = known.and_then(|k| chain.numbers.get(&k));
         let next = if let Some(&number) = number {
             self.b.ins().brif(on, go, &[], back, &[]);
-            let name = UserExternalName::new(0, number);
-            let name = self.b.func.declare_imported_user_function(name);
-            Next::Known(self.b.import_function(ExtFuncData {
-                name: ExternalName::user(name),
-                signature: self.signatures.lifted,
-                colocated: true,
-                patchable: false,
-            }))
+            Next::Known(self.named(number, self.signatures.lifted))
         } else {
             let physical = self.b.ins().band_imm_u(to, i64::from(rc_abi::PHYSICAL));
             let first = self.number(chain.first);
@@ -549,9 +548,28 @@ impl Emitter<'_, '_> {
         }
     }
 
-    fn helper(&mut self, offset: i32) -> Value {
+    /// Call one of the helpers.
+    fn help(&mut self, offset: i32, signature: SigRef, args: &[Value]) -> Inst {
+        let place = HELPERS.iter().position(|&h| h == offset);
+        if let (Some(chain), Some(place)) = (self.chain, place) {
+            let f = self.named(chain.helpers + place as u32, signature);
+            return self.b.ins().call(f, args);
+        }
         let table = self.load_state(types::I64, at::HELPERS);
-        self.b.ins().load(types::I64, trusted(), table, offset)
+        let f = self.b.ins().load(types::I64, trusted(), table, offset);
+        self.b.ins().call_indirect(signature, f, args)
+    }
+
+    /// The function of this number.
+    fn named(&mut self, number: u32, signature: SigRef) -> FuncRef {
+        let name = UserExternalName::new(0, number);
+        let name = self.b.func.declare_imported_user_function(name);
+        self.b.import_function(ExtFuncData {
+            name: ExternalName::user(name),
+            signature,
+            colocated: true,
+            patchable: false,
+        })
     }
 
     /// Let the interpreter do it. Afterwards nothing is known.
@@ -565,39 +583,32 @@ impl Emitter<'_, '_> {
     pub fn call_interpreter(&mut self, i: Ins, pc: u32) {
         let pc = self.number(pc);
         self.store_state(pc, at::PC);
-        let f = self.helper(at::INTERPRET);
         let word = self.number(i.0);
         let args = [self.cpu, word];
-        self.b
-            .ins()
-            .call_indirect(self.signatures.interpret, f, &args);
+        self.help(at::INTERPRET, self.signatures.interpret, &args);
     }
 
     pub fn call_read(&mut self, addr: Value, size: u32) -> Value {
-        let f = self.helper(at::READ);
         let size = self.number(size);
         let args = [self.cpu, addr, size];
-        let call = self.b.ins().call_indirect(self.signatures.read, f, &args);
+        let call = self.help(at::READ, self.signatures.read, &args);
         self.b.inst_results(call)[0]
     }
 
     pub fn call_write(&mut self, addr: Value, size: u32, v: Value) {
-        let f = self.helper(at::WRITE);
         let size = self.number(size);
         let args = [self.cpu, addr, size, v];
-        self.b.ins().call_indirect(self.signatures.write, f, &args);
+        self.help(at::WRITE, self.signatures.write, &args);
     }
 
     pub fn call_pipe(&mut self) {
-        let f = self.helper(at::PIPE_FULL);
         let args = [self.cpu];
-        self.b.ins().call_indirect(self.signatures.pipe, f, &args);
+        self.help(at::PIPE_FULL, self.signatures.pipe, &args);
     }
 
     /// `x * y + z` of doubles, rounded once.
     pub fn call_fused(&mut self, args: [Value; 3]) -> Value {
-        let f = self.helper(at::FUSED);
-        let call = self.b.ins().call_indirect(self.signatures.fused, f, &args);
+        let call = self.help(at::FUSED, self.signatures.fused, &args);
         self.b.inst_results(call)[0]
     }
 

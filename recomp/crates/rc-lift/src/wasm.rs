@@ -7,13 +7,15 @@
 //!
 //! A pointer has 32 bits there. The state keeps room for 64 (`rc_abi::Slot`), so that its layout is the same everywhere.
 
+use crate::emit::HELPERS;
 use crate::flow::{Flow, Node};
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::ir::{
-    types, Block, BlockCall, ExternalName, FuncRef, Function, Inst, InstructionData as Data,
-    Opcode, Type, Value, ValueDef,
+    types, AbiParam, Block, BlockCall, ExternalName, FuncRef, Function, Inst,
+    InstructionData as Data, Opcode, SigRef, Signature, Type, Value, ValueDef,
 };
 use cranelift_codegen::Context;
+use rc_abi::at;
 use std::collections::HashMap;
 
 const I32: u8 = 0x7f;
@@ -101,10 +103,46 @@ struct Writer<'a> {
     flow: Flow,
     /// The locals with the choosers' numbers.
     choosers: HashMap<usize, u32>,
+    /// Where the branches are that are hardly ever taken.
+    seldom: Vec<u32>,
+}
+
+/// A function as the module has it.
+#[derive(Default)]
+pub struct Body {
+    code: Vec<u8>,
+    seldom: Vec<u32>,
+}
+
+fn types_of(of: &Signature) -> (Vec<u8>, Vec<u8>) {
+    let types = |p: &[AbiParam]| p.iter().map(|p| local_type(p.value_type)).collect();
+    (types(&of.params), types(&of.returns))
+}
+
+/// A function that calls one of the state's helpers, whose place in their table is `offset`.
+fn helper(offset: i32, signatures: &mut Signatures, (params, returns): (Vec<u8>, Vec<u8>)) -> Body {
+    let mut code = vec![0];
+    for i in 0..params.len() {
+        code.push(0x20);
+        unsigned(&mut code, i as u64);
+    }
+    // The table's address, then the helper's: both have room for 64 bits.
+    code.extend([0x20, 0]);
+    for at in [at::HELPERS, offset] {
+        code.extend([0x28, 0]);
+        unsigned(&mut code, at as u64);
+    }
+    code.push(0x11);
+    unsigned(&mut code, signatures.index(params, returns).into());
+    code.extend([0, 0x0b]);
+    Body {
+        code,
+        seldom: Vec::new(),
+    }
 }
 
 /// `ctx`'s function, optimised and with its flow known: the body as the code section has it.
-pub fn body(ctx: &Context, signatures: &mut Signatures) -> Result<Vec<u8>, String> {
+pub fn body(ctx: &Context, signatures: &mut Signatures) -> Result<Body, String> {
     let f = &ctx.func;
     let blocks: Vec<Block> = ctx.domtree.cfg_rpo().copied().collect();
     let numbers: HashMap<Block, usize> = blocks.iter().enumerate().map(|(i, &b)| (b, i)).collect();
@@ -139,6 +177,7 @@ pub fn body(ctx: &Context, signatures: &mut Signatures) -> Result<Vec<u8>, Strin
         flow: Flow::new(edges),
         blocks,
         choosers: HashMap::new(),
+        seldom: Vec::new(),
     };
     let params = f.dfg.block_params(w.blocks[0]);
     for (i, &p) in params.iter().enumerate() {
@@ -159,9 +198,10 @@ pub fn body(ctx: &Context, signatures: &mut Signatures) -> Result<Vec<u8>, Strin
         unsigned(&mut body, n.into());
         body.push(t);
     }
+    let seldom = w.seldom.iter().map(|at| body.len() as u32 + at).collect();
     body.extend(w.out);
     body.push(0x0b);
-    Ok(body)
+    Ok(Body { code: body, seldom })
 }
 
 impl Writer<'_> {
@@ -887,35 +927,21 @@ impl Writer<'_> {
                 Data::Call {
                     ref args, func_ref, ..
                 } => {
-                    self.state_and_memory(args.as_slice(&f.dfg.value_lists))?;
+                    let sig_ref = f.dfg.ext_funcs[func_ref].signature;
+                    self.arguments(sig_ref, args.as_slice(&f.dfg.value_lists))?;
                     let to = self.function(func_ref);
                     self.index(0x10, to);
+                    self.result(inst);
                 }
                 Data::CallIndirect {
                     sig_ref, ref args, ..
                 } => {
                     let args = args.as_slice(&f.dfg.value_lists);
-                    let of = &f.dfg.signatures[sig_ref];
-                    let mut params: Vec<u8> =
-                        of.params.iter().map(|p| local_type(p.value_type)).collect();
-                    for (i, &arg) in args[1..].iter().enumerate() {
-                        // The state's address comes first, and is a pointer.
-                        if i == 0 && params[0] == I64 || self.is_pointer(arg) {
-                            params[i] = I32;
-                            self.pointer(arg)?;
-                        } else {
-                            self.get(arg)?;
-                        }
-                    }
+                    let of = self.arguments(sig_ref, &args[1..])?;
                     self.pointer(args[0])?;
-                    let returns = of.returns.iter().map(|p| local_type(p.value_type));
-                    let of = self.signatures.index(params, returns.collect());
                     self.index(0x11, of);
                     self.op(0);
-                    if let Some(&r) = f.dfg.inst_results(inst).first() {
-                        let l = self.local(r);
-                        self.index(0x21, l);
-                    }
+                    self.result(inst);
                 }
                 Data::CondTrap { opcode, arg, .. } => {
                     self.get_truth(arg)?;
@@ -937,6 +963,30 @@ impl Writer<'_> {
             }
         }
         Err("a block without an end".into())
+    }
+
+    /// What a function is given: the number of its type.
+    fn arguments(&mut self, sig_ref: SigRef, args: &[Value]) -> Result<u32, String> {
+        let of = &self.f.dfg.signatures[sig_ref];
+        let (mut params, returns) = types_of(of);
+        for (i, &arg) in args.iter().enumerate() {
+            // The state's address comes first, and is a pointer.
+            if i == 0 && params[0] == I64 || self.is_pointer(arg) {
+                params[i] = I32;
+                self.pointer(arg)?;
+            } else {
+                self.get(arg)?;
+            }
+        }
+        Ok(self.signatures.index(params, returns))
+    }
+
+    /// Keep what a call gave.
+    fn result(&mut self, call: Inst) {
+        if let Some(&r) = self.f.dfg.inst_results(call).first() {
+            let l = self.local(r);
+            self.index(0x21, l);
+        }
     }
 
     /// Give a block what it takes.
@@ -1090,6 +1140,9 @@ impl Writer<'_> {
                 if way == 1 {
                     self.op(0x45);
                 }
+                if cold(&way) {
+                    self.seldom.push(self.out.len() as u32);
+                }
                 if let Some(l) = direct(self, way) {
                     self.index(0x0d, l);
                     tasks.push(Task::Go(n, 1 - way));
@@ -1171,8 +1224,24 @@ impl Writer<'_> {
 
 /// All the functions in a module. It takes the program's memory and its table of functions, where it puts its own from
 /// the number it is given on.
-pub fn module(bodies: &[Vec<u8>], mut signatures: Signatures) -> Vec<u8> {
+pub fn module(bodies: &[Body], mut signatures: Signatures) -> Vec<u8> {
     let lifted = signatures.index(vec![I32, I32], Vec::new());
+    // As the lifter calls them (`emit::Signatures`), in the order of `emit::HELPERS`.
+    let helpers = [
+        (vec![I32, I32, I32], vec![I64]),
+        (vec![I32, I32, I32, I64], vec![]),
+        (vec![I32], vec![]),
+        (vec![I32, I32], vec![]),
+    ];
+    let of: Vec<u32> = helpers
+        .iter()
+        .map(|(p, r)| signatures.index(p.clone(), r.clone()))
+        .collect();
+    let helpers: Vec<Body> = HELPERS
+        .iter()
+        .zip(helpers)
+        .map(|(&at, types)| helper(at, &mut signatures, types))
+        .collect();
     let mut out = b"\0asm\x01\0\0\0".to_vec();
     let mut section = |id: u8, content: &[u8]| {
         out.push(id);
@@ -1205,10 +1274,11 @@ pub fn module(bodies: &[Vec<u8>], mut signatures: Signatures) -> Vec<u8> {
         s.extend(of);
     }
     section(2, &s);
+    let all = count + helpers.len() as u64;
     let mut s = Vec::new();
-    unsigned(&mut s, count);
-    for _ in bodies {
-        unsigned(&mut s, lifted.into());
+    unsigned(&mut s, all);
+    for of in bodies.iter().map(|_| lifted).chain(of) {
+        unsigned(&mut s, of.into());
     }
     section(3, &s);
     // From the imported number on.
@@ -1218,11 +1288,26 @@ pub fn module(bodies: &[Vec<u8>], mut signatures: Signatures) -> Vec<u8> {
         unsigned(&mut s, i);
     }
     section(9, &s);
+    // ("Branch Hinting": for each function the places of its branches, each with how many bytes say something, and 0: it is
+    // hardly ever taken. Who does not know it leaves it out.)
     let mut s = Vec::new();
-    unsigned(&mut s, count);
-    for b in bodies {
-        unsigned(&mut s, b.len() as u64);
-        s.extend(b);
+    text(&mut s, "metadata.code.branch_hint");
+    let hinted = || bodies.iter().enumerate().filter(|b| !b.1.seldom.is_empty());
+    unsigned(&mut s, hinted().count() as u64);
+    for (i, b) in hinted() {
+        unsigned(&mut s, i as u64);
+        unsigned(&mut s, b.seldom.len() as u64);
+        for &at in &b.seldom {
+            unsigned(&mut s, at.into());
+            s.extend([1, 0]);
+        }
+    }
+    section(0, &s);
+    let mut s = Vec::new();
+    unsigned(&mut s, all);
+    for b in bodies.iter().chain(&helpers) {
+        unsigned(&mut s, b.code.len() as u64);
+        s.extend(&b.code);
     }
     section(10, &s);
     out

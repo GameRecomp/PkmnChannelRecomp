@@ -295,7 +295,18 @@ unsafe extern "C" fn pipe<D: Devices>(cpu: *mut Cpu) {
 }
 
 extern "C" fn fused(x: f64, y: f64, z: f64) -> f64 {
-    x.mul_add(y, z)
+    // Two numbers of so few digits have a product that a double holds whole: then adding rounds once too. Nearly all are
+    // singles, and not every host (no browser) has an instruction for the rest.
+    const REST: u64 = (1 << 28) - 1;
+    let product = x * y;
+    let whole = (x.to_bits() | y.to_bits()) & REST == 0
+        && product.is_finite()
+        && (product.abs() > 1e-280 || x == 0.0 || y == 0.0);
+    if whole {
+        product + z
+    } else {
+        x.mul_add(y, z)
+    }
 }
 
 unsafe extern "C" fn interpret<D: Devices>(cpu: *mut Cpu, word: u32) {
@@ -491,4 +502,40 @@ pub fn started(cpu: &mut Cpu) {
     cpu.spr[spr::HID2] = 0xe000_0000;
     cpu.spr[spr::WPAR] = 0x0c00_8000;
     cpu.msr = 0x2030;
+}
+
+#[cfg(test)]
+mod tests {
+    /// Rounded once, however it is done: numbers of all sizes, singles and others, and what is none.
+    #[test]
+    fn fused_is_exact() {
+        let mut seed = 1u64;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        let odd = [
+            0.0,
+            -0.0,
+            f64::INFINITY,
+            f64::NAN,
+            1e-300,
+            f64::MIN_POSITIVE,
+            1.0,
+            -1.0,
+        ];
+        for i in 0..300_000u32 {
+            let mut one = |n: u32| match (i + n) % 5 {
+                0 => f64::from_bits(next()),
+                1 => odd[next() as usize % odd.len()],
+                _ => f64::from(f32::from_bits(next() as u32)),
+            };
+            let (x, y, z) = (one(0), one(1), one(2));
+            let (a, b) = (super::fused(x, y, z), x.mul_add(y, z));
+            let same = a.to_bits() == b.to_bits() || a.is_nan() && b.is_nan();
+            assert!(same, "{x:e} {y:e} {z:e}");
+        }
+    }
 }
