@@ -4,8 +4,9 @@
 //!
 //! The program itself is not translated. The list's commands and the voices' blocks are known from notes on
 //! this family of programs, and each was compared with what the game writes (docs/RESEARCH.md, "Sound").
-//! Not as the original: pitches are changed by drawing lines between samples, where the DSP has a filter
-//! of its own, and the delay between the ears is left out.
+//! Not as the original: the filter that changes pitches has the DSP's form, four samples and 128 places between two of
+//! them, but numbers we calculate, as the DSP's are in the console's own memory. The delay between the ears is left
+//! out: the game does not use it.
 
 use crate::Log;
 use rc_runtime::{physical, Ram};
@@ -18,9 +19,38 @@ type Bus = [i32; SAMPLES];
 /// Left, right, surround.
 type Buses = [Bus; 3];
 
+/// For each of its places between two samples how much is taken of the two before and the two after it, in parts of
+/// 32768.
+type Filter = [[i32; 4]; PLACES_BETWEEN];
+const PLACES_BETWEEN: usize = 128;
+
 pub struct Mixer {
     main: Buses,
     aux: [Buses; 2],
+    /// A voice chooses one: up to 8, 12.8 or 16 kHz goes through, of a sound with 32 kHz.
+    filters: [Filter; 3],
+}
+
+/// A filter that lets `part` of all a sound can have through: the ideal one's middle, let out softly.
+fn filter(part: f64) -> Filter {
+    use std::f64::consts::PI;
+    let weight = |x: f64| {
+        let ideal = if x == 0.0 {
+            1.0
+        } else {
+            (PI * part * x).sin() / (PI * part * x)
+        };
+        ideal * (PI * x / 4.0).cos().powi(2)
+    };
+    std::array::from_fn(|i| {
+        let at = i as f64 / PLACES_BETWEEN as f64;
+        let w = [-1.0, 0.0, 1.0, 2.0].map(|x| weight(x - at));
+        let all: f64 = w.iter().sum();
+        // (What is the same everywhere stays as it is.)
+        let mut w = w.map(|w| (w / all * 32768.0).round() as i32);
+        w[1] += 32768 - w.iter().sum::<i32>();
+        w
+    })
 }
 
 impl Default for Mixer {
@@ -29,6 +59,7 @@ impl Default for Mixer {
         Mixer {
             main: silent,
             aux: [silent; 2],
+            filters: [0.5, 0.8, 1.0].map(filter),
         }
     }
 }
@@ -36,7 +67,9 @@ impl Default for Mixer {
 /// A voice's block, in halves from its begin.
 mod voice {
     pub const NEXT: usize = 0;
+    /// How its pitch is changed, and with which of the filters.
     pub const FILTER: usize = 4;
+    pub const WHICH: usize = 5;
     pub const RUNS: usize = 7;
     pub const STREAM: usize = 8;
     /// The volumes on the nine buses, each with what is added to it for each sample: left and right
@@ -77,7 +110,8 @@ const PLACES: [(usize, usize); 9] = [
 
 const ADPCM: u16 = 0;
 const PCM8: u16 = 25;
-/// "Do not change the pitch."
+/// How a pitch is changed: with a filter (0), by lines from sample to sample, not at all.
+const LINES: u16 = 1;
 const AS_IT_IS: u16 = 2;
 
 fn clamp(v: i32) -> i16 {
@@ -155,7 +189,7 @@ impl Voice<'_> {
     }
 
     /// The next sample at the voice's pitch.
-    fn pitched(&mut self) -> i32 {
+    fn pitched(&mut self, filters: &[Filter; 3]) -> i32 {
         if self.b[voice::FILTER] == AS_IT_IS {
             return self.fetch().into();
         }
@@ -167,8 +201,16 @@ impl Voice<'_> {
             at -= 0x1_0000;
         }
         self.b[voice::FRACTION] = at as u16;
-        let [x, y] = [2, 3].map(|i| i32::from(self.b[voice::LAST + i] as i16));
-        x + ((y - x) * (at >> 1) as i32 >> 15)
+        let last: [i32; 4] = std::array::from_fn(|i| (self.b[voice::LAST + i] as i16).into());
+        if self.b[voice::FILTER] == LINES {
+            return last[2] + ((last[3] - last[2]) * (at >> 1) as i32 >> 15);
+        }
+        let filter = &filters[usize::from(self.b[voice::WHICH]).min(2)];
+        let weights = &filter[at as usize * PLACES_BETWEEN >> 16];
+        let sum: i64 = (0..4)
+            .map(|i| i64::from(last[i]) * i64::from(weights[i]))
+            .sum();
+        clamp((sum >> 15) as i32).into()
     }
 }
 
@@ -295,7 +337,7 @@ impl Mixer {
             did = true;
             for i in part * PART..(part + 1) * PART {
                 let envelope = v.b[voice::ENVELOPE];
-                let sample = v.pitched() * i32::from(envelope) >> 15;
+                let sample = v.pitched(&self.filters) * i32::from(envelope) >> 15;
                 v.b[voice::ENVELOPE] = envelope.wrapping_add(v.b[voice::ENVELOPE + 1]);
                 for (k, &(bus, side)) in PLACES.iter().enumerate() {
                     let at = voice::VOLUMES + 2 * k;
@@ -426,10 +468,43 @@ mod tests {
     fn half_the_pitch_is_between_the_samples() {
         let (ram, mut log) = (Ram::default(), Log::default());
         let sound = playing(&ram);
-        set(&ram, VOICE + 2 * voice::FILTER as u32, &[0]);
+        set(&ram, VOICE + 2 * voice::FILTER as u32, &[LINES]);
         set(&ram, VOICE + 2 * voice::RATIO as u32, &[0, 0x8000]);
         Mixer::default().run(&ram, &sound, LIST, &mut log);
         assert_eq!([4, 5, 6].map(|i| sample(&ram, i).0), [1650, 1700, 1750]);
+    }
+
+    #[test]
+    fn the_filter_lets_low_sounds_through_and_not_high_ones() {
+        for (f, part) in [0.5, 0.8, 1.0].map(filter).iter().zip([0.22, 0.62, 1.0]) {
+            for w in f {
+                assert_eq!(w.iter().sum::<i32>(), 32768);
+            }
+            // The same both ways.
+            assert!((0..4).all(|i| (f[32][i] - f[96][3 - i]).abs() <= 3));
+            // The highest a sound can have: one up, one down.
+            let high = f64::from(f[0][1] - f[0][0] - f[0][2] + f[0][3]) / 32768.0;
+            assert!((high - part).abs() < 0.01, "{high}");
+        }
+        // All of it, at a sample itself.
+        assert_eq!(filter(1.0)[0], [0, 32768, 0, 0]);
+    }
+
+    #[test]
+    fn half_the_pitch_through_the_filter() {
+        let (ram, mut log) = (Ram::default(), Log::default());
+        let sound = playing(&ram);
+        set(&ram, VOICE + 2 * voice::FILTER as u32, &[0, 1]);
+        set(&ram, VOICE + 2 * voice::RATIO as u32, &[0, 0x8000]);
+        Mixer::default().run(&ram, &sound, LIST, &mut log);
+        // As by lines, a sample later: it knows two samples ahead.
+        let got = [8, 9, 10].map(|i| sample(&ram, i).0);
+        assert!(
+            got.iter()
+                .zip([1750, 1800, 1850])
+                .all(|(g, w)| (g - w).abs() <= 1),
+            "{got:?}"
+        );
     }
 
     #[test]

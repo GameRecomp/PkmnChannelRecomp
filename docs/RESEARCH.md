@@ -46,6 +46,8 @@ in turn, at 32,000 pairs of samples a second.
   other bus to memory, and back what came of it), 6 and 9 (the main bus to memory, add from memory), 0x11 (the last
   surround, one side turned around), 0x0e (finish), 0x0f (the end).
 - A voice's block is the one of the AX family of programs; `hw/src/mixer.rs` names the halves.
+- Voices seen so far are packed or have 16 bits, all with the filter for pitches (the halves 4 and 5 of their block: 0, and 1, the middle one
+  of three), none with the delay between the ears (the half 27).
 - **Voices are given up when time is short**: `0x8012c964` adds up what the list will cost the DSP, from the time that passed since the
   block before was played. 5 ms too late and every voice is ended, the stream of a video too, which then stands still for ever.
 - A video's pictures follow its sound: without it they stop at the first seconds.

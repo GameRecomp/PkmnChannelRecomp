@@ -40,7 +40,8 @@ the channels of the first day. Not yet seen: the later days, a real GPU, a sound
     television, 1.2 before that
 - [ ] **M6 Sound**: what the sound library asks of the DSP
   - [x] voices of all formats, pitch, volumes, the buses the game works on, the speakers
-  - [ ] heard by a person; the DSP's own filter for pitches, the delay between the ears
+  - [x] a filter for pitches, in the DSP's form with numbers of ours (the game does not use the delay between the ears)
+  - [ ] heard by a person
 - [ ] **M7 Saving**
   - [x] a memory card as a file, formatted by the game; the clock, from the system's
   - [x] saved and loaded; the settings memory kept; the language is the system's, or an option
