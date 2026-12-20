@@ -393,14 +393,17 @@ impl Renderer {
 
     /// Whether a draw is of the game's hand, and left out.
     fn is_hand(&self, ram: &Ram, state: &State, what: &Draw<'_>) -> bool {
-        let Some(vertices) = vertex::read(ram, state, what).collect::<Option<Vec<_>>>() else {
-            return false;
-        };
         let mut all = Vec::new();
         triangles(what.primitive, what.count as u32, |t| all.push(t));
         let about = About {
             levels: 1,
             ..About::of(state, 0)
+        };
+        if !Hand::may_have(about.size(0)) {
+            return false;
+        }
+        let Some(vertices) = vertex::read(ram, state, what).collect::<Option<Vec<_>>>() else {
+            return false;
         };
         let (data, palette) = (about.read(ram), about.palette(state));
         let texture = Texture {

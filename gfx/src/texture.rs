@@ -104,7 +104,7 @@ impl About {
     }
 
     /// The bytes of a level in memory.
-    fn size(&self, level: u32) -> usize {
+    pub fn size(&self, level: u32) -> usize {
         let (w, h) = self.level(level);
         let (bw, bh) = block(self.format);
         let bytes = if self.format == 6 { 64 } else { 32 };

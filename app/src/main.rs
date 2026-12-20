@@ -21,7 +21,7 @@ usage: pkmnchannel [options] <disc image>
   --language <en|de|fr|es|it>  the console's language (en)
   --fullscreen                 (F11 and Alt+Enter switch it)
   --headless <seconds>         run without a window for so many seconds of the console's time
-  --input <script>             the player in trials, as '5:start 7.5:a 9:click@320,240 12:start*2.5'
+  --input <script>             the player in trials, as '5:start 7.5:a 9:click@320,240 12:start*2.5 15:drag@320,240,420,240'
   --screenshot <list>          pictures of such a run, as '5:a.ppm 7.5:b.ppm'
   --draw                       draw every picture of such a run, to measure
   --sound <file>               the sound of such a run as a WAV file

@@ -12,16 +12,16 @@ use rc_hw::gx::State;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-/// So far from where the game had the hand, in its units, it still is the hand: pushed on since then.
-const NEAR: f32 = 0.3;
+/// A model's parts are at most so far from where the game has the hand, in its units.
+const NEAR: f32 = 1.5;
 /// So many pictures without one, and there is none.
-const GONE: u32 = 8;
-/// What moved less than this, in halves of the picture, looks the same.
-const SAME: f32 = 1.0 / 500.0;
+const GONE: u32 = 3;
+/// What moved less than this, in halves of the picture, looks the same: the hand is never quite still.
+const SAME: f32 = 1.0 / 80.0;
 /// More vertices has no draw of the hand.
 const MANY: usize = 64;
-/// Smaller textures, in bytes, could be in any file.
-const SMALL: usize = 256;
+/// Smaller textures, in bytes, could be in any file, and larger ones the hand does not have.
+const SIZES: std::ops::RangeInclusive<usize> = 256..=64 << 10;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Corner {
@@ -58,7 +58,8 @@ pub struct Shape {
 }
 
 impl Shape {
-    fn like(&self, other: &Shape) -> bool {
+    /// Whether one cannot be told from the other at a glance.
+    pub fn like(&self, other: &Shape) -> bool {
         let corners = |a: &[Corner; 3], b: &[Corner; 3]| {
             a.iter().zip(b).all(|(a, b)| {
                 (0..2)
@@ -87,8 +88,9 @@ struct Inner {
     /// The files with its models, and which textures were found in them.
     files: Vec<Vec<u8>>,
     known: HashMap<u64, bool>,
-    /// Where the game has it, right, up and away from the camera: now, and for the pictures before.
-    places: [Option<[f32; 3]>; 3],
+    /// Where the game has it, right, up and away from the camera, and whether it is moved on from there by something else.
+    place: Option<[f32; 3]>,
+    moves: bool,
     hidden: bool,
     /// Of the picture that is drawn now, and how many had none.
     gathered: Shape,
@@ -114,11 +116,13 @@ impl Hand {
 
     /// The game has the hand there now, in its units, and so far from the camera.
     pub fn is_at(&self, place: [f32; 3]) {
-        let places = &mut self.inner().places;
-        if places[0] != Some(place) {
-            places.rotate_right(1);
-            places[0] = Some(place);
-        }
+        let inner = &mut *self.inner();
+        (inner.place, inner.moves) = (Some(place), false);
+    }
+
+    /// The game is about to move it on from there: until it is told where it is again, its look stays.
+    pub fn moves_on(&self) {
+        self.inner().moves = true;
     }
 
     /// Whether it is left out of the pictures.
@@ -134,7 +138,20 @@ impl Hand {
     /// A draw of `count` vertices may be one of the hand: only then they need to be read for it.
     pub(crate) fn may_be(&self, state: &State, count: usize) -> bool {
         // (Whatever is there already is drawn over.)
-        count <= MANY && state.bp[0x40] & 15 == 7 && self.inner().places[0].is_some()
+        if count > MANY || state.bp[0x40] & 15 != 7 {
+            return false;
+        }
+        let Some(place) = self.inner().place else {
+            return false;
+        };
+        // The vertices' matrix, if they do not name their own.
+        let own = state.cp[0x50] & 1 != 0;
+        own || is_near(middle(state, state.cp[0x30] & 63), place)
+    }
+
+    /// Whether a texture of so many bytes may be the hand's.
+    pub(crate) fn may_have(size: usize) -> bool {
+        SIZES.contains(&size)
     }
 
     /// Whether these vertices are the hand's; then they are noted, and left out if the result says so.
@@ -156,18 +173,13 @@ impl Hand {
                 f(m) * v[0] + f(m + 1) * v[1] + f(m + 2) * v[2] + f(m + 3)
             })
         };
-        let middle = eye([0.0; 3]);
         let inner = &mut *self.inner();
-        let is = |p: &[f32; 3]| {
-            (middle[0] - p[0]).abs() < NEAR
-                && (middle[1] - p[1]).abs() < NEAR
-                && (middle[2] + p[2]).abs() < NEAR * p[2].abs()
-        };
-        if !inner.places.iter().flatten().any(is)
-            || vertices.iter().any(|v| v.matrix != first.matrix)
-        {
+        let near = inner
+            .place
+            .filter(|p| is_near(middle(state, first.matrix.into()), *p));
+        let (Some(place), true) = (near, vertices.iter().all(|v| v.matrix == first.matrix)) else {
             return false;
-        }
+        };
         let Texture {
             about,
             data,
@@ -176,7 +188,7 @@ impl Hand {
         } = texture;
         let files = &inner.files;
         let in_file = |f: &Vec<u8>| f.windows(data.len()).any(|w| w == data);
-        let ours = || data.len() >= SMALL && files.iter().any(in_file);
+        let ours = || files.iter().any(in_file);
         if !*inner.known.entry(hash).or_insert_with(ours) {
             return false;
         }
@@ -188,7 +200,7 @@ impl Hand {
                 side / -v[2]
             })
         };
-        let middle = on(middle);
+        let middle = on([place[0], place[1], -place[2]]);
         let corners: Vec<Corner> = vertices
             .iter()
             .map(|v| {
@@ -230,10 +242,26 @@ impl Hand {
             return;
         }
         inner.without = 0;
-        if !inner.shape.as_ref().is_some_and(|s| s.like(&new)) {
+        let same = |s: &Arc<Shape>| {
+            let images = |s: &Shape| -> Vec<u64> { s.triangles.iter().map(|t| t.1.hash).collect() };
+            s.like(&new) || inner.moves && images(s) == images(&new)
+        };
+        if !inner.shape.as_ref().is_some_and(same) {
             inner.shape = Some(Arc::new(new));
         }
     }
+}
+
+/// Where the matrix of this number puts the middle of a model, from the camera.
+fn middle(state: &State, matrix: u32) -> [f32; 3] {
+    let at = 4 * matrix.min(61) as usize;
+    std::array::from_fn(|r| f32::from_bits(state.xf[at + 4 * r + 3]))
+}
+
+fn is_near(middle: [f32; 3], place: [f32; 3]) -> bool {
+    (middle[0] - place[0]).abs() < NEAR
+        && (middle[1] - place[1]).abs() < NEAR
+        && (middle[2] + place[2]).abs() < 0.3 * place[2].abs()
 }
 
 #[cfg(test)]
@@ -310,8 +338,8 @@ mod tests {
         let h = hand();
         assert!(!h.may_be(&state(PLACE), 3));
         h.is_at(PLACE);
-        assert!(!h.may_be(&state(PLACE), 1000));
-        assert!(!draw(&h, [1.0, 1.0, 7.91], 1.0));
+        assert!(!h.may_be(&state([PLACE[0], PLACE[1], -PLACE[2]]), 1000));
+        assert!(!h.may_be(&state([1.0, 1.0, -7.91]), 3));
         assert!(!draw_of(&h, PLACE, 1.0, 8));
         assert!(h.shape().is_none());
         // It is noted, and left out only when that is wanted.
@@ -323,6 +351,10 @@ mod tests {
         assert!((down.at[1] + 0.5 * 2.5 / 7.91).abs() < 1e-5);
         h.hide(true);
         assert!(draw(&h, PLACE, 1.0));
+        // A part that is not in the middle: where it is counts from the hand's place.
+        draw(&h, [PLACE[0] + 0.25, PLACE[1], PLACE[2]], 1.0);
+        let tip = h.shape().unwrap().triangles[0].0[0];
+        assert!((tip.at[0] - 0.25 * 2.0 / 7.91).abs() < 1e-5, "{tip:?}");
     }
 
     #[test]
@@ -335,6 +367,11 @@ mod tests {
         assert!(Arc::ptr_eq(&first, &h.shape().unwrap()));
         draw(&h, PLACE, 1.2);
         assert!(!Arc::ptr_eq(&first, &h.shape().unwrap()));
+        // Where it is when the game moves it on is not known: that is no other look.
+        let now = h.shape().unwrap();
+        h.moves_on();
+        draw(&h, [PLACE[0] + 0.3, PLACE[1], PLACE[2]], 1.2);
+        assert!(Arc::ptr_eq(&now, &h.shape().unwrap()));
         for _ in 0..=GONE {
             h.drawn();
         }

@@ -22,6 +22,8 @@ pub struct Press {
     /// Where the pointer goes, in parts of the picture.
     point: Option<[f32; 2]>,
     click: bool,
+    /// Where it is dragged to, pressed.
+    to: Option<[f32; 2]>,
 }
 
 /// How long a button is held, if the script does not say so.
@@ -34,29 +36,33 @@ pub fn script(text: &str) -> Option<Vec<Press>> {
         let at = at.parse::<f64>().ok().filter(|t| *t >= 0.0)?;
         let at = (at * CLOCK as f64) as u64;
         // The pointer, in a picture of 640 by 480.
-        if let Some((what, place)) = name.split_once('@') {
-            let (x, y) = place.split_once(',')?;
-            return Some(Press {
-                at,
-                long: HELD,
-                buttons: 0,
-                stick: (0, 0),
-                point: Some([
-                    x.parse::<f32>().ok()? / 640.0,
-                    y.parse::<f32>().ok()? / 480.0,
-                ]),
-                click: match what {
-                    "click" => true,
-                    "move" => false,
-                    _ => return None,
-                },
-            });
-        }
         // `start*2.5`: held for so long.
         let (name, long) = match name.split_once('*') {
             Some((name, long)) => (name, (long.parse::<f64>().ok()? * CLOCK as f64) as u64),
             None => (name, HELD),
         };
+        if let Some((what, places)) = name.split_once('@') {
+            let n: Vec<f32> = places
+                .split(',')
+                .map(|n| n.parse().ok())
+                .collect::<Option<_>>()?;
+            let place = |n: &[f32]| [n[0] / 640.0, n[1] / 480.0];
+            let (click, to) = match (what, n.len()) {
+                ("move", 2) => (false, None),
+                ("click", 2) => (true, None),
+                ("drag", 4) => (true, Some(place(&n[2..]))),
+                _ => return None,
+            };
+            return Some(Press {
+                at,
+                long,
+                buttons: 0,
+                stick: (0, 0),
+                point: Some(place(&n)),
+                click,
+                to,
+            });
+        }
         let stick = match name {
             "stick-left" => (-100, 0),
             "stick-right" => (100, 0),
@@ -87,6 +93,7 @@ pub fn script(text: &str) -> Option<Vec<Press>> {
             stick,
             point: None,
             click: false,
+            to: None,
         })
     };
     text.split_whitespace().map(press).collect()
@@ -235,7 +242,12 @@ pub fn point(script: &[Press], from: u64, to: u64, pointer: &mut Pointer) {
                 pointer.button(Button::Left, true);
             }
         }
-        if p.click && (from..to).contains(&(p.at + HELD)) {
+        if let Some(end) = p.to.filter(|_| (p.at..p.at + p.long).contains(&from)) {
+            let much = (to - p.at) as f32 / p.long as f32;
+            let on = |i: usize| at[i] + (end[i] - at[i]) * much.min(1.0);
+            pointer.moved([on(0), on(1)]);
+        }
+        if p.click && (from..to).contains(&(p.at + p.long)) {
             pointer.button(Button::Left, false);
         }
     }
@@ -256,12 +268,13 @@ pub fn run(
         // (Four times in a field: none is missed.)
         let part = left.min(CLOCK / 240);
         let now = machine.now();
-        let mut pad = pad(script, now);
+        let pad = pad(script, now);
         if let Some(p) = &patches.pointer {
             point(script, now, now + part, &mut p.borrow_mut());
         }
-        pad.buttons = patches.buttons(now, pad.buttons);
-        machine.devices().set_pads([Some(pad), None, None, None]);
+        machine
+            .devices()
+            .set_pads([Some(patches.pad(now, pad)), None, None, None]);
         if let Err(fault) = machine.run(part) {
             report(machine, began);
             return Err(format!("{fault}{}", registers(machine)));

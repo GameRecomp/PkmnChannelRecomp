@@ -71,10 +71,13 @@ with the stick's way (the first two floating-point registers) unless the hand gl
 | `0x3c` | a byte: there is a hand now |
 | `0x3e` | a byte: it glides to a button; pushing the stick ends that |
 
-The stick's way times 0.25 is added to the place. What goes over the edge turns the view, in scenes where it can be turned.
+The stick's way, if it is more than 0.125, times 0.25 is added to the place. The view turns by what goes over a border, which is 1.25 (`0x20`) from the
+picture's side and 0.625 (`0x24`) from its upper and lower edge, but only if the hand was within it before: one that is put beyond it turns nothing. The
+scene says whether the view can be turned: the word at `0xe4` of what `0x0c` of the object at `0x8033dac0` points to is 0 then. Before a question the
+game puts the hand on an answer itself.
 
 It is drawn in two strips with one texture, over everything, with a matrix that moves it to (`0x08`, `0x0c`, minus `0x1c`) from the camera. Menus and
-texts are drawn at the same distance, so the place alone does not tell it apart. Its models, one for each thing the hand does, are the disc's
+texts are drawn at the same distance, so the place alone does not tell it apart; parts of a model may be some way from the hand's place, and it is never quite still. Its models, one for each thing the hand does, are the disc's
 `pch/system_cursor_*.dat`; the textures are in there as the console has them in memory. (`??/pch/system_cursor_win_all.dat` are the words beside the hand.)
 
 ## Videos

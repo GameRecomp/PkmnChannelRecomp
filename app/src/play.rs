@@ -79,6 +79,7 @@ pub fn run(
         fingers: 0,
         hand: Hand::default(),
         pointer: Look::Usual,
+        usual: None,
         present: None,
         audio: None,
         game: None,
@@ -145,7 +146,7 @@ fn game(
                 // The system's pointer is where the mouse is at once, the game's pictures come later.
                 p.drawn.hide(s.hand == Where::AtTheMouse && !s.refused);
             }
-            held.buttons = patches.buttons(machine.now(), held.buttons);
+            held = patches.pad(machine.now(), held);
             drop(s);
             machine.devices().set_pads([Some(held), None, None, None]);
         }
@@ -228,7 +229,7 @@ impl PartialEq for Look {
     fn eq(&self, other: &Look) -> bool {
         match (self, other) {
             (Look::Usual, Look::Usual) | (Look::Hidden, Look::Hidden) => true,
-            (Look::Hand(a, x), Look::Hand(b, y)) => Arc::ptr_eq(a, b) && x == y,
+            (Look::Hand(a, x), Look::Hand(b, y)) => a.like(b) && x == y,
             _ => false,
         }
     }
@@ -245,8 +246,9 @@ struct Player {
     screens: Screens,
     input: Input,
     hand: Hand,
-    /// What the system's pointer looks like.
+    /// What the system's pointer looks like, and what the hand looked like first.
     pointer: Look,
+    usual: Option<Arc<Shape>>,
     /// The window's size in pixels, and the fingers on it.
     size: (u32, u32),
     fingers: u32,
@@ -347,8 +349,14 @@ impl Stage for Player {
             s.hand
         };
         // One pointer is enough.
-        let look = match (hand, self.hand.shape()) {
-            (Where::Nowhere, _) => Look::Usual,
+        let shape = self.hand.shape();
+        self.usual = self.usual.take().or_else(|| shape.clone());
+        let look = match (hand, shape) {
+            // In between it does not become another.
+            (Where::Nowhere, _) => match &self.usual {
+                Some(shape) => Look::Hand(shape.clone(), self.size),
+                None => Look::Usual,
+            },
             (Where::AtTheMouse, Some(shape)) => Look::Hand(shape, self.size),
             _ => Look::Hidden,
         };

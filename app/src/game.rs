@@ -50,15 +50,24 @@ pub struct Patches {
 }
 
 impl Patches {
-    /// The buttons for the game, of those the player holds.
-    pub fn buttons(&self, now: u64, mut buttons: u16) -> u16 {
+    /// What the game gets of what the player does with a controller, and with the pointer.
+    pub fn pad(&self, now: u64, mut held: Pad) -> Pad {
         if let Some(p) = &self.pointer {
-            buttons |= p.borrow_mut().buttons(now);
+            let mut p = p.borrow_mut();
+            if held.buttons != 0 {
+                p.rests();
+            }
+            held.buttons |= p.buttons(now);
+            // (A stick that is let go is hardly ever quite in the middle.)
+            let free = held.stick.iter().all(|v| v.abs_diff(128) < 24);
+            if let Some(way) = p.way(now).filter(|_| free) {
+                held.stick = way.map(|w| (128 + 100 * i16::from(w)) as u8);
+            }
         }
-        match &self.skip {
-            Some(s) => s.borrow_mut().buttons(now, buttons),
-            None => buttons,
+        if let Some(s) = &self.skip {
+            held.buttons = s.borrow_mut().buttons(now, held.buttons);
         }
+        held
     }
 }
 
