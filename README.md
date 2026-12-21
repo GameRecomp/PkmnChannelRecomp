@@ -2,7 +2,7 @@
 
 <p align="center"><img src="tools/icons/pkmnchannel.svg" width="128" height="128" alt=""></p>
 
-**Play *Pkmn Channel* (GameCube, 2003) natively on Windows, Linux (x86-64 and ARM64), macOS, Android, iOS and the Nintendo Switch,
+**Play *Pkmn Channel* (GameCube, 2003) natively on Windows and Linux (x86-64 and ARM64), macOS, Android, iOS and the Nintendo Switch,
 or right in the browser**, from an image of your own disc, in English, German, French, Spanish or Italian.
 
 **→ [Open the converter in your browser](https://gamerecomp.github.io/PkmnChannelRecomp/)**: choose your system and your disc
@@ -22,10 +22,10 @@ console's hardware written entirely in Rust, with wgpu for the picture and SDL3 
 |------|------|-----------|
 | Pkmn Channel, European version | `GPAP01` | English, German, French, Spanish, Italian |
 
-It is pinned by its checksum ([docs/TARGETS.md](docs/TARGETS.md)). The image can be an `.iso`, `.gcm` or `.gcz`; others, as `.rvz`, have to be
-made an ISO first. Other versions of the game are not supported yet.
+It is recognised by its checksum ([docs/TARGETS.md](docs/TARGETS.md)). The image can be an `.iso`, `.gcm` or `.gcz`; others, as `.rvz`, have
+to be made an ISO first. Other versions of the game are not supported yet.
 
-## State
+## Status
 
 **Version 1.0.0**, the first release. Everything the game needs of the console is there. It was played step by step through the title, the
 opening, the first day, saving and loading, and into the second day; nobody has played it to its end yet. What changed:
@@ -35,8 +35,7 @@ opening, the first day, saving and loading, and into the second day; nobody has 
 |---|---|
 | Linux (x86-64) | played |
 | Browser | Firefox, up to the title's menu; on a slow computer pictures are left out |
-| Nintendo Switch (homebrew) | built, not yet tried on a console |
-| Windows, macOS, Linux (ARM64), Android, iOS | not yet: they are built, and nobody has reported on them |
+| Windows, macOS, Linux (ARM64), Android, iOS, Nintendo Switch (homebrew) | built and tested without the game; nobody has reported on them yet |
 
 ## Playing
 
@@ -118,4 +117,7 @@ Its converter page is shared with [TechnoMageRecomp](https://github.com/GameReco
 
 ## License
 
-[MIT](LICENSE) applies to the code in this repository. The game is the property of its rights holders.
+[MIT](LICENSE) applies to the code in this repository. The game, its characters and its names are the property of their rights holders.
+Nintendo, GameCube and Nintendo Switch are trademarks of Nintendo; Windows, macOS, iOS, Android and all other trademarks named here
+belong to their respective owners. They are named only to say what the program is for and what it runs on; this project is not
+affiliated with or endorsed by any of them.

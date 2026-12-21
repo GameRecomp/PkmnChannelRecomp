@@ -29,5 +29,15 @@ SHA-1 agree. Japan also has a bonus disc (`D56J01`), a program of its own and no
 
 ## Platforms
 
-Linux on x86-64 first. Windows, macOS and ARM64 are kept possible: Cranelift, wgpu and SDL3 know them, and nothing in the
-runtime depends on the system but making memory executable.
+| System | Code | Package |
+|---|---|---|
+| Linux x86-64, ARM64 | translated at the first start, or in the package | AppImage, or the program alone |
+| Windows x86-64, ARM64 | the same | ZIP |
+| macOS (ARM64 and x86-64) | the same | ZIP with an app |
+| Android (ARM64, x86-64) | the same | APK |
+| iOS | part of the program: no program may make code there | IPA, to be signed by the player |
+| Nintendo Switch (homebrew) | part of the program, as on iOS | one `.nro` with the image in it |
+| Browser | WebAssembly, made in the page | none: the page itself |
+
+Cranelift, wgpu and SDL3 know all of them; the runtime depends on the system only in how it makes memory executable. All are made by
+`.github/workflows/pages.yml` and filled by the converter page (`platforms.json`).

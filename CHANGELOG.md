@@ -52,7 +52,7 @@ program, from an image of the player's own disc.
 
 ### Systems
 
-- Windows, Linux (x86-64 and ARM64, also as an AppImage), macOS, Android, iOS, the Nintendo Switch (one `.nro`) and the browser.
+- Windows (x86-64 and ARM64), Linux (x86-64 and ARM64, also as an AppImage), macOS, Android, iOS, the Nintendo Switch (one `.nro`) and the browser.
 - A converter page: the player's image and the program become one package for the chosen system, in the browser, without uploading
   anything. Or the program alone, which asks for the image at its first start and translates the code then.
 - In a browser the image and the translated code are kept, and translated again only when the translator changes.
