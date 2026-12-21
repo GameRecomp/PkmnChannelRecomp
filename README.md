@@ -27,9 +27,9 @@ made an ISO first. Other versions of the game are not supported yet.
 
 ## State
 
-**Early.** Everything the game needs of the console is there. It was played step by step through the title, the opening, the first
-day, saving and loading, and into the second day; nobody has played it to its end yet. What works and what comes next:
-[docs/PLAN.md](docs/PLAN.md).
+**Version 1.0.0**, the first release. Everything the game needs of the console is there. It was played step by step through the title, the
+opening, the first day, saving and loading, and into the second day; nobody has played it to its end yet. What changed:
+[CHANGELOG.md](CHANGELOG.md); what works and what comes next: [docs/PLAN.md](docs/PLAN.md).
 
 | System | How far it was tried |
 |---|---|
@@ -88,6 +88,7 @@ The game itself is the original's; around it, the program adds a few things:
   own options. The game stands still meanwhile.
 - **Videos can be skipped.**
 - **No question for 50 or 60 Hz:** the game always runs with 60.
+- **No question for the date and time:** the game takes the system's clock.
 - **Anisotropic filtering and antialiasing** (four samples, not with OpenGL or in a browser) are on unless they are switched off.
 - **The speed and the pictures a second** can be shown, and how many pictures a second there are at most: unlimited (each one at once, the
   default), 30, 50, 60, 120, or as the display takes them (VSync). The game itself makes 60.

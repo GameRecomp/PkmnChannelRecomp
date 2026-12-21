@@ -1,9 +1,9 @@
 # Plan
 
-**Where it stands (2026-12-20):** M0 to M4 are done, and of M5 to M7 everything that is known to be needed. Played step by step, without a window: the
+**Where it stands (2026-12-21):** version 1.0.0, the first release ([CHANGELOG.md](../CHANGELOG.md)). M0 to M4 are done, and of M5 to M7 everything that is known to be needed. Played step by step, without a window and in a window on Linux: the
 logos, the title, the opening, the professor's tutorial, the room with the partner, its wishes, the Pkmn pad, reports saved and
 loaded, the channels of the first two days, among them shopping and the quiz. No fault so far. Not yet seen: the places outside, the painting
-program, the Pkmn mini, the later days; a real GPU, a sound device and a gamepad. Next: playing on, by hand.
+program, the Pkmn mini, the later days; Windows, macOS, Android, iOS and a Switch console. Next: playing on, and what players report.
 
 ## Goals
 
@@ -55,6 +55,7 @@ program, the Pkmn mini, the later days; a real GPU, a sound device and a gamepad
   - [ ] the browser: how fast it is with a real GPU; other browsers; the sound heard
   - [x] Android, iOS and the Switch: built, the converter page fills them
   - [x] Linux as an AppImage, one file with everything in it
+  - [x] version 1.0.0, with a changelog whose part for the version is the release's text
   - [ ] tried: Android and iOS on any device, the Switch on a console
   - [ ] tried on Windows, macOS and ARM64, which are only built and tested without the game so far
   - [ ] the other versions: each needs its disc, for the hashes and the patches' addresses
@@ -137,3 +138,4 @@ program, the Pkmn mini, the later days; a real GPU, a sound device and a gamepad
 | 2026-12-20 | **A finger presses when it is lifted** (asked for by the maintainer), where the game shows its hand: one that moved or that a second one followed presses nothing, so moving the view is no press. Without the hand, holding still and moving are told apart as before. |
 | 2026-12-20 | **Fingers are taken from SDL as they are** (the menu's button did nothing with a finger, and came up at a mouse's click): SDL tells what a finger does as the mouse before it tells of the finger, and makes fingers of a mouse's clicks on Android. Both are left out; the first finger is the mouse, after it is told that it came, as in a browser and on the Switch. |
 | 2026-12-20 | **Sharp icons everywhere** (the maintainer saw a coarse one): Android gets an adaptive icon (a background and the picture as a vector, in the launcher's own shape), the AppImage a PNG of 512 pixels beside the SVG, the window one of 128 pixels. The PNG and the JPEG had lost the antenna, as ImageMagick draws no round strokes of SVG: they are made anew with it drawn. |
+| 2026-12-21 | **Version 1.0.0** (asked for by the maintainer): the first release. `CHANGELOG.md` says what each version brings; its part for a version is the text of the release a tag `v*` makes, so a tag needs nothing else. |

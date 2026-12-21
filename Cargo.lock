@@ -1226,7 +1226,7 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
 name = "pkmnchannel"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "egui",
  "egui-wgpu",
@@ -1245,7 +1245,7 @@ dependencies = [
 
 [[package]]
 name = "pkmnchannel-web"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "flate2",
  "js-sys",
@@ -1366,11 +1366,11 @@ dependencies = [
 
 [[package]]
 name = "rc-abi"
-version = "0.1.0"
+version = "1.0.0"
 
 [[package]]
 name = "rc-cli"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "rc-disc",
  "rc-discover",
@@ -1382,14 +1382,14 @@ dependencies = [
 
 [[package]]
 name = "rc-disc"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "flate2",
 ]
 
 [[package]]
 name = "rc-discover"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "rc-disc",
  "rc-ppc",
@@ -1397,7 +1397,7 @@ dependencies = [
 
 [[package]]
 name = "rc-gfx"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "bytemuck",
  "pollster",
@@ -1410,7 +1410,7 @@ dependencies = [
 
 [[package]]
 name = "rc-hw"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "rc-disc",
  "rc-runtime",
@@ -1418,7 +1418,7 @@ dependencies = [
 
 [[package]]
 name = "rc-interp"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "rc-abi",
  "rc-ppc",
@@ -1426,7 +1426,7 @@ dependencies = [
 
 [[package]]
 name = "rc-lift"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "cranelift-codegen",
  "cranelift-frontend",
@@ -1439,7 +1439,7 @@ dependencies = [
 
 [[package]]
 name = "rc-manifest"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "serde",
  "toml",
@@ -1447,7 +1447,7 @@ dependencies = [
 
 [[package]]
 name = "rc-platform"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "js-sys",
  "pollster",
@@ -1463,11 +1463,11 @@ dependencies = [
 
 [[package]]
 name = "rc-ppc"
-version = "0.1.0"
+version = "1.0.0"
 
 [[package]]
 name = "rc-runtime"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "memmap2",
  "rc-abi",
@@ -1480,7 +1480,7 @@ dependencies = [
 
 [[package]]
 name = "rc-save"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "serde_json",
 ]

@@ -154,8 +154,12 @@ iOS can be built on a Mac only: `cargo build --release -p pkmnchannel --target a
 
 ## Releases
 
-A tag `v*` makes one (`.github/workflows/release.yml`): the program for Linux, Windows and macOS with SDL3 built in, README and licence. There
-is nothing of the game in it.
+A tag `v*` makes one (`.github/workflows/release.yml`): the program for Linux, Windows and macOS with SDL3 built in, README, changelog and
+licence. There is nothing of the game in it. The release's text is the part of `CHANGELOG.md` under the tag's version (`## 1.0.0 (date)` for
+`v1.0.0`); the workflow stops if there is none.
+
+Before a tag: the version in `Cargo.toml` (`[workspace.package]`, every crate and package takes it from there: the APK, the iOS app, the
+Switch's `.nro`), `cargo update -w` for `Cargo.lock`, and the version's part in `CHANGELOG.md` with the day of the release.
 
 ## Tests
 

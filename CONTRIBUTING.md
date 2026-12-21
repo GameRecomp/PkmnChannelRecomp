@@ -25,4 +25,5 @@ Once per clone: `git config core.hooksPath tools/hooks` (an audit before each co
 
 Step by step: each finished and checked step at once, one topic each. The message describes the change only. Author and
 committer are the project's, `TerminShock <357108427+TerminShock@users.noreply.github.com>`; the hook refuses others.
-Documents are kept current in the same commit: ticks in PLAN.md, findings in RESEARCH.md, decisions in the log.
+Documents are kept current in the same commit: ticks in PLAN.md, findings in RESEARCH.md, decisions in the log, and what a
+player notices in CHANGELOG.md, under the next version with the day it is planned for (there is no part for changes without one).

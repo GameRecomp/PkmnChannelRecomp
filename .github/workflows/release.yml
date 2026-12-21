@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: MIT
-# A release (a tag v*): the program for each desktop system, with README and licence. It has nothing of the game.
+# A release (a tag v*): the program for each desktop system, with README, changelog and licence. It has nothing of the game.
+# Its text is the part of CHANGELOG.md under the tag's version.
 name: release
 on:
   push:
@@ -41,7 +42,7 @@ jobs:
         run: |
           name=PkmnChannelRecomp-${{ matrix.system }}
           mkdir "$name"
-          cp README.md LICENSE "$name/"
+          cp README.md CHANGELOG.md LICENSE "$name/"
           cp target/release/pkmnchannel "$name/" 2>/dev/null || cp target/release/pkmnchannel.exe "$name/"
           if [[ "$RUNNER_OS" == Windows ]]; then 7z a "$name.zip" "$name"; else tar czf "$name.tar.gz" "$name"; fi
       - uses: actions/upload-artifact@v4
@@ -55,10 +56,19 @@ jobs:
     needs: package
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+      - name: The changelog's part for this version
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          awk -v v="$version" '/^## / { on = index($0, "## " v " ") == 1 } on && !/^## /' CHANGELOG.md > notes.md
+          grep -q . notes.md || { echo "CHANGELOG.md has no part for $version" >&2; exit 1; }
+          grep -q "^version = \"$version\"" Cargo.toml || { echo "Cargo.toml is not at $version" >&2; exit 1; }
       - uses: actions/download-artifact@v4
         with:
           merge-multiple: true
       - uses: softprops/action-gh-release@v2
         with:
+          name: PkmnChannelRecomp ${{ github.ref_name }}
+          body_path: notes.md
           files: PkmnChannelRecomp-*
           fail_on_unmatched_files: true

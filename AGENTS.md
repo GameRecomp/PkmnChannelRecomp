@@ -6,6 +6,7 @@ with Cranelift, the console's hardware in Rust, wgpu for the picture, SDL3 for w
 | Question | Read |
 |---|---|
 | What is done, what is next, why is something as it is | `docs/PLAN.md` (the decision log wins over older text) |
+| What each version brought | `CHANGELOG.md` |
 | How the parts work together | `docs/ARCHITECTURE.md` |
 | Commands, options, scripted runs | `docs/DEVELOPMENT.md` |
 | What is known about the disc and the executable | `docs/RESEARCH.md`, `docs/TARGETS.md`, `games/*/game.toml` |
