@@ -201,7 +201,7 @@ exclusive or of all bytes from variable 9 on, 3 how many there are. What each on
 | 252-283, 356-387 | each channel: seconds watched; 1 announced, 3 on the air |
 | 284-295 | statistics for Chum Chum Ranking |
 | 296-317, 334-354, 3189-3230 | names: how many letters, then each in one variable. The player, the partner, the painted picture and the one before it |
-| 318-333 | the partner: how well it sings, how far it trusts the player, what it wishes |
+| 318-333 | The partner: how well it sings, how far it trusts the player, what it wishes |
 | 388-419 | the channel, when it was saved, the day, the garden, the snowman, what the news filmed |
 | 420-2467 | 10,240 bytes, over the types as well: the Pkmn mini's memory. A head, six entries of 18 bytes from byte 4 on (four letters first), six saved games of 1280 bytes from byte 130 on |
 | 2469-3044 | 2880 bytes in the same way: a pattern for painting that came from a card reader |

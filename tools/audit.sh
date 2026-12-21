@@ -75,6 +75,10 @@ for f in "${files[@]}"; do
   if grep -IqiE 'pok(e|é)mon' "$f" || grep -qiE 'pok(e|é)mon' <<<"$f"; then
     err "$f: the game and its series are called Pkmn here (CONTRIBUTING.md)"
   fi
+  # A few names of the series' creatures and other trademarks that came up (CONTRIBUTING.md): no list of all.
+  if grep -IqiE 'pik(a)chu|pic(h)u|pok(e)_?(pad|ball|block|chan)|nic(e)_? ?cards?|dol(b)y|mus(y)x|professor (o)ak' "$f"; then
+    err "$f: names of the series' creatures, characters or other trademarks (CONTRIBUTING.md)"
+  fi
 
   # Absolute paths of a developer machine. This script is exempt (it contains the patterns).
   if [[ "$f" != tools/audit.sh ]] && grep -IqE '/home/[a-z][a-z0-9_-]*/|/Users/[A-Za-z][A-Za-z0-9_-]*/|[Cc]:\\Users\\' "$f"; then

@@ -41,7 +41,7 @@ words! {
     VSYNC: "VSync", "VSync", "VSync", "VSync", "VSync";
     SPEED: "Show speed", "Tempo anzeigen", "Afficher la vitesse", "Mostrar velocidad", "Mostra velocità";
     FPS: "Show FPS", "FPS anzeigen", "Afficher les FPS", "Mostrar los FPS", "Mostra gli FPS";
-    SURROUND: "Surround sound", "Surround sound", "Surround sound", "Surround sound", "Surround sound";
+    SURROUND: "Surround sound", "Raumklang", "Son surround", "Sonido envolvente", "Audio surround";
     VOLUME: "Volume", "Lautstärke", "Volume", "Volumen", "Volume";
     BACKGROUND: "In the background", "Im Hintergrund", "En arrière-plan", "En segundo plano", "In secondo piano";
     RUNS: "keep playing", "weiterspielen", "continuer", "seguir", "continua";

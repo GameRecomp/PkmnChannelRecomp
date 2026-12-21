@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Names for what a saved game numbers: our own, after what the game calls them in English (docs/RESEARCH.md, "Saved
-//! games"). An empty one is a number the game does not use.
+//! games"). Creatures are not named but numbered (`creature_01`), and the player's own is the partner: their names are
+//! trademarks. An empty one is a number the game does not use.
 
 /// Things, by number: what can be had, and what stands in the places.
 pub const ITEMS: [&str; 464] = [
@@ -470,7 +471,7 @@ pub const ITEMS: [&str; 464] = [
     "big_snowball",
 ];
 
-/// cards, in the order of the binder; the last nine are the ones with the player's partner.
+/// Cards, in the order of the binder; the last nine are the ones with the player's partner.
 pub const CARDS: [&str; 110] = [
     "creature_41",
     "creature_37",
@@ -735,7 +736,15 @@ pub const MINI_GAMES: [&str; 10] = [
 pub const MINI_COLORS: [&str; 5] = ["blue", "green", "purple", "gold", "wood"];
 
 pub const PADS: [&str; 9] = [
-    "creature_10", "normal", "creature_31", "creature_46", "creature_58", "creature_60", "partner", "creature_88", "creature_89",
+    "creature_10",
+    "normal",
+    "creature_31",
+    "creature_46",
+    "creature_58",
+    "creature_60",
+    "partner",
+    "creature_88",
+    "creature_89",
 ];
 
 pub const WALLPAPERS: [&str; 10] = [

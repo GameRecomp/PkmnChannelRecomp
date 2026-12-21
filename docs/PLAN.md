@@ -72,7 +72,7 @@ program, the Pkmn mini, the later days; Windows, macOS, Android, iOS and a Switc
 | Risk | What we do |
 |---|---|
 | The TEV and the pixel engine's copies are the largest part | only what the game's command stream uses, measured first |
-| Sound needs a DSP program | the sound library's is known by its commands; behaviour from our own measurements |
+| Sound needs a DSP program | The sound library's is known by its commands; behaviour from our own measurements |
 | Floating point differs in the last bit | the interpreter and the lifter share the rules; NaN payloads and the estimates' exact bits are left out until something needs them |
 | The game waits in loops | known idle loops end the time slice at once |
 

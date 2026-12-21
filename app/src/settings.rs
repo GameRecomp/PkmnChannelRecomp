@@ -101,7 +101,7 @@ pub struct Settings {
     pub show_fps: bool,
     /// In percent.
     pub volume: u32,
-    /// The game mixes for surround sound.
+    /// The game mixes for surround sound (four channels in two).
     pub surround: bool,
     pub background: Background,
     /// The mouse, or a finger, is the hand.

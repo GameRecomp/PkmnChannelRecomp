@@ -28,6 +28,7 @@ camera = 0x800f6fc8
 painting = 0x800121f4
 # Those that zoom the television to the whole picture, or back: the first argument is the television.
 zoom = [0x800a934c, 0x800a9460]
+# (Files by their beginning: the logos' are only "pch/t_system_n" and "pch/system_d".)
 covers = ["pch/system_fade_", "pch/system_wipe_hole", "pch/t_system_cinesco", "pch/t_system_n", "pch/system_d"]
 rolls = "pch/t_wipe_ball"
 # docs/RESEARCH.md, "How it starts".
